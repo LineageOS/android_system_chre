@@ -20,6 +20,7 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/util/lock_guard.h"
+#include "chre/util/nested_data_ptr.h"
 #include "chre/util/unique_ptr.h"
 
 namespace chre {
@@ -69,29 +70,112 @@ SharedDataRegionManager::RegionGuard::operator=(RegionGuard &&other) {
   return *this;
 }
 
-void SharedDataRegionManager::handleDataFlowStopped(int32_t regionId) {
+void SharedDataRegionManager::incrementAllocatedRegionRefCount(
+    int32_t regionId) {
   LockGuard lock(mMutex);
-  for (RegionRefCounter &regionRef: mRegions) {
+  for (RegionRefCounter &regionRef : mRegions) {
     if (regionRef.regionId == regionId) {
-      if (regionRef.refCount <= 1) {
-        pw::Status status = deallocateRegion(regionId);
-        if (!status.ok()) {
-          LOGE("Cannot dealloate region with ID: %" PRId32 " and status: %s",
-               regionId, status.str());
-        }
-        mRegions.erase(&regionRef);
-      } else {
-        --regionRef.refCount;
-      }
+      ++regionRef.refCount;
       return;
     }
   }
-  LOGW("handleDataFlowStopped called on an invalid region with ID: %" PRId32, regionId);
+  LOGE("incrementAllocatedRegionRefCount called on unknown region: %" PRId32,
+       regionId);
+}
+
+bool SharedDataRegionManager::decrementAllocatedRegionRefCount(
+    int32_t regionId) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      if (regionRef.refCount <= 1) {
+        CHRE_ASSERT(regionRef.refCount == 1);  // ref count cannot be zero
+        regionRef.allocator = std::monostate{};
+        if (pw::Status status = deallocateRegion(regionId); !status.ok()) {
+          LOGE("Cannot deallocate region with ID: %" PRId32 " and status: %s",
+               regionId, status.str());
+        }
+        mRegions.erase(&regionRef);
+        return true;
+      }
+      --regionRef.refCount;
+      return false;
+    }
+  }
+  LOGE("decrementAllocatedRegionRefCount called on unknown region: %" PRId32,
+       regionId);
+  return false;
+}
+
+void SharedDataRegionManager::setAllocator(int32_t regionId,
+                                           UniquePtr<pw::Allocator> allocator) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      LOGI("SharedDataRegionManager::setAllocator: regionId %" PRId32 " to %p",
+           regionId, allocator.get());
+      regionRef.allocator = std::move(allocator);
+      return;
+    }
+  }
+  LOGE("setAllocator called on unknown region: %" PRId32, regionId);
+}
+
+void SharedDataRegionManager::setPool(int32_t regionId,
+                                      UniquePtr<pw::allocator::Pool> pool) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      LOGI("SharedDataRegionManager::setPool: regionId %" PRId32 " to %p",
+           regionId, pool.get());
+      regionRef.allocator = std::move(pool);
+      return;
+    }
+  }
+  LOGE("setPool called on unknown region: %" PRId32, regionId);
+}
+
+pw::Allocator *SharedDataRegionManager::getAllocator(int32_t regionId) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      if (auto *val =
+              std::get_if<UniquePtr<pw::Allocator>>(&regionRef.allocator)) {
+        LOGI("SharedDataRegionManager::getAllocator: regionId %" PRId32
+             " returned %p",
+             regionId, val->get());
+        return val->get();
+      }
+      return nullptr;
+    }
+  }
+  LOGI("SharedDataRegionManager::getAllocator: regionId %" PRId32 " not found",
+       regionId);
+  return nullptr;
+}
+
+pw::allocator::Pool *SharedDataRegionManager::getPool(int32_t regionId) {
+  LockGuard lock(mMutex);
+  for (RegionRefCounter &regionRef : mRegions) {
+    if (regionRef.regionId == regionId) {
+      if (auto *val = std::get_if<UniquePtr<pw::allocator::Pool>>(
+              &regionRef.allocator)) {
+        LOGI("SharedDataRegionManager::getPool: regionId %" PRId32
+             " returned %p",
+             regionId, val->get());
+        return val->get();
+      }
+      return nullptr;
+    }
+  }
+  LOGI("SharedDataRegionManager::getPool: regionId %" PRId32 " not found",
+       regionId);
+  return nullptr;
 }
 
 void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
     uintptr_t cookie, pw::Status status, int32_t regionId,
-    const android::contexthub::data_flow::AllocatorRegion &region,
+    const android::contexthub::data_flow::Region &region,
     android::contexthub::data_flow::MemoryAccess *memoryAccess) {
   if (status.ok()) {
     LockGuard lock(mMutex);
@@ -113,6 +197,11 @@ void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
   }
 
   auto result = MakeUnique<DataFlowAllocationResult>();
+  if (result == nullptr) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+
   result->cookie = cookie;
   result->status = status;
   result->regionId = regionId;
@@ -131,8 +220,42 @@ void SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult(
       });
 }
 
-void SharedDataRegionManager::handleRegionInvalidated(int32_t /*regionId*/) {
-  // TODO(b/457453613): Implement this.
+void SharedDataRegionManager::handleRegionInvalidated(int32_t regionId) {
+  struct InvalidatedRegionData {
+    int32_t regionId;
+    std::variant<std::monostate, UniquePtr<pw::Allocator>,
+                 UniquePtr<pw::allocator::Pool>>
+        allocator;
+  };
+
+  auto data = MakeUnique<InvalidatedRegionData>();
+  if (data.isNull()) {
+    FATAL_ERROR_OOM();
+    return;
+  }
+  data->regionId = regionId;
+
+  {
+    LockGuard lock(mMutex);
+    for (RegionRefCounter &regionRef : mRegions) {
+      if (regionRef.regionId == regionId) {
+        data->allocator = std::move(regionRef.allocator);
+        mRegions.erase(&regionRef);
+        break;
+      }
+    }
+  }
+
+  EventLoopManagerSingleton::get()->deferCallback(
+      SystemCallbackType::SharedDataRegionInvalidated, std::move(data),
+      [](SystemCallbackType /*type*/, UniquePtr<InvalidatedRegionData> &&data) {
+        EventLoopManagerSingleton::get()
+            ->getDataFlowManager()
+            .handleAllocatedRegionInvalidated(data->regionId);
+        // data contains the allocator for the region, and will be used during
+        // cleanup when the reference count goes to zero. Once the above
+        // returns, the allocator will be destroyed.
+      });
 }
 
 }  // namespace chre

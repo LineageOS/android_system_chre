@@ -33,7 +33,6 @@ import androidx.test.InstrumentationRegistry;
 
 import com.android.compatibility.common.util.DynamicConfigDeviceSide;
 
-import org.junit.Assert;
 import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.File;
@@ -84,15 +83,15 @@ public class ContextHubHostTestUtil {
             try {
                 haveNanoApps = context.getAssets().list(path).length > 0;
             } catch (IOException e) {
-                Assert.fail("IOException while getting asset list at " + path);
+                assertWithMessage("IOException while getting asset list at " + path).fail();
             }
 
             // We anticipate this failure case (ContextHubInfo being of an unknown
             // platform for us) much more than the case of knowing about a platform
             // but not having a specific nanoapp built for it.  So we separate
             // out this error check to help the user debug this case more easily.
-            Assert.assertTrue("None of the test nanoapps are available on the platform: " + path,
-                    haveNanoApps);
+            assertWithMessage("None of the test nanoapps are available on the platform: " + path)
+                    .that(haveNanoApps).isTrue();
         }
         Log.i(TAG, "Using nanoapp binary from path: " + path);
         return path;
@@ -110,7 +109,7 @@ public class ContextHubHostTestUtil {
             CountDownLatch latch, long timeout, TimeUnit unit, String timeoutErrorMessage)
             throws InterruptedException {
         boolean result = latch.await(timeout, unit);
-        Assert.assertTrue(timeoutErrorMessage, result);
+        assertWithMessage(timeoutErrorMessage).that(result).isTrue();
     }
 
     /**
@@ -130,7 +129,8 @@ public class ContextHubHostTestUtil {
             binary = new byte[stream.available()];
             stream.read(binary);
         } catch (IOException e) {
-            Assert.fail("IOException while reading binary for " + fullName + ": " + e.getMessage());
+            assertWithMessage("IOException while reading binary for " + fullName
+                    + ": " + e.getMessage()).fail();
         }
 
         return new NanoAppBinary(binary);
@@ -150,8 +150,8 @@ public class ContextHubHostTestUtil {
                     ? context.getAssets().open(fullName) :
                     new FileInputStream(new File(fullName));
         } catch (IOException e) {
-            Assert.fail("Could not find asset " + fullName + ": "
-                    + e.toString());
+            assertWithMessage("Could not find asset " + fullName + ": "
+                    + e.toString()).fail();
         }
         return inputStream;
     }
@@ -189,8 +189,8 @@ public class ContextHubHostTestUtil {
         }
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_device_whitelist");
-        Assert.assertTrue("Could not find device allowlist from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find device allowlist from dynamic config")
+                .that(configValues).isNotNull();
 
         String deviceName = Build.DEVICE;
         for (String element : configValues) {
@@ -217,8 +217,8 @@ public class ContextHubHostTestUtil {
         }
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_device_blacklist");
-        Assert.assertTrue("Could not find device denylist from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find device denylist from dynamic config")
+                .that(configValues).isNotNull();
 
         String deviceName = Build.DEVICE;
         for (String element : configValues) {
@@ -237,14 +237,32 @@ public class ContextHubHostTestUtil {
      * @return true if the device is in the aoc v2 device list.
      */
     private static boolean deviceInAocV2List() {
-        if (isChdts()) {
-            return false;
-        }
-
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v2_list");
-        Assert.assertTrue("Could not find aoc v2 device list from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find aoc v2 device list from dynamic config")
+                .that(configValues).isNotNull();
+
+        String deviceName = Build.DEVICE;
+        for (String element : configValues) {
+            String[] delimited = element.split(",");
+            if (delimited.length != 0 && delimited[0].equals(deviceName)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Determines if the device under test should run the aoc v3 asset directory.
+     *
+     * @return true if the device is in the aoc v3 device list.
+     */
+    private static boolean deviceInAocV3List() {
+        DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
+        List<String> configValues = deviceDynamicConfig.getValues("chre_aoc_v3_list");
+        assertWithMessage("Could not find aoc v3 device list from dynamic config")
+                .that(configValues).isNotNull();
 
         String deviceName = Build.DEVICE;
         for (String element : configValues) {
@@ -271,37 +289,57 @@ public class ContextHubHostTestUtil {
     private static String getNanoAppBinaryPathFromPlatformId(long platformId) {
         List<String> configValues;
         if (isChdts()) {
+            // TODO(b/520487091): Fix selection for AOCv2/3 devices
             configValues = Arrays.asList(
                 "476f6f676c000008,CHRE_on_AOCGoogle",
+                "554e495343000001,CHRE_on_ChsysGoogle",
                 "476f6f676c00000a,CHRE_on_SLPIGoogle",
                 "476f6f676c000010,CHRE_on_M33Google",
                 "476f6f676c001000,CHRE_on_QSHGoogle",
+                "476f6f676c001001,CHRE_on_QSHGooglev83",
                 "476f6f676c003000,CHRE_on_TinysysGoogle",
-                "476f6f676c003001,CHRE_on_TinysysGoogle_riscv55e300"
+                "476f6f676c003001,CHRE_on_TinysysGoogle_riscv55e300",
+                "5869616f6d000000,CHRE_on_XringGoogle",
+                "476F6F676C002001,CHRE_on_ExynosGoogle_cm55"
             );
         } else {
             DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
             configValues =
                     deviceDynamicConfig.getValues("chre_platform_id_nanoapp_dir_pairs");
-            Assert.assertTrue("Could not find nanoapp asset list from dynamic config",
-                    configValues != null);
+            assertWithMessage("Could not find nanoapp asset list from dynamic config")
+                    .that(configValues).isNotNull();
         }
 
         String platformIdHexString = Long.toHexString(platformId);
         String path = null;
         for (String element : configValues) {
             String[] delimited = element.split(",");
-            if (delimited.length == 2 && delimited[0].equals(platformIdHexString)) {
-                path = delimited[1];
-                if (path.equals("CHRE_on_AOCGoogle") && deviceInAocV2List()) {
-                    path = "CHRE_on_AOCv2Google";
+            if (delimited.length == 2) {
+                String hexString = delimited[0].trim();
+                if (hexString.startsWith("0x") || hexString.startsWith("0X")) {
+                    hexString = hexString.substring(2);
                 }
-                break;
+                try {
+                    if (Long.parseUnsignedLong(hexString, 16) == platformId) {
+                        path = delimited[1].trim();
+                        break;
+                    }
+                } catch (NumberFormatException e) {
+                    Log.w(TAG, "Invalid hex string in config: " + delimited[0]);
+                }
             }
         }
 
-        Assert.assertTrue("Could not find known asset directory for hub with platform ID = 0x"
-                + platformIdHexString, path != null);
+        if ("CHRE_on_AOCGoogle".equals(path)) {
+            if (deviceInAocV3List()) {
+                path = "CHRE_on_AOCv3Google";
+            } else if (deviceInAocV2List()) {
+                path = "CHRE_on_AOCv2Google";
+            }
+        }
+
+        assertWithMessage("Could not find known asset directory for hub with platform ID = 0x"
+                + platformIdHexString).that(path).isNotNull();
         return path;
     }
 
@@ -325,8 +363,8 @@ public class ContextHubHostTestUtil {
         DynamicConfigDeviceSide deviceDynamicConfig = getDynamicConfig();
         List<String> configValues =
                 deviceDynamicConfig.getValues("chre_hubname_nanoapp_dir_pairs");
-        Assert.assertTrue("Could not find nanoapp asset list from dynamic config",
-                configValues != null);
+        assertWithMessage("Could not find nanoapp asset list from dynamic config")
+                .that(configValues).isNotNull();
 
         String path = null;
         for (String element : configValues) {
@@ -337,8 +375,8 @@ public class ContextHubHostTestUtil {
             }
         }
 
-        Assert.assertTrue("Could not find known asset directory for hub " + contextHubName,
-                path != null);
+        assertWithMessage("Could not find known asset directory for hub " + contextHubName)
+                .that(path).isNotNull();
         return path;
     }
 
@@ -352,14 +390,14 @@ public class ContextHubHostTestUtil {
             try {
                 deviceDynamicConfig = new DynamicConfigDeviceSide(deviceDynamicConfigName);
             } catch (XmlPullParserException e) {
-                Assert.fail(e.getMessage());
+                assertWithMessage(e.getMessage()).fail();
             } catch (IOException e) {
                 // Not found - try again
             }
         }
 
         if (deviceDynamicConfig == null) {
-            Assert.fail("Could not get the device dynamic config.");
+            assertWithMessage("Could not get the device dynamic config.").fail();
         }
         return deviceDynamicConfig;
     }
@@ -418,8 +456,8 @@ public class ContextHubHostTestUtil {
             long duration = Long.parseLong(extras.getString("stressTestDurationSeconds"));
             return duration;
         } catch (NumberFormatException e) {
-            Assert.fail("Failed to parse stressTestDurationSeconds: "
-                    + extras.getString("stressTestDurationSeconds"));
+            assertWithMessage("Failed to parse stressTestDurationSeconds: "
+                    + extras.getString("stressTestDurationSeconds")).fail();
             return 0;
         }
     }
@@ -428,6 +466,10 @@ public class ContextHubHostTestUtil {
      * Returns true if the test should bypass dynamic loading and run in static nanoapp mode.
      */
     public static boolean isStaticNanoappsMode() {
+        if (!isChdts()) {
+            Log.w(TAG, "Not running in CHDTS mode. Ignoring static_nanoapps flag.");
+            return false;
+        }
         Bundle extras = InstrumentationRegistry.getArguments();
         if (extras == null || !extras.containsKey("static_nanoapps")) {
             return false;

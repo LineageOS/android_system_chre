@@ -16,9 +16,10 @@
 
 #include "location/lbs/contexthub/test_suite/chre_unit_test.h"
 
+#include <gtest/gtest.h>
+
 #include <utility>
 
-#include <gtest/gtest.h>
 #include "chre/platform/linux/platform_log.h"
 #include "chre/platform/shared/init.h"
 #include "chre/util/system/napp_permissions.h"
@@ -27,8 +28,8 @@ namespace lbs {
 namespace contexthub {
 
 chre::UniquePtr<chre::Nanoapp> InitializeNanoapp(
-    decltype(nanoappStart) *start, decltype(nanoappHandleEvent) *handle_event,
-    decltype(nanoappEnd) *end) {
+    decltype(nanoappStart)* start, decltype(nanoappHandleEvent)* handle_event,
+    decltype(nanoappEnd)* end) {
   chre::UniquePtr<chre::Nanoapp> nanoapp = chre::MakeUnique<chre::Nanoapp>();
   static struct chreNslNanoappInfo app_info;
   app_info.magic = CHRE_NSL_NANOAPP_INFO_MAGIC;
@@ -61,7 +62,7 @@ void ChreUnitTest::StartChre() {
   chre::initCommon();
 }
 
-void ChreUnitTest::LoadNanoapp(chre::UniquePtr<chre::Nanoapp> &&nanoapp) {
+void ChreUnitTest::LoadNanoapp(chre::UniquePtr<chre::Nanoapp>&& nanoapp) {
   chre::EventLoopManagerSingleton::get()->getEventLoop().startNanoapp(
       std::move(nanoapp));
 }

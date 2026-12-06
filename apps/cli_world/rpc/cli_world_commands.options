@@ -1,0 +1,2 @@
+chre.cli_world.HandshakeChallenge.challenge max_size:32
+chre.cli_world.HandshakeResponse.response max_size:32

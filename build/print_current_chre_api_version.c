@@ -22,5 +22,7 @@ int main(int argc, char **argv) {
           CHRE_EXTRACT_MAJOR_VERSION(CHRE_API_VERSION));
   fprintf(stdout, "DEFAULT_CHRE_API_VERSION_MINOR = 0x%02x\n",
           CHRE_EXTRACT_MINOR_VERSION(CHRE_API_VERSION));
+  fprintf(stdout, "CHRE_API_VERSION_LAST_UPDATE_YEAR = %d\n",
+          CHRE_API_VERSION_LAST_UPDATE_YEAR);
   return 0;
 }

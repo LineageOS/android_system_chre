@@ -34,6 +34,7 @@ AIDL_GEN_SRCS += $(patsubst %.aidl, \
 ifneq ($(AIDL_GEN_SRCS),)
 COMMON_CFLAGS += -I$(AIDL_GEN_PATH)/$(AIDL_ROOT)
 COMMON_SRCS += $(AIDL_GEN_SRCS)
+COMMON_ORDER_ONLY_SRCS += $(AIDL_GEN_SRCS)
 endif
 
 ifeq ($(AIDL_TOOL),)
@@ -46,4 +47,4 @@ $(AIDL_GEN_PATH)/%.cpp: %.aidl $(AIDL_TOOL)
 	@echo "[AIDL] $<"
 	$(V)mkdir -p $(AIDL_GEN_PATH)/$(AIDL_ROOT)
 	$(AIDL_TOOL) --lang=$(AIDL_LANGUAGE) --structured $(abspath $<) \
-		-I $(AIDL_ROOT) -h $(AIDL_GEN_PATH)/$(AIDL_ROOT) -o $(AIDL_GEN_PATH)/$(AIDL_ROOT)
+		-I $(abspath $(AIDL_ROOT)) -h $(AIDL_GEN_PATH)/$(AIDL_ROOT) -o $(AIDL_GEN_PATH)/$(AIDL_ROOT)

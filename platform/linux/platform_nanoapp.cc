@@ -32,8 +32,12 @@ PlatformNanoapp::~PlatformNanoapp() {
   closeNanoapp();
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return true;
+}
+
 bool PlatformNanoapp::start() {
-  return openNanoapp() && mAppInfo->entryPoints.start();
+  return openNanoapp() && initNanoapp() && mAppInfo->entryPoints.start();
 }
 
 void PlatformNanoapp::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
@@ -55,7 +59,7 @@ uint32_t PlatformNanoapp::getAppVersion() const {
 }
 
 uint32_t PlatformNanoapp::getTargetApiVersion() const {
-  return CHRE_API_VERSION;
+  return (mAppInfo != nullptr) ? mAppInfo->targetApiVersion : CHRE_API_VERSION;
 }
 
 const char *PlatformNanoapp::getAppName() const {
@@ -95,7 +99,9 @@ void PlatformNanoapp::invokeEventFreeCallback(
 void PlatformNanoapp::invokeMessageFreeCallback(
     chreMessageFreeFunction *function, void *message,
     const size_t messageSize) const {
-  function(message, messageSize);
+  if (function != nullptr) {
+    function(message, messageSize);
+  }
 }
 
 void PlatformNanoappBase::loadFromFile(const std::string &filename) {
@@ -105,29 +111,28 @@ void PlatformNanoappBase::loadFromFile(const std::string &filename) {
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
 }
 
 bool PlatformNanoappBase::isLoaded() const {
-  return (mIsStatic || mDsoHandle != nullptr);
+  return mIsStatic || mDsoHandle != nullptr;
 }
 
-#if CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 bool PlatformNanoapp::isOpen() const {
-  return mIsStatic || (mDsoHandle != nullptr);
+  // Note: mDsoHandle and mFilename will always be empty for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
 }
 
 bool PlatformNanoapp::openNanoapp() {
-  if (isOpen()) return true;
-#else
-bool PlatformNanoappBase::openNanoapp() {
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
+  if (isOpen()) {
+    return true;
+  }
+
   bool success = false;
 
-  if (mIsStatic) {
-    success = true;
-  } else if (!mFilename.empty()) {
+  if (!mFilename.empty()) {
     success = openNanoappFromFile();
   } else {
     CHRE_ASSERT(false);

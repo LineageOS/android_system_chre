@@ -54,9 +54,7 @@ void nanoappHandleEvent(uint32_t /* sender_instance_id */, uint16_t event_type,
   if (event_type == CHRE_EVENT_GNSS_LOCATION) {
     auto event = static_cast<const chreGnssLocationEvent*>(event_data);
     LOGD("Received event at time=%" PRIu64 " with lat=%d and long=%d",
-     event->timestamp,
-     event->latitude_deg_e7,
-     event->longitude_deg_e7);
+         event->timestamp, event->latitude_deg_e7, event->longitude_deg_e7);
     if (received_messages == 0) {
       lat_0 = event->latitude_deg_e7;
       lng_0 = event->longitude_deg_e7;

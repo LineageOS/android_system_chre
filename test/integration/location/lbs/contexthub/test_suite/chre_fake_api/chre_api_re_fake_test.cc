@@ -16,10 +16,11 @@
 
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_re_fake.h"
 
-#include <memory>
-
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+
+#include <memory>
+
 #include "absl/memory/memory.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 #include "location/lbs/contexthub/test_suite/chre_unit_test.h"

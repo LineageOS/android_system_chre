@@ -16,6 +16,23 @@
 
 #pragma once
 
+/**
+ * @file
+ * This file serves as a configuration header that can be used independently
+ * of the build system.
+ *
+ * Feature flags defined in this config generally require a default value.
+ * This pattern can also be used to cleanly add new features to CHRE without
+ * breaking other target platforms. For example, a new flag can be introduced
+ * as default-disabled (set to 0), and then default-enabled (set to 1) or
+ * removed once all platforms implement or transition to the feature. Flags
+ * are configured for each platform through the "chre/target_variant/config.h"
+ * file.
+ *
+ * Any code using a flag defined here must include "chre/variant/config.h"
+ * (e.g. `#if CHRE_FOO_ENABLED` for boolean flags).
+ */
+
 // TODO: b/376532038 - Refactor the platform layer to provide static nanoapps
 // instead of having it conditionally come out of core/static_nanoapps.cc to
 // ensure the build graph can properly represent chre.core.
@@ -56,15 +73,30 @@
 #endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
 #endif  // CHRE_BLE_SOCKET_TX_MULTIBUF_METADATA_SIZE
 
+// For platforms leveraging the implementation of PlatformBtSocketBase in
+// platform/shared, this controls whether the platform implements the
+// onSocketCreatedOrDestroyed() hook.
+#ifndef CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+#define CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED 0
+#endif  // CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+
 // CHRE optionally supports the use of multiple eventloops, etc.
 #ifndef CHRE_MULTI_THREADING_ENABLED
 #define CHRE_MULTI_THREADING_ENABLED 0
 #endif  // CHRE_MULTI_THREADING_ENABLED
 
-// Temporary flag to disable AtomicUint8 until all platforms implement it
-#ifndef CHRE_ATOMIC_UINT8_ENABLED
-#define CHRE_ATOMIC_UINT8_ENABLED 0
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
+// The maximum number of EventLoops that can be enabled.
+// This is used to allocate bits in the NanoappInstanceId.
+//
+// By default, this is 16 if CHRE_MULTI_THREADING_ENABLED is enabled,
+// and 1 if disabled.
+#ifndef CHRE_MAX_EVENT_LOOPS
+#if CHRE_MULTI_THREADING_ENABLED
+#define CHRE_MAX_EVENT_LOOPS 16
+#else
+#define CHRE_MAX_EVENT_LOOPS 1
+#endif
+#endif  // CHRE_MAX_EVENT_LOOPS
 
 // Temporary flag to disable AtomicUint32Ref until all platforms implement it
 #ifndef CHRE_ATOMIC_UINT32_REF_ENABLED
@@ -85,12 +117,23 @@
 
 // CHRE_ATOMIC_UINT8_ENABLED and CHRE_PLATFORM_EVENT_LOOP_ENABLED must be
 // enabled for multi-threading.
-#if CHRE_MULTI_THREADING_ENABLED && \
-    (!CHRE_ATOMIC_UINT8_ENABLED || !CHRE_PLATFORM_EVENT_LOOP_ENABLED)
-#error "Multi-threading requires atomic uint8 and platform event loop"
+// CHRE_PLATFORM_EVENT_LOOP_ENABLED must be enabled for multi-threading.
+#if CHRE_MULTI_THREADING_ENABLED && !CHRE_PLATFORM_EVENT_LOOP_ENABLED
+#error "Multi-threading requires platform event loop"
 #endif
-// Temporary flag to disable PlatformNanoapp::openNanoapp as a platform
-// interface until all platforms implement it
-#ifndef CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
-#define CHRE_PLATFORM_OPEN_NANOAPP_ENABLED 0
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
+
+#ifndef CHRE_HOST_COMMS_MESSAGE_POOL_BLOCK_SIZE
+#define CHRE_HOST_COMMS_MESSAGE_POOL_BLOCK_SIZE 8
+#endif  // CHRE_HOST_COMMS_MESSAGE_POOL_BLOCK_SIZE
+
+#ifndef CHRE_HOST_COMMS_MESSAGE_POOL_MAX_BLOCK_COUNT
+#define CHRE_HOST_COMMS_MESSAGE_POOL_MAX_BLOCK_COUNT (chre::kDynamicExtent)
+#endif  // CHRE_HOST_COMMS_MESSAGE_POOL_MAX_BLOCK_COUNT
+
+#ifndef CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+#define CHRE_ASYNC_SENSOR_CONFIG_ENABLED 0
+#endif  // CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+
+#ifndef NANOAPP_MAX_LOADABLE_SEGMENTS
+#define NANOAPP_MAX_LOADABLE_SEGMENTS 2
+#endif  // NANOAPP_MAX_LOADABLE_SEGMENTS

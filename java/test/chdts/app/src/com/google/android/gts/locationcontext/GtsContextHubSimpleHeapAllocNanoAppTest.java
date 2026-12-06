@@ -15,64 +15,56 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
 import androidx.test.runner.AndroidJUnit4;
 
-import com.google.android.chre.test.chqts.ContextHubTestConstants.MessageType;
-import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.chre.test.chqts.ContextHubSimpleHeapAllocTestExecutor;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
-import org.junit.Assert;
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
+import org.junit.Test;
 import org.junit.runner.RunWith;
 
 /**
- * Performs simple allocation and freeing from the heap.
- *
- * Requires the host to send an additional message to tell us to free.
- *
- * Protocol:
- * Host:    SIMPLE_HEAP_ALLOC
- * Nanoapp: CONTINUE, no data
- * Host:    CONTINUE, no data
- * Nanoapp: SUCCESS, no data
- *
- * This is paired with nanoapps/general_test/simple_heap_alloc_test.h.
+ * Checks that the simple heap allocation test functionality works.
  */
 @RunWith(AndroidJUnit4.class)
-public class GtsContextHubSimpleHeapAllocNanoAppTest extends GtsContextHubGeneralNanoAppTestBase {
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+public class GtsContextHubSimpleHeapAllocNanoAppTest extends GtsContextHubTestBase {
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private boolean mFirstMessage = true;
-    private static final TestNames TEST_NAME = TestNames.SIMPLE_HEAP_ALLOC;
+    private final ContextHubSimpleHeapAllocTestExecutor mExecutor;
 
-    @Override
-    protected void handleMessageFromNanoApp(
-            TestNames testName, MessageType type, byte[] data) {
-        if (type != MessageType.CONTINUE) {
-            unexpectedMessageFailure(testName, type, data);
-            return;
+    private static final long TIMEOUT_SECONDS = 5;
+
+    public GtsContextHubSimpleHeapAllocNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubSimpleHeapAllocTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo());
+        } else {
+            mExecutor = new ContextHubSimpleHeapAllocTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"));
         }
-
-        Assert.assertTrue("Multiple CONTINUE messages from nanoapp",
-                          mFirstMessage);
-        mFirstMessage = false;
-        Assert.assertEquals("Expected 0 bytes data from nanoapp CONTINUE; "
-                + "got " + data.length + " bytes",
-                0, data.length);
-
-        byte[] emptyData = new byte[0];
-        sendMessageToNanoApp(TEST_NAME, MessageType.CONTINUE, emptyData);
     }
 
-    @Override
-    protected TestNames[] getTestNames() {
-        TestNames[] ret = { TEST_NAME };
-        return ret;
+    @Before
+    public void setUp() {
+        mExecutor.init();
     }
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        // If we haven't done our entire back and forth within five seconds,
-        // something must be fundamentally wrong.
-        return 5;
+    @Test
+    public void testSimpleHeapAlloc() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
+    }
+
+    @After
+    public void tearDown() {
+        mExecutor.deinit();
     }
 }

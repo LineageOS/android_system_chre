@@ -25,6 +25,7 @@
 #include "chre/platform/mutex.h"
 #include "chre/platform/shared/bt_snoop_log.h"
 #include "chre/platform/shared/fbs/host_messages_generated.h"
+#include "chre/util/thread_annotations.h"
 
 namespace chre {
 
@@ -213,17 +214,20 @@ class LogBuffer {
    * @return true if log would cause an overflow of the buffer and would
    * overwrite a log if it was pushed onto the buffer.
    */
-  bool logWouldCauseOverflow(size_t logSize);
+  bool logWouldCauseOverflow(size_t logSize) const;
 
   /**
-   * Transfer all data from one log buffer to another. The destination log
-   * buffer must have equal or greater capacity than this buffer. The
-   * otherBuffer will be reset prior to this buffer's data being transferred to
-   * it and after the transfer this buffer will be reset. This method is
-   * thread-safe and will ensure that logs are kept in FIFO ordering during a
-   * transfer operation.
+   * Transfers all logs from this buffer into otherBuffer in FIFO order and
+   * resets this buffer. Thread-safe.
    *
-   * @param otherBuffer The log buffer that is transferred to.
+   * Guarantees that otherBuffer will contain the transferred logs in a contiguous
+   * linear layout starting at index 0 for zero-copy access via getBufferData().
+   * Existing logs in otherBuffer are preserved if they fit; otherwise, older
+   * logs are discarded. Dropped log counts from both buffers are accumulated
+   * in otherBuffer.
+   *
+   * @param otherBuffer The destination log buffer. Must have equal or greater
+   *                    capacity than this buffer.
    */
   void transferTo(LogBuffer &otherBuffer);
 
@@ -249,20 +253,25 @@ class LogBuffer {
   void reset();
 
   /**
+   * Thread safe.
+   *
+   * Returns a pointer to the start of the underlying data buffer.
+   * Asserts that the buffer is linear starting at index 0 (mBufferDataHeadIndex == 0).
+   *
    * The data inside the buffer that is returned may be altered by
    * another thread so it is up to the calling code to ensure that race
    * conditions do not occur on writes to the data.
    *
    * @return The pointer to the underlying data buffer.
    */
-  const uint8_t *getBufferData();
+  const uint8_t *getBufferData() const;
 
   /**
    * Thread safe.
    *
    * @return The current buffer size.
    */
-  size_t getBufferSize();
+  size_t getBufferSize() const;
 
   /**
    *
@@ -271,7 +280,7 @@ class LogBuffer {
    * @return The number of logs dropped since the object was last reset or
    * instantiated.
    */
-  size_t getNumLogsDropped();
+  size_t getNumLogsDropped() const;
 
   /**
    * @param startingIndex The index to start from.
@@ -280,7 +289,7 @@ class LogBuffer {
    * found at most kLogMaxSize bytes away from the startingIndex then
    * kLogMaxSize is returned.
    */
-  size_t getLogDataLength(size_t startingIndex, LogType type);
+  size_t getLogDataLength(size_t startingIndex, LogType type) const;
 
  private:
   /**
@@ -300,11 +309,11 @@ class LogBuffer {
    * @param size The number of bytes to copy into the buffer.
    * @param source The memory location to copy from.
    */
-  void copyToBuffer(size_t size, const void *source);
+  void copyToBufferLocked(size_t size, const void *source) CHRE_REQUIRES(mLock);
 
   template <typename Type>
-  void copyVarToBuffer(const Type *var) {
-    copyToBuffer(sizeof(Type), var);
+  void copyVarToBufferLocked(const Type *var) CHRE_REQUIRES(mLock) {
+    copyToBufferLocked(sizeof(Type), var);
   }
 
   /**
@@ -314,17 +323,19 @@ class LogBuffer {
    * @param size The number of bytes to copy into the buffer.
    * @param destination The memory location to copy to.
    */
-  void copyFromBuffer(size_t size, void *destination);
+  void copyFromBufferLocked(size_t size,
+                            void *destination) CHRE_REQUIRES(mLock);
 
   /**
    * Same as copyLogs method but requires that a lock already be held.
    */
-  size_t copyLogsLocked(void *destination, size_t size, size_t *numLogsDropped);
+  size_t copyLogsLocked(void *destination, size_t size,
+                        size_t *numLogsDropped) CHRE_REQUIRES(mLock);
 
   /**
    * Same as reset method but requires that a lock already be held.
    */
-  void resetLocked();
+  void resetLocked() CHRE_REQUIRES(mLock);
 
   /**
    * Get next index indicating the start of a log entry from the starting
@@ -335,7 +346,7 @@ class LogBuffer {
    *        log message.
    * @return The next starting log index.
    */
-  size_t getNextLogIndex(size_t startingIndex, size_t *logSize);
+  size_t getNextLogIndex(size_t startingIndex, size_t *logSize) const;
 
   /**
    * Encode the received log message (if tokenization or similar encoding
@@ -362,7 +373,20 @@ class LogBuffer {
    * than max size. This function must only be called with the log buffer mutex
    * locked.
    */
-  void discardExcessOldLogsLocked(uint8_t currentLogLen);
+  void discardExcessOldLogsLocked(size_t currentLogLen) CHRE_REQUIRES(mLock);
+
+  /**
+   * Drops the oldest log from the buffer and updates the dropped log count.
+   * This function must only be called with the log buffer mutex locked.
+   */
+  void dropOldestLogLocked() CHRE_REQUIRES(mLock);
+
+  /**
+   * Drops all logs from the buffer, updates the dropped log count, and resets
+   * head and tail indices to 0. This function must only be called with the log
+   * buffer mutex locked.
+   */
+  void discardAllLogsLocked() CHRE_REQUIRES(mLock);
 
   /**
    * Add an encoding header to the log message if the encoding param is true.
@@ -370,7 +394,8 @@ class LogBuffer {
    */
   void encodeAndCopyLogLocked(LogBufferLogLevel level, uint32_t timestampMs,
                               const void *logBuffer, uint8_t logLen,
-                              LogType type, uint16_t instanceId);
+                              LogType type,
+                              uint16_t instanceId) CHRE_REQUIRES(mLock);
 
   /**
    * Send ready to dispatch logs over, based on the current log notification
@@ -382,7 +407,7 @@ class LogBuffer {
    * @param metadata The metadata of the log message.
    * @return The log type of the log message.
    */
-  LogType getLogTypeFromMetadata(uint8_t metadata);
+  LogType getLogTypeFromMetadata(uint8_t metadata) const;
 
   /**
    * Set the upper nibble of the log metadata based on log type and log level.
@@ -391,14 +416,14 @@ class LogBuffer {
    * @param logLevel The log level of the log message.
    * @return The metadata of the log message.
    */
-  uint8_t setLogMetadata(LogType type, LogBufferLogLevel logLevel);
+  uint8_t setLogMetadata(LogType type, LogBufferLogLevel logLevel) const;
 
   /**
    * @param type The log type of the log message.
    * @param size The size of the current log message.
    * @return True if the log exceeds max size allowed.
    */
-  bool tokenizedLogExceedsMaxSize(LogType type, size_t size);
+  bool tokenizedLogExceedsMaxSize(LogType type, size_t size) const;
 
   /**
    * The buffer data is stored in the format
@@ -428,15 +453,15 @@ class LogBuffer {
   // TODO(b/170870354): Create a cirular buffer class to reuse this concept in
   // other parts of CHRE
   //! The buffer data head index
-  size_t mBufferDataHeadIndex = 0;
+  size_t mBufferDataHeadIndex CHRE_GUARDED_BY(mLock) = 0;
   //! The buffer data tail index
-  size_t mBufferDataTailIndex = 0;
+  size_t mBufferDataTailIndex CHRE_GUARDED_BY(mLock) = 0;
   //! The current size of the data buffer
-  size_t mBufferDataSize = 0;
+  size_t mBufferDataSize CHRE_GUARDED_BY(mLock) = 0;
   //! The buffer max size
   size_t mBufferMaxSize;
   //! The number of logs that have been dropped
-  size_t mNumLogsDropped = 0;
+  size_t mNumLogsDropped CHRE_GUARDED_BY(mLock) = 0;
   //! The buffer min size
   // TODO(b/170870354): Setup a more appropriate min size
   static constexpr size_t kBufferMinSize = 1024;  // 1KB
@@ -444,14 +469,14 @@ class LogBuffer {
   //! The callback object
   LogBufferCallbackInterface *mCallback;
   //! The notification setting object
-  LogBufferNotificationSetting mNotificationSetting =
+  LogBufferNotificationSetting mNotificationSetting CHRE_GUARDED_BY(mLock) =
       LogBufferNotificationSetting::ALWAYS;
   //! The number of bytes that will trigger the threshold notification
-  size_t mNotificationThresholdBytes = 0;
+  size_t mNotificationThresholdBytes CHRE_GUARDED_BY(mLock) = 0;
 
   // TODO(srok): Optimize the locking scheme
   //! The mutex guarding all thread safe operations.
-  Mutex mLock;
+  mutable Mutex mLock;
 };
 
 }  // namespace chre

@@ -93,6 +93,20 @@ Some advanced features of gtest (SCOPED_TRACE, etc.) are unsupported by Pigweed.
 
 The framework has been tested with Pigweed's git revision ee460238b8a7ec0a6b4f61fe7e67a12231db6d3e.
 
+## Simulation tests
+
+Simulation tests run on the host Linux platform (`test/simulation/`) and
+validate high-level CHRE framework behavior, including multi-threaded event
+loop execution (`MultiThreadTestBase`). Simulation tests can be executed via
+`atest`:
+
+```bash
+atest --host chre_simulation_tests
+```
+
+Refer to [test/simulation/README.md](/test/simulation/README.md) for details on
+writing simulation tests.
+
 ## PAL implementation tests
 
 PAL implementation tests verify implementations of PAL interfaces adhere to the

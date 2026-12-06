@@ -143,6 +143,9 @@ class MockDataFlowManager : public DataFlowManager {
       (pw::Result<std::pair<DataFlowInfo, std::optional<SharedDataRegion>>>),
       addOffloadSink, (const DataFlowSinkRegistrationParams &params),
       (override));
+  MOCK_METHOD(pw::Status, updateOffloadSinkMetadataOffset,
+              (DataFlowId flowId, EndpointId sink, uint32_t metadataOffsetBytes),
+              (override));
   MOCK_METHOD(pw::Result<DataFlowSinkContext>, addHostSink,
               (DataFlowId flowId, EndpointId source, EndpointId sink,
                int32_t primaryRegionId, int32_t sinkMetadataRegionId,
@@ -199,6 +202,8 @@ class MessageHubManagerTest : public ::testing::Test {
   void reinit(HostHubDownCb cb) {
     auto deathRecipient = std::make_unique<NiceMock<MockDeathRecipient>>();
     mDeathRecipient = deathRecipient.get();
+    ON_CALL(*deathRecipient, isRemote(_))
+        .WillByDefault(Return(true));
     ON_CALL(*deathRecipient, linkCallback(_, _))
         .WillByDefault(Return(pw::OkStatus()));
     ON_CALL(*deathRecipient, unlinkCallback(_, _))
@@ -250,6 +255,8 @@ class MessageHubManagerTest : public ::testing::Test {
                 (const std::shared_ptr<IEndpointCallback> &,
                  DeathRecipientCookie *),
                 (override));
+    MOCK_METHOD(bool, isRemote,
+                (const std::shared_ptr<IEndpointCallback> &), (override));
   };
 
   std::shared_ptr<MockDataFlowManager> mDataFlowManager;
@@ -284,6 +291,25 @@ TEST_F(MessageHubManagerTest, CreateAndUnregisterHostHub) {
 
   EXPECT_CALL(*mDeathRecipient, unlinkCallback(MatchSp(mHostHubCb), cookie))
       .WillOnce(Return(pw::OkStatus()));
+  mHostHub->unregister();
+  EXPECT_EQ(mHostHub->unregister(), pw::Status::Aborted());
+  EXPECT_THAT(mManager->getHostHub(kHub1Id), IsNull());
+}
+
+TEST_F(MessageHubManagerTest, CreateAndUnregisterLocalHostHub) {
+  mHostHubCb = SharedRefBase::make<MockEndpointCallback>();
+  EXPECT_CALL(*mDeathRecipient, isRemote(MatchSp(mHostHubCb)))
+      .WillOnce(Return(false));
+  EXPECT_CALL(*mDeathRecipient, linkCallback(_, _)).Times(0);
+
+  auto statusOrHub = mManager->createHostHub(mHostHubCb, kHub1Info, 0, 0);
+  ASSERT_TRUE(statusOrHub.ok());
+
+  mHostHub = *statusOrHub;
+  EXPECT_EQ(mHostHub->id(), kHub1Id);
+  EXPECT_EQ(mHostHub, mManager->getHostHub(kHub1Id));
+
+  EXPECT_CALL(*mDeathRecipient, unlinkCallback(_, _)).Times(0);
   mHostHub->unregister();
   EXPECT_EQ(mHostHub->unregister(), pw::Status::Aborted());
   EXPECT_THAT(mManager->getHostHub(kHub1Id), IsNull());
@@ -751,6 +777,70 @@ TEST_F(MessageHubManagerTest, ActiveSessionHostEndpointGone) {
   EXPECT_EQ(mHostHub->checkSessionOpen(sessionId), pw::Status::NotFound());
 }
 
+TEST_F(MessageHubManagerTest, GetSessionEmbeddedEndpoint) {
+  // Verifies that the embedded endpoint of a valid session can be retrieved.
+  setupDefaultHubs();
+  auto range = *mHostHub->reserveSessionIdRange(1);
+  uint16_t sessionId = range.first;
+
+  // Explicitly open a session with kEndpoint2_1Info so the expected result is
+  // clear.
+  ASSERT_TRUE(mHostHub
+                  ->openSession(kEndpoint1_1Info.id, kEndpoint2_1Info.id,
+                                sessionId, {}, /*hostInitiated=*/true)
+                  .ok());
+  ASSERT_TRUE(mManager->getHostHub(kHub1Id)
+                  ->ackSession(sessionId,
+                               /*hostAcked=*/false)
+                  .ok());
+
+  auto result = mHostHub->getSessionEmbeddedEndpoint(sessionId);
+  ASSERT_TRUE(result.ok());
+  EXPECT_EQ(result->id, kEndpoint2_1Info.id.id);
+  EXPECT_EQ(result->hubId, kEndpoint2_1Info.id.hubId);
+}
+
+TEST_F(MessageHubManagerTest, GetSessionEmbeddedEndpointUnknownSession) {
+  // Verifies that retrieving the embedded endpoint for an unknown session
+  // fails.
+  setupDefaultHubs();
+
+  auto result = mHostHub->getSessionEmbeddedEndpoint(12345);
+  EXPECT_EQ(result.status(), pw::Status::NotFound());
+}
+
+TEST_F(MessageHubManagerTest, GetSessionHostEndpoint) {
+  // Verifies that the host endpoint of a session is correctly retrieved.
+  setupDefaultHubs();
+  auto range = *mHostHub->reserveSessionIdRange(1);
+  uint16_t sessionId = range.first;
+
+  // Explicitly open a session with kEndpoint1_1Info so the expected result is
+  // clear.
+  ASSERT_TRUE(mHostHub
+                  ->openSession(kEndpoint1_1Info.id, kEndpoint2_1Info.id,
+                                sessionId, {}, /*hostInitiated=*/true)
+                  .ok());
+  ASSERT_TRUE(mManager->getHostHub(kHub1Id)
+                  ->ackSession(sessionId,
+                               /*hostAcked=*/false)
+                  .ok());
+
+  auto result = mHostHub->getSessionHostEndpoint(sessionId);
+  ASSERT_TRUE(result.ok());
+  EXPECT_EQ(result->id, kEndpoint1_1Info.id.id);
+  EXPECT_EQ(result->hubId, kEndpoint1_1Info.id.hubId);
+}
+
+TEST_F(MessageHubManagerTest, GetSessionHostEndpointUnknownSession) {
+  // Verifies that retrieving the host endpoint for an unknown session
+  // fails.
+  setupDefaultHubs();
+
+  auto result = mHostHub->getSessionHostEndpoint(12345);
+  EXPECT_EQ(result.status(), pw::Status::NotFound());
+}
+
 TEST_F(MessageHubManagerTest, HandleMessage) {
   auto sessionId = setupDefaultHubsAndSession();
 
@@ -822,6 +912,10 @@ TEST_F(MessageHubManagerTest, AddSinkToHostSourceDataFlow) {
       }));
 
   const int32_t kSinkMetadataOffsetBytes = 1024;
+  EXPECT_CALL(*mDataFlowManager,
+              updateOffloadSinkMetadataOffset(params.context.id, params.sinkId,
+                                              kSinkMetadataOffsetBytes))
+      .WillOnce(Return(pw::OkStatus()));
   auto callback = SharedRefBase::make<MockRegisterOffloadSinkCallback>();
   EXPECT_CALL(*callback, addSinkInRegion(_, _))
       .WillOnce(Invoke([](const std::optional<SharedDataRegion> &,
@@ -854,6 +948,10 @@ TEST_F(MessageHubManagerTest, AddSinkToHostSourceDataFlowWithRegion) {
       }));
 
   const int32_t kSinkMetadataOffsetBytes = 1024;
+  EXPECT_CALL(*mDataFlowManager,
+              updateOffloadSinkMetadataOffset(params.context.id, params.sinkId,
+                                              kSinkMetadataOffsetBytes))
+      .WillOnce(Return(pw::OkStatus()));
   auto callback = SharedRefBase::make<MockRegisterOffloadSinkCallback>();
   EXPECT_CALL(*callback, addSinkInRegion(_, _))
       .WillOnce(Invoke([](const std::optional<SharedDataRegion> &region,
@@ -888,6 +986,10 @@ TEST_F(MessageHubManagerTest, AddSinkToHostSourceDataFlowWithSession) {
       }));
 
   const int32_t kSinkMetadataOffsetBytes = 1024;
+  EXPECT_CALL(*mDataFlowManager,
+              updateOffloadSinkMetadataOffset(params.context.id, params.sinkId,
+                                              kSinkMetadataOffsetBytes))
+      .WillOnce(Return(pw::OkStatus()));
   auto callback = SharedRefBase::make<MockRegisterOffloadSinkCallback>();
   EXPECT_CALL(*callback, addSinkInRegion(_, _))
       .WillOnce(Invoke([](const std::optional<SharedDataRegion> &,

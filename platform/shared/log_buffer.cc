@@ -72,12 +72,12 @@ void LogBuffer::handleBtLog(BtSnoopDirection direction, uint32_t timestampMs,
     uint8_t metadata =
         setLogMetadata(LogType::BLUETOOTH, LogBufferLogLevel::INFO);
 
-    copyVarToBuffer(&metadata);
-    copyVarToBuffer(&timestampMs);
-    copyVarToBuffer(&snoopLogDirection);
-    copyVarToBuffer(&logLen);
+    copyVarToBufferLocked(&metadata);
+    copyVarToBufferLocked(&timestampMs);
+    copyVarToBufferLocked(&snoopLogDirection);
+    copyVarToBufferLocked(&logLen);
 
-    copyToBuffer(logLen, buffer);
+    copyToBufferLocked(logLen, buffer);
   } else {
     // Cannot truncate a BT event. Log a failure message instead.
     constexpr char kBtSnoopLogGenericErrorMsg[] =
@@ -87,7 +87,7 @@ void LogBuffer::handleBtLog(BtSnoopDirection direction, uint32_t timestampMs,
         "Error meessage size needs to be smaller than max log length");
     logLen = static_cast<uint8_t>(sizeof(kBtSnoopLogGenericErrorMsg));
     copyLogToBuffer(LogBufferLogLevel::INFO, timestampMs,
-                    kBtSnoopLogGenericErrorMsg, logLen, LogType::BLUETOOTH);
+                    kBtSnoopLogGenericErrorMsg, logLen, LogType::STRING);
   }
   dispatch();
 }
@@ -113,30 +113,55 @@ size_t LogBuffer::copyLogs(void *destination, size_t size,
   return copyLogsLocked(destination, size, numLogsDropped);
 }
 
-bool LogBuffer::logWouldCauseOverflow(size_t logSize) {
+bool LogBuffer::logWouldCauseOverflow(size_t logSize) const {
   LockGuard<Mutex> lock(mLock);
   return (mBufferDataSize + logSize + kLogDataOffset > mBufferMaxSize);
 }
 
 void LogBuffer::transferTo(LogBuffer &buffer) {
-  LockGuard<Mutex> lockGuardOther(buffer.mLock);
-  size_t numLogsDropped;
-  size_t bytesCopied;
-  {
-    LockGuard<Mutex> lockGuardThis(mLock);
-    // The buffer being transferred to should be as big or bigger.
-    CHRE_ASSERT(buffer.mBufferMaxSize >= mBufferMaxSize);
-
-    buffer.resetLocked();
-
-    bytesCopied = copyLogsLocked(buffer.mBufferData, buffer.mBufferMaxSize,
-                                 &numLogsDropped);
-
-    resetLocked();
+  if (this == &buffer) {
+    return;
   }
-  buffer.mBufferDataTailIndex = bytesCopied % buffer.mBufferMaxSize;
-  buffer.mBufferDataSize = bytesCopied;
-  buffer.mNumLogsDropped = numLogsDropped;
+
+  LockGuard<Mutex> lockGuardOther(buffer.mLock);
+  LockGuard<Mutex> lockGuardThis(mLock);
+
+  if (mBufferDataSize == 0) {
+    return;
+  }
+
+  // The buffer being transferred to should be as big or bigger.
+  CHRE_ASSERT(buffer.mBufferMaxSize >= mBufferMaxSize);
+
+  // If the target buffer already contains linear data (headIndex == 0) and
+  // both buffers fit within the target capacity, preserve existing target logs.
+  // Otherwise, discard target logs and reset to guarantee transferred logs
+  // start contiguously at index 0 (mBufferDataHeadIndex == 0) for zero-copy
+  // access via getBufferData().
+  if (buffer.mBufferDataHeadIndex == 0 &&
+      (buffer.mBufferDataSize + mBufferDataSize <= buffer.mBufferMaxSize)) {
+    // Both fit linearly; preserve existing logs in buffer.
+  } else {
+    buffer.discardAllLogsLocked();
+  }
+
+  if (mBufferDataHeadIndex + mBufferDataSize > mBufferMaxSize) {
+    size_t firstSize = mBufferMaxSize - mBufferDataHeadIndex;
+    size_t secondSize = mBufferDataSize - firstSize;
+    buffer.copyToBufferLocked(firstSize,
+                              &mBufferData[mBufferDataHeadIndex]);
+    buffer.copyToBufferLocked(secondSize, mBufferData);
+  } else {
+    buffer.copyToBufferLocked(mBufferDataSize,
+                              &mBufferData[mBufferDataHeadIndex]);
+  }
+
+  size_t expectedTailIndex = buffer.mBufferDataSize % buffer.mBufferMaxSize;
+  CHRE_ASSERT(buffer.mBufferDataHeadIndex == 0);
+  CHRE_ASSERT(buffer.mBufferDataTailIndex == expectedTailIndex);
+
+  buffer.mNumLogsDropped += mNumLogsDropped;
+  resetLocked();
 }
 
 void LogBuffer::updateNotificationSetting(LogBufferNotificationSetting setting,
@@ -152,16 +177,18 @@ void LogBuffer::reset() {
   resetLocked();
 }
 
-const uint8_t *LogBuffer::getBufferData() {
+const uint8_t *LogBuffer::getBufferData() const {
+  LockGuard<Mutex> lockGuard(mLock);
+  CHRE_ASSERT(mBufferDataHeadIndex == 0);
   return mBufferData;
 }
 
-size_t LogBuffer::getBufferSize() {
+size_t LogBuffer::getBufferSize() const {
   LockGuard<Mutex> lockGuard(mLock);
   return mBufferDataSize;
 }
 
-size_t LogBuffer::getNumLogsDropped() {
+size_t LogBuffer::getNumLogsDropped() const {
   LockGuard<Mutex> lockGuard(mLock);
   return mNumLogsDropped;
 }
@@ -171,7 +198,7 @@ size_t LogBuffer::incrementAndModByBufferMaxSize(size_t originalVal,
   return (originalVal + incrementBy) % mBufferMaxSize;
 }
 
-void LogBuffer::copyToBuffer(size_t size, const void *source) {
+void LogBuffer::copyToBufferLocked(size_t size, const void *source) {
   const uint8_t *sourceBytes = static_cast<const uint8_t *>(source);
   if (mBufferDataTailIndex + size > mBufferMaxSize) {
     size_t firstSize = mBufferMaxSize - mBufferDataTailIndex;
@@ -186,7 +213,7 @@ void LogBuffer::copyToBuffer(size_t size, const void *source) {
       incrementAndModByBufferMaxSize(mBufferDataTailIndex, size);
 }
 
-void LogBuffer::copyFromBuffer(size_t size, void *destination) {
+void LogBuffer::copyFromBufferLocked(size_t size, void *destination) {
   uint8_t *destinationBytes = static_cast<uint8_t *>(destination);
   if (mBufferDataHeadIndex + size > mBufferMaxSize) {
     size_t firstSize = mBufferMaxSize - mBufferDataHeadIndex;
@@ -217,7 +244,7 @@ size_t LogBuffer::copyLogsLocked(void *destination, size_t size,
         logStartIndex = getNextLogIndex(logStartIndex, &logSize);
       }
     }
-    copyFromBuffer(copySize, destination);
+    copyFromBufferLocked(copySize, destination);
   }
 
   *numLogsDropped = mNumLogsDropped;
@@ -232,7 +259,7 @@ void LogBuffer::resetLocked() {
   mNumLogsDropped = 0;
 }
 
-size_t LogBuffer::getNextLogIndex(size_t startingIndex, size_t *logSize) {
+size_t LogBuffer::getNextLogIndex(size_t startingIndex, size_t *logSize) const {
   size_t logDataStartIndex =
       incrementAndModByBufferMaxSize(startingIndex, kLogDataOffset);
   LogType type = getLogTypeFromMetadata(mBufferData[startingIndex]);
@@ -241,7 +268,7 @@ size_t LogBuffer::getNextLogIndex(size_t startingIndex, size_t *logSize) {
   return incrementAndModByBufferMaxSize(startingIndex, *logSize);
 }
 
-size_t LogBuffer::getLogDataLength(size_t startingIndex, LogType type) {
+size_t LogBuffer::getLogDataLength(size_t startingIndex, LogType type) const {
   size_t currentIndex = startingIndex;
   size_t numBytes = kLogMaxSize;
 
@@ -330,14 +357,28 @@ void LogBuffer::copyLogToBuffer(LogBufferLogLevel level, uint32_t timestampMs,
                          instanceId);
 }
 
-void LogBuffer::discardExcessOldLogsLocked(uint8_t currentLogLen) {
+void LogBuffer::discardExcessOldLogsLocked(size_t currentLogLen) {
   size_t totalLogSize = kLogDataOffset + currentLogLen;
   while (mBufferDataSize + totalLogSize > mBufferMaxSize) {
+    dropOldestLogLocked();
+  }
+}
+
+void LogBuffer::dropOldestLogLocked() {
+  if (mBufferDataSize > 0) {
     mNumLogsDropped++;
     size_t logSize;
     mBufferDataHeadIndex = getNextLogIndex(mBufferDataHeadIndex, &logSize);
     mBufferDataSize -= logSize;
   }
+}
+
+void LogBuffer::discardAllLogsLocked() {
+  while (mBufferDataSize > 0) {
+    dropOldestLogLocked();
+  }
+  mBufferDataHeadIndex = 0;
+  mBufferDataTailIndex = 0;
 }
 
 void LogBuffer::encodeAndCopyLogLocked(LogBufferLogLevel level,
@@ -346,26 +387,32 @@ void LogBuffer::encodeAndCopyLogLocked(LogBufferLogLevel level,
                                        LogType type, uint16_t instanceId) {
   uint8_t metadata = setLogMetadata(type, level);
 
-  copyVarToBuffer(&metadata);
-  copyVarToBuffer(&timestampMs);
+  copyVarToBufferLocked(&metadata);
+  copyVarToBufferLocked(&timestampMs);
 
   if (type == LogType::NANOAPP_TOKENIZED) {
-    copyVarToBuffer(&instanceId);
-    copyVarToBuffer(&logLen);
+    copyVarToBufferLocked(&instanceId);
+    copyVarToBufferLocked(&logLen);
   } else if (type == LogType::TOKENIZED) {
-    copyVarToBuffer(&logLen);
+    copyVarToBufferLocked(&logLen);
   }
-  copyToBuffer(logLen, logBuffer);
+  copyToBufferLocked(logLen, logBuffer);
   if (type == LogType::STRING) {
-    copyToBuffer(1, reinterpret_cast<const void *>("\0"));
+    copyToBufferLocked(1, reinterpret_cast<const void *>("\0"));
   }
 }
 
 void LogBuffer::dispatch() {
-  if (mCallback != nullptr) {
+  if (mCallback == nullptr) {
+    return;
+  }
+
+  bool shouldNotify = false;
+  {
+    LockGuard<Mutex> lock(mLock);
     switch (mNotificationSetting) {
       case LogBufferNotificationSetting::ALWAYS: {
-        mCallback->onLogsReady();
+        shouldNotify = true;
         break;
       }
       case LogBufferNotificationSetting::NEVER: {
@@ -373,15 +420,19 @@ void LogBuffer::dispatch() {
       }
       case LogBufferNotificationSetting::THRESHOLD: {
         if (mBufferDataSize > mNotificationThresholdBytes) {
-          mCallback->onLogsReady();
+          shouldNotify = true;
         }
         break;
       }
     }
   }
+
+  if (shouldNotify) {
+    mCallback->onLogsReady();
+  }
 }
 
-LogType LogBuffer::getLogTypeFromMetadata(uint8_t metadata) {
+LogType LogBuffer::getLogTypeFromMetadata(uint8_t metadata) const {
   LogType type;
   if (((metadata & 0x20) != 0) && ((metadata & 0x10) != 0)) {
     type = LogType::NANOAPP_TOKENIZED;
@@ -395,11 +446,11 @@ LogType LogBuffer::getLogTypeFromMetadata(uint8_t metadata) {
   return type;
 }
 
-uint8_t LogBuffer::setLogMetadata(LogType type, LogBufferLogLevel logLevel) {
+uint8_t LogBuffer::setLogMetadata(LogType type, LogBufferLogLevel logLevel) const {
   return static_cast<uint8_t>(type) << 4 | static_cast<uint8_t>(logLevel);
 }
 
-bool LogBuffer::tokenizedLogExceedsMaxSize(LogType type, size_t size) {
+bool LogBuffer::tokenizedLogExceedsMaxSize(LogType type, size_t size) const {
   return (type == LogType::TOKENIZED &&
           size >= kLogMaxSize - kTokenizedLogOffset) ||
          (type == LogType::NANOAPP_TOKENIZED &&

@@ -34,13 +34,17 @@ import org.junit.runner.RunWith;
 public class GtsContextHubBleSettingsTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubBleSettingsTestExecutor mExecutor =
-            new ContextHubBleSettingsTestExecutor(
-                    ContextHubHostTestUtil.createNanoAppBinary(
-                            getContextHubInfo(), "chre_settings_test.napp"));
+    private ContextHubBleSettingsTestExecutor mExecutor;
 
     @Before
     public void setUp() throws InterruptedException {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubBleSettingsTestExecutor();
+        } else {
+            mExecutor = new ContextHubBleSettingsTestExecutor(
+                    ContextHubHostTestUtil.createNanoAppBinary(
+                            getContextHubInfo(), "chre_settings_test.napp"));
+        }
         mExecutor.setUp();
     }
 

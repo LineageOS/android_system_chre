@@ -38,19 +38,19 @@ class ChreApiBleFunctions {
   virtual uint32_t GetCapabilities();
   virtual uint32_t GetFilterCapabilities();
   virtual bool StartScanAsync(BleScanMode mode, uint32_t reportDelayMs,
-                              const BleScanFilter *filter);
+                              const BleScanFilter* filter);
   virtual bool StartScanAsyncV1_9(BleScanMode mode, uint32_t reportDelayMs,
-                                  const chreBleScanFilterV1_9 *filter,
-                                  const void *cookie);
+                                  const chreBleScanFilterV1_9* filter,
+                                  const void* cookie);
   virtual bool StopScanAsync();
-  virtual bool StopScanAsyncV1_9(const void *cookie);
-  virtual bool FlushAsync(const void *cookie);
-  virtual bool ReadRssiAsync(uint16_t connectionHandle, const void *cookie);
-  virtual bool GetScanStatus(struct chreBleScanStatus *status);
+  virtual bool StopScanAsyncV1_9(const void* cookie);
+  virtual bool FlushAsync(const void* cookie);
+  virtual bool ReadRssiAsync(uint16_t connectionHandle, const void* cookie);
+  virtual bool GetScanStatus(struct chreBleScanStatus* status);
   virtual bool SocketAccept(uint64_t socketId);
-  virtual int32_t SocketSend(uint64_t socketId, const void *data,
+  virtual int32_t SocketSend(uint64_t socketId, const void* data,
                              uint16_t length,
-                             chreBleSocketPacketFreeFunction *freeCallback);
+                             chreBleSocketPacketFreeFunction* freeCallback);
 };
 
 }  // namespace contexthub

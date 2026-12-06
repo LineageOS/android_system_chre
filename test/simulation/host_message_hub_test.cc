@@ -247,6 +247,23 @@ class HostMessageHubTest : public SingleThreadTestBase {
         .RetiresOnSaturation();
   }
 
+  void setupSession(
+      SessionId sessionId = MessageRouter::kDefaultReservedSessionId,
+      const char *serviceDescriptor = nullptr,
+      DynamicVector<ServiceInfo> &&services = {}) {
+    getManager().registerHub(kHostHub);
+    getManager().registerEndpoint(kHostHub.id, kEndpoints[0],
+                                  std::move(services));
+    EXPECT_CALL(mHostCallback, onSessionOpened(kHostHub.id, sessionId))
+        .Times(1);
+    EXPECT_CALL(*mEmbeddedHubCb, onSessionOpenRequest(_))
+        .WillOnce([this](const Session &session) {
+          mEmbeddedHubIntf.onSessionOpenComplete(session.sessionId);
+        });
+    getManager().openSession(kHostHub.id, kEndpoints[0].id, kEmbeddedHub.id,
+                             kEndpoints[1].id, sessionId, serviceDescriptor);
+  }
+
  protected:
   pw::IntrusivePtr<NiceMock<MockMessageHubCallback>> mEmbeddedHubCb;
   MessageRouter::MessageHub mEmbeddedHubIntf;
@@ -474,18 +491,8 @@ TEST_F(HostMessageHubTest, RegisterMaximumEndpoints) {
 }
 
 TEST_F(HostMessageHubTest, OpenAndCloseSession) {
-  getManager().registerHub(kHostHub);
-  getManager().registerEndpoint(kHostHub.id, kEndpoints[0], {});
-
   constexpr auto sessionId = MessageRouter::kDefaultReservedSessionId;
-  EXPECT_CALL(mHostCallback, onSessionOpened(kHostHub.id, sessionId)).Times(1);
-  EXPECT_CALL(*mEmbeddedHubCb, onSessionOpenRequest(_))
-      .WillOnce([this](const Session &session) {
-        mEmbeddedHubIntf.onSessionOpenComplete(session.sessionId);
-      });
-  getManager().openSession(kHostHub.id, kEndpoints[0].id, kEmbeddedHub.id,
-                           kEndpoints[1].id, sessionId,
-                           /*serviceDescriptor=*/nullptr);
+  setupSession(sessionId);
 
   EXPECT_CALL(*mEmbeddedHubCb,
               onSessionClosed(_, Reason::CLOSE_ENDPOINT_SESSION_REQUESTED))
@@ -495,18 +502,8 @@ TEST_F(HostMessageHubTest, OpenAndCloseSession) {
 }
 
 TEST_F(HostMessageHubTest, OpenSessionAndHandleClose) {
-  getManager().registerHub(kHostHub);
-  getManager().registerEndpoint(kHostHub.id, kEndpoints[0], {});
-
   constexpr auto sessionId = MessageRouter::kDefaultReservedSessionId;
-  EXPECT_CALL(mHostCallback, onSessionOpened(kHostHub.id, sessionId)).Times(1);
-  EXPECT_CALL(*mEmbeddedHubCb, onSessionOpenRequest(_))
-      .WillOnce([this](const Session &session) {
-        mEmbeddedHubIntf.onSessionOpenComplete(session.sessionId);
-      });
-  getManager().openSession(kHostHub.id, kEndpoints[0].id, kEmbeddedHub.id,
-                           kEndpoints[1].id, sessionId,
-                           /*serviceDescriptor=*/nullptr);
+  setupSession(sessionId);
 
   EXPECT_CALL(mHostCallback,
               onSessionClosed(kHostHub.id, sessionId,
@@ -536,18 +533,8 @@ TEST_F(HostMessageHubTest, OpenSessionRejected) {
 }
 
 TEST_F(HostMessageHubTest, OpenSessionWithService) {
-  getManager().registerHub(kHostHub);
-  getManager().registerEndpoint(kHostHub.id, kEndpoints[0],
-                                getHostEndpointServices());
-
-  constexpr auto sessionId = MessageRouter::kDefaultReservedSessionId;
-  EXPECT_CALL(mHostCallback, onSessionOpened(kHostHub.id, sessionId)).Times(1);
-  EXPECT_CALL(*mEmbeddedHubCb, onSessionOpenRequest(_))
-      .WillOnce([this](const Session &session) {
-        mEmbeddedHubIntf.onSessionOpenComplete(session.sessionId);
-      });
-  getManager().openSession(kHostHub.id, kEndpoints[0].id, kEmbeddedHub.id,
-                           kEndpoints[1].id, sessionId, kServiceName);
+  setupSession(MessageRouter::kDefaultReservedSessionId, kServiceName,
+               getHostEndpointServices());
 }
 
 TEST_F(HostMessageHubTest, OnOpenSessionWithService) {
@@ -586,22 +573,17 @@ MATCHER_P(DataMatcher, data, "matches data in pw::UniquePtr<std::byte[]>") {
   return arg != nullptr && !std::memcmp(arg.get(), data, arg.size());
 }
 
+MATCHER(NullDataMatcher, "matches null data in pw::UniquePtr<std::byte[]>") {
+  return arg.get() == nullptr;
+}
+
 MATCHER_P(SessionIdMatcher, session, "matches the session id in Session") {
   return arg.sessionId == session;
 }
 
 TEST_F(HostMessageHubTest, SendMessage) {
-  getManager().registerHub(kHostHub);
-  getManager().registerEndpoint(kHostHub.id, kEndpoints[0], {});
   constexpr auto sessionId = MessageRouter::kDefaultReservedSessionId;
-  EXPECT_CALL(mHostCallback, onSessionOpened(kHostHub.id, sessionId)).Times(1);
-  EXPECT_CALL(*mEmbeddedHubCb, onSessionOpenRequest(_))
-      .WillOnce([this](const Session &session) {
-        mEmbeddedHubIntf.onSessionOpenComplete(session.sessionId);
-      });
-  getManager().openSession(kHostHub.id, kEndpoints[0].id, kEmbeddedHub.id,
-                           kEndpoints[1].id, sessionId,
-                           /*serviceDescriptor=*/nullptr);
+  setupSession(sessionId);
 
   std::byte data[] = {std::byte{0xde}, std::byte{0xad}, std::byte{0xbe},
                       std::byte{0xef}};
@@ -612,27 +594,66 @@ TEST_F(HostMessageHubTest, SendMessage) {
   getManager().sendMessage(kHostHub.id, sessionId, {data, sizeof(data)}, 1, 2);
 }
 
-TEST_F(HostMessageHubTest, ReceiveMessage) {
-  getManager().registerHub(kHostHub);
-  getManager().registerEndpoint(kHostHub.id, kEndpoints[0], {});
+TEST_F(HostMessageHubTest, SendMessageSizeZero) {
   constexpr auto sessionId = MessageRouter::kDefaultReservedSessionId;
-  EXPECT_CALL(mHostCallback, onSessionOpened(kHostHub.id, sessionId)).Times(1);
-  EXPECT_CALL(*mEmbeddedHubCb, onSessionOpenRequest(_))
-      .WillOnce([this](const Session &session) {
-        mEmbeddedHubIntf.onSessionOpenComplete(session.sessionId);
-      });
-  getManager().openSession(kHostHub.id, kEndpoints[0].id, kEmbeddedHub.id,
-                           kEndpoints[1].id, sessionId,
-                           /*serviceDescriptor=*/nullptr);
+  setupSession(sessionId);
+
+  EXPECT_CALL(*mEmbeddedHubCb,
+              onMessageReceived(NullDataMatcher(), 1, 2,
+                                SessionIdMatcher(sessionId), _))
+      .Times(1);
+  getManager().sendMessage(kHostHub.id, sessionId, {}, 1, 2);
+}
+
+TEST_F(HostMessageHubTest, ReceiveMessage) {
+  constexpr auto sessionId = MessageRouter::kDefaultReservedSessionId;
+  setupSession(sessionId);
 
   std::byte bytes[] = {std::byte{0xde}, std::byte{0xad}, std::byte{0xbe},
                        std::byte{0xef}};
-  auto data = pw::allocator::GetLibCAllocator().MakeUniqueArray<std::byte>(4);
+  auto data = pw::allocator::GetLibCAllocator().MakeUnique<std::byte[]>(4);
   std::memcpy(data.get(), bytes, sizeof(bytes));
   EXPECT_CALL(mHostCallback, onMessageReceived(kHostHub.id, sessionId,
                                                DataMatcher(bytes), 1, 2))
       .Times(1);
   mEmbeddedHubIntf.sendMessage(std::move(data), 1, 2, sessionId);
+}
+
+TEST_F(HostMessageHubTest, ReceiveMessageSizeZero) {
+  constexpr auto sessionId = MessageRouter::kDefaultReservedSessionId;
+  setupSession(sessionId);
+
+  EXPECT_CALL(mHostCallback, onMessageReceived(kHostHub.id, sessionId,
+                                               NullDataMatcher(), 1, 2))
+      .Times(1);
+  mEmbeddedHubIntf.sendMessage(nullptr, 1, 2, sessionId);
+}
+
+TEST_F(HostMessageHubTest, RegisterHubTemporaryName) {
+  char tempName[64];
+  std::strncpy(tempName, "TemporaryHub1", sizeof(tempName));
+  MessageHubInfo info1 = {.id = kHostHub.id, .name = tempName};
+  getManager().registerHub(info1);
+
+  // Overwrite the temporary buffer with a new name
+  std::strncpy(tempName, "TemporaryHub2", sizeof(tempName));
+  MessageHubInfo info2 = {.id = kHostHub.id + 1, .name = tempName};
+  getManager().registerHub(info2);
+
+  // Check that the name was not overwritten
+  EXPECT_TRUE(MessageRouterSingleton::get()->forEachMessageHub(
+      [](const MessageHubInfo &hub) {
+        if (hub.id == kHostHub.id) {
+          EXPECT_STREQ(hub.name, "TemporaryHub1");
+        } else if (hub.id == kHostHub.id + 1) {
+          EXPECT_STREQ(hub.name, "TemporaryHub2");
+        }
+        return false;
+      }));
+}
+
+TEST_F(HostMessageHubTest, UnregisterInternalHubIsIgnored) {
+  getManager().unregisterHub(HostMessageHubManager::kInternalHubId);
 }
 
 }  // namespace

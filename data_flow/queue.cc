@@ -52,74 +52,94 @@ constexpr uint32_t kFlagCountMask = 0xffff0000;
 /**
  * Deallocates a block chain starting at the given head.
  *
- * @param shmemBase The base address of the shared memory.
- * @param shmemSize The size of the shared memory.
- * @param allocator The allocator used to allocate the block ring.
- * @param layout The layout of the block ring.
+ * @param region The region to deallocate the blocks from.
+ * @param localAllocator The allocator to use for private shadow nodes.
  * @param head The head of the block ring to deallocate. May be nullptr.
+ * @param stop [optional] The block at which to stop deallocating.
  */
 void deallocateBlockChain(const AllocatorRegion &region,
-                          pw::allocator::Layout layout, BlockHeader *head) {
+                          pw::Allocator &localAllocator, ShadowBlockNode *head,
+                          ShadowBlockNode *stop = nullptr) {
   if (!head) {
     return;
   }
-  for (BlockHeader *block = head; block;) {
-    auto *tmp = block;
-    block =
-        fromOffset<BlockHeader>(region, block->nextBlockOffsetBytes, layout);
-    region.allocator->Deallocate(tmp);
-    if (block == head) {
-      return;
+  ShadowBlockNode *shadowNode = head;
+  while (shadowNode) {
+    ShadowBlockNode *tmpShadow = shadowNode;
+    BlockHeader *blockToFree = shadowNode->blockHeader;
+    shadowNode = shadowNode->next;
+    region.allocator->Deallocate(blockToFree);
+    localAllocator.Delete(tmpShadow);
+    if ((stop && shadowNode == stop) || shadowNode == head) {
+      break;
     }
   }
 }
 
 /**
- * Allocate a block in shared memory.
+ * Allocate a block in shared memory along with its parallel shadow node.
  *
  * @param region The region to allocate the block from.
+ * @param localAllocator The allocator to use for private shadow nodes.
  * @param layout The layout of the block.
- * @param blockCapacity The capacity of the block. This cannot be inferred from
- * the layout as it is dependent on element size and alignment.
+ * @param blockCapacity The capacity of the block.
  * @param initBlockFn Function used to initialize the block.
- * @return The allocated block on success, nullptr on failure.
+ * @return The allocated shadow node on success, nullptr on failure.
  */
-BlockHeader *allocateBlock(const AllocatorRegion &region,
-                           pw::allocator::Layout layout, uint32_t blockCapacity,
-                           InitBlockFn initBlockFn) {
+ShadowBlockNode *allocateBlock(const AllocatorRegion &region,
+                               pw::Allocator &localAllocator,
+                               pw::allocator::Layout layout,
+                               uint32_t blockCapacity,
+                               InitBlockFn initBlockFn) {
   auto *block = static_cast<BlockHeader *>(region.allocator->Allocate(layout));
-  if (block) {
-    initBlockFn(region.base, *block, blockCapacity);
+  if (!block) {
+    return nullptr;
   }
-  return block;
+  initBlockFn(region.base, *block, blockCapacity);
+  auto *shadowNode = localAllocator.New<ShadowBlockNode>();
+  if (!shadowNode) {
+    region.allocator->Deallocate(block);
+    return nullptr;
+  }
+  shadowNode->blockHeader = block;
+  shadowNode->next = nullptr;
+  shadowNode->baseIndex = 0;
+  shadowNode->skipIndex = blockCapacity;
+  return shadowNode;
 }
 
 /**
- * Allocates a chain of blocks in shared memory.
+ * Allocates a parallel chain of blocks and shadow nodes, linking both.
  *
  * @param region The region to allocate the block(s) from.
+ * @param localAllocator The allocator to use for private shadow nodes.
  * @param layout The layout of the block ring.
- * @param blockCapacity The capacity of the block ring. This cannot be inferred
- * from the layout as it is dependent on element size and alignment.
+ * @param blockCapacity The capacity of the block ring.
  * @param count The number of blocks to allocate.
  * @param initBlockFn Function used to initialize each block.
- * @return A tuple of pointers to the first and last blocks in the chain and the
- * number of blocks allocated.
+ * @return A tuple of pointers to the first and last shadow nodes in the chain
+ * and the number of blocks allocated.
  */
-std::tuple<BlockHeader *, BlockHeader *, size_t> allocateBlockChain(
-    const AllocatorRegion &region, pw::allocator::Layout layout,
-    uint32_t blockCapacity, size_t count, InitBlockFn initBlockFn) {
-  BlockHeader *head = nullptr, *prev = nullptr;
+std::tuple<ShadowBlockNode *, ShadowBlockNode *, size_t> allocateBlockChain(
+    const AllocatorRegion &region, pw::Allocator &localAllocator,
+    pw::allocator::Layout layout, uint32_t blockCapacity, size_t count,
+    InitBlockFn initBlockFn) {
+  ShadowBlockNode *head = nullptr, *prev = nullptr;
   size_t allocatedCount = 0;
   for (; allocatedCount < count; ++allocatedCount) {
-    if (auto *block = allocateBlock(region, layout, blockCapacity, initBlockFn);
-        block) {
+    if (auto *shadowNode = allocateBlock(region, localAllocator, layout,
+                                         blockCapacity, initBlockFn);
+        shadowNode) {
       if (!head) {
-        head = block;
+        head = shadowNode;
       } else {
-        prev->nextBlockOffsetBytes = toOffset(region.base, block);
+        prev->next = shadowNode;
+        prev->blockHeader->nextBlockOffsetBytes =
+            toOffset(region.base, shadowNode->blockHeader);
+        setPrevBlockOffsetBytes(*shadowNode->blockHeader,
+                                toOffset(region.base, prev->blockHeader));
       }
-      prev = block;
+      prev = shadowNode;
     } else {
       break;
     }
@@ -128,33 +148,38 @@ std::tuple<BlockHeader *, BlockHeader *, size_t> allocateBlockChain(
 }
 
 /**
- * Allocates a block ring in shared memory.
+ * Allocates a parallel ring of blocks and shadow nodes.
  *
  * @param region The region to allocate the block(s) from.
+ * @param localAllocator The allocator to use for private shadow nodes.
  * @param layout The layout of the block ring.
- * @param blockCapacity The capacity of the block ring. This cannot be inferred
- * from the layout as it is dependent on element size and alignment.
+ * @param blockCapacity The capacity of the block ring.
  * @param count The number of blocks to allocate.
  * @param initBlockFn Function used to initialize each block.
- * @return Pointer to one block in the ring on success.
+ * @return Pointer to the head shadow node in the ring on success.
  */
-pw::Result<BlockHeader *> allocateBlockRing(const AllocatorRegion &region,
-                                            pw::allocator::Layout layout,
-                                            uint32_t blockCapacity,
-                                            size_t count,
-                                            InitBlockFn initBlockFn) {
+pw::Result<ShadowBlockNode *> allocateBlockRing(const AllocatorRegion &region,
+                                                pw::Allocator &localAllocator,
+                                                pw::allocator::Layout layout,
+                                                uint32_t blockCapacity,
+                                                size_t count,
+                                                InitBlockFn initBlockFn) {
   if (count == 0) {
     PW_LOG_ERROR("allocateBlockRing: requested 0 blocks.");
     return pw::Status::InvalidArgument();
   }
-  auto [head, tail, allocatedCount] =
-      allocateBlockChain(region, layout, blockCapacity, count, initBlockFn);
+  auto [head, tail, allocatedCount] = allocateBlockChain(
+      region, localAllocator, layout, blockCapacity, count, initBlockFn);
   if (allocatedCount < count) {
-    deallocateBlockChain(region, layout, head);
+    deallocateBlockChain(region, localAllocator, head);
     PW_LOG_ERROR("allocateBlockRing: Failed to allocate.");
     return pw::Status::ResourceExhausted();
   }
-  tail->nextBlockOffsetBytes = internal::toOffset(region.base, head);
+  tail->next = head;
+  tail->blockHeader->nextBlockOffsetBytes =
+      internal::toOffset(region.base, head->blockHeader);
+  setPrevBlockOffsetBytes(*head->blockHeader,
+                          internal::toOffset(region.base, tail->blockHeader));
   return head;
 }
 
@@ -165,9 +190,10 @@ pw::Result<BlockHeader *> allocateBlockRing(const AllocatorRegion &region,
  * @param remoteNotifyFn Function for notifying Consumers out-of-band only for
  * remote queues.
  */
-void notify(IdOrNotifyFn &idOrNotifyFn, const RemoteNotifyFn &remoteNotifyFn) {
+void notify(IdOrNotifyFn &idOrNotifyFn, const RemoteNotifyFn &remoteNotifyFn,
+            bool waking) {
   if (remoteNotifyFn) {
-    remoteNotifyFn(idOrNotifyFn.remoteId);
+    remoteNotifyFn(idOrNotifyFn.remoteId, waking);
   } else {
     idOrNotifyFn.localNotify.fn(idOrNotifyFn.localNotify.ctx);
   }
@@ -225,6 +251,14 @@ constexpr uint32_t ringDiff(uint32_t end, uint32_t begin, uint32_t size) {
 }
 
 /**
+ * Calculates the difference between two ring buffer indices, assuming 0 if they
+ * are the same.
+ */
+constexpr uint32_t ringDiffOrZero(uint32_t end, uint32_t begin, uint32_t size) {
+  return end == begin ? 0 : ringDiff(end, begin, size);
+}
+
+/**
  * Initializes a ProducerDesc.
  *
  * @param desc The producer descriptor to initialize.
@@ -233,9 +267,10 @@ constexpr uint32_t ringDiff(uint32_t end, uint32_t begin, uint32_t size) {
  * within Block::data.
  */
 void initProducerDesc(ProducerDesc &desc, uint32_t writeIndex,
-                      uint32_t correction) {
+                      uint32_t correction, uint32_t pendingWrite) {
   ::chre::AtomicUint32Ref(desc.writeIndex).store(writeIndex);
-  desc.indexCorrection = correction;
+  ::chre::AtomicUint32Ref(desc.indexCorrection).store(correction);
+  setPendingWrite(desc, pendingWrite);
 }
 
 /**
@@ -268,6 +303,9 @@ std::byte *blockData(BlockHeader *block, uint32_t dataOffset) {
 bool advanceContiguous(uint32_t blockBaseIndex, uint32_t blockSkipIndex,
                        uint32_t blockCapacity, uint32_t &blockIndex,
                        uint32_t &count) {
+  if (blockSkipIndex == blockCapacity + 1) {
+    blockSkipIndex = blockCapacity;
+  }
   PW_ASSERT(blockIndex < blockCapacity);
   PW_ASSERT(blockSkipIndex <= blockCapacity);
   PW_ASSERT(blockBaseIndex < blockCapacity);
@@ -316,28 +354,15 @@ uint32_t blockCountForEpoch(uint32_t epoch) {
 /**
  * Calculates the increment to the index correction when entering a block.
  *
- * @param currBaseIndex The base index of the current block.
- * @param currSkipIndex The skip index of the current block.
- * @param nextBaseIndex The base index of the next block.
- * @param capacity The capacity of a block.
- * @return The increase in the correction when entering the next block.
+ * @param absIndex The absolute read or write index.
+ * @param baseIndex The base index of the block.
+ * @param capacity The block capacity.
  */
-uint32_t indexCorrectionIncrement(uint32_t currBaseIndex,
-                                  uint32_t currSkipIndex,
-                                  uint32_t nextBaseIndex, uint32_t capacity) {
-  uint32_t diffBase = currSkipIndex == capacity ? currBaseIndex : currSkipIndex;
-  return ringDiff(nextBaseIndex, diffBase, capacity);
-}
-
-/**
- * @return the value aligned to the given alignment.
- * @param value The value to align.
- * @param alignment The alignment to use.
- */
-constexpr size_t alignTo(size_t value, size_t alignment) {
-  const auto kUnalignedBits = alignment - 1;
-  return value & kUnalignedBits ? value + alignment - (value & kUnalignedBits)
-                                : value;
+constexpr uint32_t getIndexCorrection(uint32_t absIndex, uint32_t baseIndex,
+                                      uint32_t capacity) {
+  uint32_t blockIndex = absIndex % capacity;
+  auto correction = ringDiff(baseIndex, blockIndex, capacity);
+  return correction == capacity ? 0 : correction;
 }
 
 /**
@@ -397,6 +422,7 @@ void initFixedSizeDataBlock(uintptr_t shmemBase, BlockHeader &block,
   ::chre::AtomicUint32Ref(block.baseIndex).store(0);
   ::chre::AtomicUint32Ref(block.skipIndex).store(blockCapacity);
   block.sourceMetadata.tailBlockOffsetBytes = toOffset(shmemBase, &block);
+  setProducerDescEpoch(block.sourceMetadata, /*epoch=*/0);
 }
 
 void initVariableDataBlock(uintptr_t shmemBase, internal::BlockHeader &block,
@@ -438,20 +464,22 @@ pw::Status ProducerBase::checkArgs(const AllocatorRegion &region,
   return pw::OkStatus();
 }
 
-pw::Result<QueuePrivate *> ProducerBase::initQueue(
-    const AllocatorRegion &region, size_t capacity, size_t elementSize,
-    size_t elementAlignment, IdOrNotifyFn idOrNotifyFn, bool local) {
-  if (!elementAlignment || (elementAlignment & (elementAlignment - 1)) != 0) {
-    PW_LOG_ERROR("initQueue: elementAlignment %zu is not a power of 2",
-                 elementAlignment);
+pw::Result<Queue *> ProducerBase::initQueue(const AllocatorRegion &region,
+                                            size_t capacity, size_t elementSize,
+                                            size_t elementAlignment,
+                                            IdOrNotifyFn idOrNotifyFn,
+                                            bool local) {
+  if (!elementAlignment || (elementAlignment & (elementAlignment - 1)) != 0 ||
+      elementAlignment > UINT16_MAX) {
+    PW_LOG_ERROR("initQueue: invalid element alignment %zu", elementAlignment);
     return pw::Status::InvalidArgument();
   }
-  auto *queue = region.allocator->New<internal::QueuePrivate>();
+  auto *queue = region.allocator->New<internal::Queue>();
   if (!queue) {
     return pw::Status::ResourceExhausted();
   }
-  queue->queue.version = kVersion;
-  queue->queue.sourceMetadataOffsetBytes = internal::kOffsetInvalid;
+  queue->version = kVersion;
+  queue->sourceMetadataOffsetBytes = internal::kOffsetInvalid;
   if (elementSize) {
     if (capacity % elementSize != 0) {
       PW_LOG_ERROR(
@@ -460,60 +488,67 @@ pw::Result<QueuePrivate *> ProducerBase::initQueue(
       region.allocator->Delete(queue);
       return pw::Status::InvalidArgument();
     }
-    queue->queue.blockCapacityBytes = capacity;
-    queue->queue.elementConfig.set<ElementConfig::Tag::fixedSize>(
+    queue->blockCapacityBytes = capacity;
+    queue->elementConfig.set<ElementConfig::Tag::fixedSize>(
         ElementConfig::FixedSize{
             .elementSizeBytes = static_cast<int32_t>(elementSize),
             .elementAlignmentBytes = static_cast<char16_t>(elementAlignment)});
   } else {
-    if (elementAlignment > 1) {
-      PW_LOG_ERROR(
-          "initQueue: elementAlignment %zu > 1 not supported yet for variable "
-          "size elements",
-          elementAlignment);
-      region.allocator->Delete(queue);
-      return pw::Status::InvalidArgument();
-    }
-    queue->queue.blockCapacityBytes =
-        internal::alignTo(capacity, alignof(internal::VariableElementHeader));
-    queue->queue.elementConfig.set<ElementConfig::Tag::variableSize>(
+    queue->blockCapacityBytes =
+        internal::variableDataBlockCapacity(capacity, elementAlignment);
+    queue->elementConfig.set<ElementConfig::Tag::variableSize>(
         ElementConfig::VariableSize{
             .elementAlignmentBytes = static_cast<char16_t>(elementAlignment)});
   }
-  std::memcpy(&queue->queue.sourceId, &idOrNotifyFn, sizeof(IdOrNotifyFn));
-  queue->queue.localNotify = local;
+  std::memcpy(&queue->sourceId, &idOrNotifyFn, sizeof(IdOrNotifyFn));
+  queue->localNotify = local;
   return queue;
 }
 
-ProducerBase::ProducerBase(const AllocatorRegion &region, QueuePrivate &queue,
+ProducerBase::ProducerBase(const AllocatorRegion &region, Queue &queue,
                            pw::allocator::Layout blockLayout,
                            uint32_t blockCapacity, uint32_t dataOffset,
-                           size_t maxBlockCount, size_t minBlockCount,
-                           DataNotifier &dataNotifier,
+                           size_t minIncrement, size_t maxBlockCount,
+                           size_t minBlockCount, DataNotifier &dataNotifier,
                            RemoteNotifyFn remoteNotifyFn,
-                           MemoryAccess *memAccess)
+                           MemoryAccess *memAccess,
+                           pw::Allocator *localAllocator)
     : mRegion(region),
       mRemoteNotifyFn(std::move(remoteNotifyFn)),
       mQueue(&queue),
+      mLocalAllocator(localAllocator ? localAllocator : region.allocator),
       mDataNotifier(&dataNotifier),
       mMemAccess(memAccess),
       kBlockLayout(blockLayout),
       kDataOffset(dataOffset),
       kBlockCapacity(blockCapacity),
-      mCurrBlock(nullptr),  // Indicate that it is uninitialized.
+      kOpportunisticBlockUnlinkingSlack(blockCapacity / 2),
       mMinBlockCountTarget(minBlockCount),
       mMaxBlockCountTarget(maxBlockCount),
-      mBlockCount(minBlockCount) {}
+      mBlockCount(minBlockCount),
+      kMinIncrement(minIncrement) {
+  mDefaultConsumerDescPool.emplace(*mRegion.allocator, getSinkMetadataLayout());
+}
+
+pw::Result<BlockHeader *> ProducerBase::blockFromOffset(const char *methodName,
+                                                        const char *fieldName,
+                                                        uint32_t offset,
+                                                        bool allowNull) {
+  return fromOffset<BlockHeader>(mRegion, offset, methodName, fieldName,
+                                 kBlockLayout, allowNull)
+      .or_else([this](pw::Status) { stop(); });
+}
 
 pw::Status ProducerBase::initialize(InitBlockFn initBlockFn) {
   PW_TRY_ASSIGN(mCurrBlock,
-                allocateBlockRing(mRegion, kBlockLayout, kBlockCapacity,
-                                  mBlockCount, initBlockFn));
-  mDesc = &mCurrBlock->sourceMetadata;
-  initProducerDesc(*mDesc, /*writeIndex=*/0, /*correction=*/0);
-  ::chre::AtomicUint32Ref(mQueue->queue.blockListEpoch)
+                allocateBlockRing(mRegion, *mLocalAllocator, kBlockLayout,
+                                  kBlockCapacity, mBlockCount, initBlockFn));
+  mTailBlock = mCurrBlock;
+  mDesc = &mCurrBlock->blockHeader->sourceMetadata;
+  initProducerDesc(*mDesc, mWriteIndex, mIndexCorrection, /*pendingWrite=*/0);
+  ::chre::AtomicUint32Ref(mQueue->blockListEpoch)
       .store(getBlockListEpoch(mBlockCount, /*epoch=*/0));
-  ::chre::AtomicUint32Ref(mQueue->queue.sourceMetadataOffsetBytes)
+  ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
       .store(toOffset(mRegion.base, mDesc));
   return pw::OkStatus();
 }
@@ -532,7 +567,7 @@ void ProducerBase::stop() {
   }
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   mState = State::kStopped;
-  ::chre::AtomicUint32Ref(mQueue->queue.sourceMetadataOffsetBytes)
+  ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
       .store(kOffsetInvalid);
   // Mark the producer as torn down and notify all consumers.
   forAllConsumers(
@@ -543,13 +578,30 @@ void ProducerBase::stop() {
       });
 }
 
-void ProducerBase::setMaxBlockCountTarget(size_t count, bool /*force*/) {
+pw::Status ProducerBase::setMaxBlockCountTarget(size_t count, bool /*force*/) {
   mMaxBlockCountTarget = count;
   if (mMinBlockCountTarget > mMaxBlockCountTarget) {
     mMinBlockCountTarget = mMaxBlockCountTarget;
   }
-  // TODO(b/448384247): Implement block release logic if force is true or count
-  // is less than the current block count.
+  mRecheckAvailable = true;
+  // Check if any excess blocks need to be deallocated. Avoid making changes if
+  // a dynamic resizing is in progress.
+  // TODO(b/504743873): Implement force logic.
+  if (mBlockCount <= mMaxBlockCountTarget || mUnavailableFromSkip > 0 ||
+      mNoSkipBlock) {
+    return pw::OkStatus();
+  }
+  auto diffToBlockBoundary =
+      ringDiff(mCurrBlock->baseIndex, mCurrBlockIndex, kBlockCapacity);
+  updateAvailable();
+  if (mAvailable < diffToBlockBoundary + kBlockCapacity) {
+    // We only deallocate when there's at least one full empty block following
+    // the current write/reserve position.
+    return pw::OkStatus();
+  }
+  count = std::min(mBlockCount - mMaxBlockCountTarget,
+                   (mAvailable - diffToBlockBoundary) / kBlockCapacity);
+  return unlinkAndDeallocateBlocks(mCurrBlock, count);
 }
 
 void ProducerBase::setMinBlockCountTarget(size_t count) {
@@ -572,17 +624,18 @@ void ProducerBase::setMinBlockCountTarget(size_t count) {
 pw::Result<pw::ByteSpan> ProducerBase::reserve(size_t count) {
   PW_TRY(checkActive());
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  ScopedPendingWrite pendingWrite(*this, count);
   PW_TRY_ASSIGN(uint32_t size, checkAvailable(count, /*allOrNothing=*/true));
-  // Return a span over the next available contiguous region.
-  auto *begin = blockData(mCurrBlock, kDataOffset) + mCurrBlockIndex;
-  if (advanceContiguous(::chre::AtomicUint32Ref(mCurrBlock->baseIndex).load(),
-                        ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).load(),
-                        kBlockCapacity, mCurrBlockIndex, size)) {
-    enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
-                   /*convertSkipToBase=*/true, /*writeIndex=*/std::nullopt);
-  }
-  mReserved += size;
-  return pw::ByteSpan(begin, size);
+  // Since allOrNothing is set, the returned size must be what we requested.
+  PW_ASSERT(size == count);
+  struct {
+    ProducerBase *self;
+    size_t count;
+  } reserveContext{.self = this, .count = count};
+  return reserveNoCheck(count).transform([&reserveContext](pw::ByteSpan span) {
+    reserveContext.self->finalizeReservation(reserveContext.count, span.size());
+    return span;
+  });
 }
 
 pw::Status ProducerBase::truncate(size_t size) {
@@ -605,14 +658,15 @@ pw::Status ProducerBase::truncate(size_t size) {
     mExpansionFreeAvailability += mReserved - size;
   }
   mReserved = size;
+  setPendingWrite(*mDesc, mReserved);
   // Sync the current block and index back to the write index.
-  mCurrBlock = getTailBlock();
+  mCurrBlock = mTailBlock;
   mCurrBlockIndex = getTailBlockIndex();
   // Advance to the new reservation size.
   advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, /*correction=*/nullptr,
                             size, /*data=*/std::nullopt,
-                            /*convertSkipToBase=*/false,
-                            /*writeIndex=*/std::nullopt);
+                            /*doOneTimeTransitionOps=*/false,
+                            /*writeIndex=*/nullptr);
   return pw::OkStatus();
 }
 
@@ -625,7 +679,6 @@ pw::Status ProducerBase::commit(size_t count) {
   }
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  mReserved -= count;
   advanceWriteIndex(count, /*data=*/std::nullopt);
   mDataNotifier->onWrite(*this);
   return pw::OkStatus();
@@ -640,12 +693,14 @@ pw::Result<size_t> ProducerBase::push(pw::ConstByteSpan data,
   }
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  ScopedPendingWrite pendingWrite(*this, data.size());
   PW_TRY_ASSIGN(auto count, checkAvailable(data.size(), allOrNothing));
-  advanceWriteIndex(count, data);
+  PW_TRY(advanceWriteIndex(count, data));
   mDataNotifier->onWrite(*this);
   // Ensure the current block and index are up to date after the push.
+  mCurrBlock = mTailBlock;
   mCurrBlockIndex = getTailBlockIndex();
-  mCurrBlock = getTailBlock();
+  PW_ASSERT(mReserved == 0);
   return count;
 }
 
@@ -674,22 +729,22 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
   }
   // If the request exceeds the current cached available space, recalculate it
   // without causing consumers to be overwritten.
-  if (count > mAvailable) {
+  if (count > mAvailable || mRecheckAvailable) {
     updateAvailable();
+    mRecheckAvailable = false;
   }
   if (count > mAvailable) {
     if (allOrNothing) {
       // If possible, expand the queue to accommodate the request before
       // starting to overwrite consumers. Only allow one in progress expansion
       // at a time (it is in progress until the producer makes it all the way
-      // around the expanded queue once).
-      if (mBlockCount < mMaxBlockCountTarget && !mExpansionCount &&
-          !mUnavailableFromSkip) {
-        auto maximum = kMaxCapacity - mAvailable;
+      // around the expanded queue once). Also disallow expansion for one round
+      // after deallocating blocks to allow the change to saturate.
+      if (mBlockCount < mMaxBlockCountTarget && !mNoSkipBlock &&
+          !mShouldNotSkipFromCurrBlock) {
         auto needed = count - mAvailable;
-        auto request = needed >= maximum
-                           ? mMaxBlockCountTarget - mBlockCount
-                           : (needed + kBlockCapacity - 1) / kBlockCapacity;
+        auto request = std::min((needed + kBlockCapacity - 1) / kBlockCapacity,
+                                mMaxBlockCountTarget - mBlockCount);
         if (auto status = allocateAndInsertBlocks(request); !status.ok()) {
           // If the allocation of all blocks failed due to insufficient memory,
           // but the current capacity is sufficient to handle the request,
@@ -716,6 +771,8 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
       count = mAvailable;
     }
   }
+  PW_ASSERT(mPendingWrite);
+  mPendingWrite->validate(count);
   mExpansionFreeAvailability = mExpansionFreeAvailability > count
                                    ? mExpansionFreeAvailability - count
                                    : 0;
@@ -723,10 +780,43 @@ pw::Result<size_t> ProducerBase::checkAvailable(size_t count,
   return count;
 }
 
-pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
-  if (mBlockCount + count > mMaxBlockCountTarget) {
-    return pw::Status::OutOfRange();
+pw::Result<pw::ByteSpan> ProducerBase::reserveNoCheck(size_t count) {
+  PW_ASSERT(mPendingWrite);
+  if (!count) {
+    return pw::ByteSpan{};
   }
+  do {
+    // Return a span over the next available contiguous region.
+    auto *begin =
+        blockData(mCurrBlock->blockHeader, kDataOffset) + mCurrBlockIndex;
+    uint32_t advance = count;
+    if (advanceContiguous(mCurrBlock->baseIndex, mCurrBlock->skipIndex,
+                          kBlockCapacity, mCurrBlockIndex, advance)) {
+      PW_TRY(enterNextBlock(mCurrBlock, /*correction=*/nullptr, mCurrBlockIndex,
+                            /*doOneTimeTransitionOps=*/true,
+                            /*writeIndex=*/nullptr));
+    }
+    PW_ASSERT(advance <= count);
+    if (advance > 0) {
+      return pw::ByteSpan(begin, advance);
+    }
+  } while (true);
+  return pw::Status::Internal();
+}
+
+void ProducerBase::finalizeReservation(size_t desired, size_t actual) {
+  PW_ASSERT(actual <= desired);
+  if (auto diff = desired - actual; diff) {
+    mPendingWrite->update(actual);
+    mAvailable += diff;
+    if (mExpansionCount) {
+      mExpansionFreeAvailability += diff;
+    }
+  }
+}
+
+pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
+  PW_ASSERT(mBlockCount + count <= mMaxBlockCountTarget);
   // Seek forward from the current write / reservation index to find where we
   // can insert the new block(s). Ideally this is the nearest block boundary,
   // but otherwise, a skip index will be set right before the position of a
@@ -745,69 +835,89 @@ pw::Status ProducerBase::allocateAndInsertBlocks(size_t count) {
     }
     distanceToConsumer -= advance;
   }
-  auto [head, tail, allocatedCount] = allocateBlockChain(
-      mRegion, kBlockLayout, kBlockCapacity, count, getInitBlockFn());
+  PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
+                getNextBlock(*mCurrBlock, "allocateAndInsertBlocks"));
+  auto [head, tail, allocatedCount] =
+      allocateBlockChain(mRegion, *mLocalAllocator, kBlockLayout,
+                         kBlockCapacity, count, getInitBlockFn());
   if (!allocatedCount) {
     PW_LOG_WARN(
         "ProducerBase::allocateAndInsertBlocks: Failed to allocate block");
     return pw::Status::ResourceExhausted();
   }
-  incrementEpoch(/*start=*/true);
-  ::chre::AtomicUint32Ref(tail->nextBlockOffsetBytes)
-      .store(mCurrBlock->nextBlockOffsetBytes);
+  mNoSkipBlock = mCurrBlock;
+  mSetNoSkipBlock = true;
+  {
+    ScopedEpochUpdate epochUpdate(*this, mBlockCount + allocatedCount);
+    ::chre::AtomicUint32Ref(tail->blockHeader->nextBlockOffsetBytes)
+        .store(toOffset(mRegion.base, nextBlock->blockHeader));
+    tail->next = nextBlock;
+    setPrevBlockOffsetBytes(*nextBlock->blockHeader,
+                            toOffset(mRegion.base, tail->blockHeader));
+    if (!blockBoundary) {
+      // We are skipping from the middle of a block to the new block, so set
+      // the skip index appropriately.
+      PW_TRY(updateSkipIndex(mCurrBlock, blockIndex));
+      // Store the write index at which the skip would occur to allow a consumer
+      // to disambiguate when the skip index is set on their current block
+      // index.
+      setWriteIndexOnSkip(*mCurrBlock->blockHeader,
+                          mWriteIndex + mReserved + mAvailable);
+    } else {
+      // Blocks were added at the boundary without skipping middle data.
+      PW_TRY(updateSkipIndex(mCurrBlock, kBlockCapacity + 1));
+    }
+    ::chre::AtomicUint32Ref(mCurrBlock->blockHeader->nextBlockOffsetBytes)
+        .store(toOffset(mRegion.base, head->blockHeader));
+    mCurrBlock->next = head;
+    setPrevBlockOffsetBytes(*head->blockHeader,
+                            toOffset(mRegion.base, mCurrBlock->blockHeader));
+  }
   if (!blockBoundary) {
-    // Subsequent blocks if any will be inserted at a block boundary.
-    blockBoundary = true;
-    // We are skipping from the middle of a block to the new block, so set
-    // the skip index appropriately.
-    ::chre::AtomicUint32Ref(mCurrBlock->skipIndex).store(blockIndex);
     // Free availability for expansion due to adding new blocks, starting with
     // the distance to the skip index.
-    mExpansionFreeAvailability = mAvailable;
+    mExpansionFreeAvailability = mAvailable + allocatedCount * kBlockCapacity;
     // Calculate the reduction to available space due to skipping from the
     // current block. This applies until the producer returns to the skipped
     // block, as it is blocked on the slowest non-overwritable consumers
     // actually moving through the skipped portion of that block.
     mUnavailableFromSkip =
         ringDiff(mCurrBlock->baseIndex, mCurrBlock->skipIndex, kBlockCapacity);
+    mExpansionCount = allocatedCount;
   }
-  ::chre::AtomicUint32Ref(mCurrBlock->nextBlockOffsetBytes)
-      .store(toOffset(mRegion.base, head));
-  // Update mBlockCount so that it is reflected in the new epoch.
-  mBlockCount += allocatedCount;
-  incrementEpoch(/*start=*/false);
   mAvailable += allocatedCount * kBlockCapacity;
-  mExpansionFreeAvailability += allocatedCount * kBlockCapacity;
-  mExpansionCount += allocatedCount;
+  PW_LOG_DEBUG(
+      "ProducerBase::allocateAndInsertBlocks: Allocated %zu blocks at %u, "
+      "skip %zu, count %zu",
+      allocatedCount, mWriteIndex, mUnavailableFromSkip, mBlockCount);
   return pw::OkStatus();
 }
 
-void ProducerBase::advanceWriteIndex(uint32_t count,
-                                     std::optional<pw::ConstByteSpan> data) {
-  uint32_t writeIndex = ::chre::AtomicUint32Ref(mDesc->writeIndex).load();
-  uint32_t correction = mDesc->indexCorrection;
-  auto *block = getTailBlock();
+pw::Status ProducerBase::advanceWriteIndex(
+    uint32_t count, std::optional<pw::ConstByteSpan> data) {
+  uint32_t writeIndex = mWriteIndex;
+  uint32_t correction = mIndexCorrection;
+  ShadowBlockNode *block = mTailBlock;
   uint32_t blockIndex = (writeIndex + correction) % kBlockCapacity;
-  advanceBlockIndexWithData(block, blockIndex, &correction, count, data,
-                            /*convertSkipToBase=*/data.has_value(), writeIndex);
+  PW_TRY(advanceBlockIndexWithData(block, blockIndex, &correction, count, data,
+                                   /*doOneTimeTransitionOps=*/data.has_value(),
+                                   &writeIndex));
   // Update the write index in queue metadata.
-  updateWriteIndex(block, writeIndex + count, correction);
+  return updateWriteIndex(block, writeIndex, correction);
 }
 
-void ProducerBase::advanceBlockIndexWithData(
-    BlockHeader *&block, uint32_t &index, uint32_t *correction, uint32_t count,
-    std::optional<pw::ConstByteSpan> data, bool convertSkipToBase,
-    std::optional<uint32_t> writeIndex) {
+pw::Status ProducerBase::advanceBlockIndexWithData(
+    ShadowBlockNode *&block, uint32_t &index, uint32_t *correction,
+    uint32_t count, std::optional<pw::ConstByteSpan> data,
+    bool doOneTimeTransitionOps, uint32_t *writeIndex) {
   auto pending = count;
   while (pending > 0) {
     uint32_t advance = pending;
     // Advance through the largest possible contiguous region from the current
     // index.
-    auto *copyDst = blockData(block, kDataOffset) + index;
-    bool toNextBlock =
-        advanceContiguous(::chre::AtomicUint32Ref(block->baseIndex).load(),
-                          ::chre::AtomicUint32Ref(block->skipIndex).load(),
-                          kBlockCapacity, index, advance);
+    auto *copyDst = blockData(block->blockHeader, kDataOffset) + index;
+    bool toNextBlock = advanceContiguous(block->baseIndex, block->skipIndex,
+                                         kBlockCapacity, index, advance);
     if (data) {
       std::memcpy(copyDst, data->data(), advance);
       data = data->subspan(advance);
@@ -817,55 +927,46 @@ void ProducerBase::advanceBlockIndexWithData(
     }
     pending -= advance;
     if (toNextBlock) {
-      // Only convert skip to base during a push(). If commit(), then the
-      // conversion would already have occurred on reserve().
-      enterNextBlock(block, correction, index, convertSkipToBase, writeIndex);
+      PW_TRY(enterNextBlock(block, correction, index, doOneTimeTransitionOps,
+                            writeIndex));
     }
   }
+  return pw::OkStatus();
 }
 
-void ProducerBase::enterNextBlock(BlockHeader *&block, uint32_t *correction,
-                                  uint32_t &index, bool convertSkipToBase,
-                                  std::optional<uint32_t> writeIndex) {
-  updateBlockListAtBoundary();
-  auto *nextBlock = fromOffset<BlockHeader>(
-      mRegion, ::chre::AtomicUint32Ref(block->nextBlockOffsetBytes).load(),
-      kBlockLayout);
+pw::Status ProducerBase::enterNextBlock(ShadowBlockNode *&block,
+                                        uint32_t *correction, uint32_t &index,
+                                        bool doOneTimeTransitionOps,
+                                        const uint32_t *writeIndex) {
+  if (doOneTimeTransitionOps) {
+    PW_TRY(updateBlockListAtBoundary(block));
+  }
+  PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
+                getNextBlock(*block, "enterNextBlock"));
   // If the next block was skipped from on the last visit, set its base
   // index to that skip index and reset the skip index.
-  if (convertSkipToBase &&
-      static_cast<uint32_t>(nextBlock->skipIndex) != kBlockCapacity) {
+  if (doOneTimeTransitionOps && nextBlock->skipIndex < kBlockCapacity) {
     // Remove the unavailable count from the original skip.
     mUnavailableFromSkip = 0;
     PW_ASSERT(mExpansionCount == 0);
-    // Increment the epoch, set the new base index and clear the skip index,
-    // then increment the epoch again to indicate that state is valid.
-    incrementEpoch(/*start=*/true);
-    ::chre::AtomicUint32Ref(nextBlock->baseIndex).store(nextBlock->skipIndex);
-    ::chre::AtomicUint32Ref(nextBlock->skipIndex).store(kBlockCapacity);
-    incrementEpoch(/*start=*/false);
+    // Update the indexes, updating the epoch around the operation.
+    ScopedEpochUpdate epochUpdate(*this);
+    PW_TRY(updateBaseIndex(nextBlock, nextBlock->skipIndex));
+    PW_TRY(updateSkipIndex(nextBlock, kBlockCapacity));
   }
   if (correction) {
     // Update the index correction to be applied to the write index.
-    *correction +=
-        indexCorrectionIncrement(block->baseIndex, block->skipIndex,
-                                 nextBlock->baseIndex, kBlockCapacity);
+    *correction =
+        getIndexCorrection(*writeIndex, nextBlock->baseIndex, kBlockCapacity);
   }
   // Check if we are skipping into the next block.
-  if (static_cast<uint32_t>(block->skipIndex) != kBlockCapacity) {
-    if (convertSkipToBase) {
+  if (block->skipIndex < kBlockCapacity) {
+    if (doOneTimeTransitionOps) {
       // Start the countdown of the additional blocks. Once it hits zero, the
       // unavailable count will be applied to available space calculations.
       mExpansionCountCountdown = true;
     }
-    if (writeIndex) {
-      // Store the current write index in the current block's metadata field so
-      // that consumers following this one can determine whether to follow the
-      // skip index.
-      ::chre::AtomicUint32Ref(block->sourceMetadata.writeIndex)
-          .store(*writeIndex);
-    }
-  } else if (mExpansionCountCountdown) {
+  } else if (mExpansionCountCountdown && doOneTimeTransitionOps) {
     // As we move through the blocks from the dynamic expansion, decrement the
     // fresh block count. Ensure that the free availability is set to zero when
     // we leave the last fresh block.
@@ -875,52 +976,159 @@ void ProducerBase::enterNextBlock(BlockHeader *&block, uint32_t *correction,
     }
   }
   block = nextBlock;
-  index = ::chre::AtomicUint32Ref(block->baseIndex).load();
+  index = block->baseIndex;
+  return pw::OkStatus();
 }
 
-void ProducerBase::updateBlockListAtBoundary() {
-  if (mUnavailableFromSkip > 0) {
-    // Do not update the block list while handling a skip.
-    return;
+pw::Status ProducerBase::updateBlockListAtBoundary(ShadowBlockNode *currBlock) {
+  // Check if block list modifications should be skipped.
+  if (mNoSkipBlock || mShouldNotSkipFromCurrBlock) {
+    if (mNoSkipBlock == currBlock && !mSetNoSkipBlock) {
+      // Safely clear the marker that new blocks were added at this block
+      // boundary without skipping.
+      if (currBlock->skipIndex == kBlockCapacity + 1) {
+        ScopedEpochUpdate epochUpdate(*this);
+        PW_TRY(updateSkipIndex(currBlock, kBlockCapacity));
+      }
+      // We have wrapped back around to the no-skip block and are leaving it. It
+      // is safe to skip from this block again (on the next pass).
+      mNoSkipBlock = nullptr;
+      // Delay block list modifications by one block to let consumers pass
+      // through the current next block pointer safely.
+      mShouldNotSkipFromCurrBlock = true;
+    } else {
+      mShouldNotSkipFromCurrBlock = false;
+    }
+    mSetNoSkipBlock = false;
+    return pw::OkStatus();
   }
   if (mBlockCount < mMinBlockCountTarget) {
+    PW_TRY_ASSIGN(ShadowBlockNode * nextBlock,
+                  getNextBlock(*currBlock, "updateBlockListAtBoundary"));
     auto [head, tail, count] = allocateBlockChain(
-        mRegion, kBlockLayout, kBlockCapacity,
+        mRegion, *mLocalAllocator, kBlockLayout, kBlockCapacity,
         mMinBlockCountTarget - mBlockCount, getInitBlockFn());
     if (!count) {
-      return;
+      return pw::OkStatus();
     }
-    incrementEpoch(/*start=*/true);
-    ::chre::AtomicUint32Ref(tail->nextBlockOffsetBytes)
-        .store(mCurrBlock->nextBlockOffsetBytes);
-    ::chre::AtomicUint32Ref(mCurrBlock->nextBlockOffsetBytes)
-        .store(toOffset(mRegion.base, head));
-    incrementEpoch(/*start=*/false);
-    mBlockCount += count;
+    mNoSkipBlock = currBlock;
     mAvailable += count * kBlockCapacity;
-  } else if (mBlockCount > mMaxBlockCountTarget) {
-    // TODO(b/448384247): Implement deallocation of blocks.
+    ScopedEpochUpdate epochUpdate(*this, mBlockCount + count);
+    ::chre::AtomicUint32Ref(tail->blockHeader->nextBlockOffsetBytes)
+        .store(toOffset(mRegion.base, nextBlock->blockHeader));
+    tail->next = nextBlock;
+    setPrevBlockOffsetBytes(*nextBlock->blockHeader,
+                            toOffset(mRegion.base, tail->blockHeader));
+    ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
+        .store(toOffset(mRegion.base, head->blockHeader));
+    currBlock->next = head;
+    setPrevBlockOffsetBytes(*head->blockHeader,
+                            toOffset(mRegion.base, currBlock->blockHeader));
+  } else if ((mBlockCount > mMaxBlockCountTarget &&
+              mRawAvailable >= kBlockCapacity) ||
+             (mBlockCount > mMinBlockCountTarget &&
+              mAvailable >
+                  kBlockCapacity + kOpportunisticBlockUnlinkingSlack)) {
+    // Unlink blocks at the block boundary under two conditions:
+    // 1. If the block count is above the maximum target and the available space
+    //    exceeds the capacity of a single block. The raw available space is
+    //    used since mAvailable is capped based on the maximum target.
+    // 2. If the block count is above the minimum target and the free space
+    //    exceeds the capacity of a single block plus the required slack for
+    //    opportunistic block deallocation.
+    size_t count = 1;
+    if (mBlockCount > mMaxBlockCountTarget) {
+      count = std::min(mRawAvailable / kBlockCapacity,
+                       mBlockCount - mMaxBlockCountTarget);
+    }
+    PW_TRY(unlinkAndDeallocateBlocks(currBlock, count));
+    // Ensure any overwritten consumers are correctly flagged.
+    mRecheckAvailable = true;
   }
+  return pw::OkStatus();
 }
 
-void ProducerBase::updateWriteIndex(BlockHeader *tailBlock, uint32_t writeIndex,
-                                    uint32_t correction) {
-  if (tailBlock == getTailBlock()) {
-    // If the currently linked tail block is still the tail, just store the
-    // new write index.
+pw::Status ProducerBase::unlinkAndDeallocateBlocks(ShadowBlockNode *currBlock,
+                                                   size_t count) {
+  if (mSetNoSkipBlock || count == 0) {
+    return pw::OkStatus();
+  } else if (mNoSkipBlock) {
+    PW_LOG_DEBUG(
+        "ProducerBase::unlinkAndDeallocateBlocks: Skipping due to "
+        "previous unlink in the same pass");
+    return pw::OkStatus();
+  }
+  PW_LOG_DEBUG(
+      "ProducerBase::unlinkAndDeallocatedBlocks: Removing %zu blocks at %u, "
+      "count %zu",
+      count, mWriteIndex, mBlockCount);
+  mNoSkipBlock = currBlock;
+  mSetNoSkipBlock = true;
+  PW_TRY_ASSIGN(ShadowBlockNode * next,
+                getNextBlock(*currBlock, "unlinkAndDeallocateBlocks"));
+  auto *newNext = next;
+  for (size_t i = 0; i < count; ++i) {
+    if (mNoSkipBlock == newNext) {
+      // Clear the no-skip block if it will be one of the deallocated blocks.
+      mNoSkipBlock = nullptr;
+    }
+    PW_TRY_ASSIGN(newNext, getNextBlock(*newNext, "unlinkAndDeallocateBlocks"));
+  }
+  incrementEpoch(/*start=*/true);
+  ::chre::AtomicUint32Ref(currBlock->blockHeader->nextBlockOffsetBytes)
+      .store(toOffset(mRegion.base, newNext->blockHeader));
+  currBlock->next = newNext;  // Update the shadow block list.
+  setPrevBlockOffsetBytes(*newNext->blockHeader,
+                          toOffset(mRegion.base, currBlock->blockHeader));
+  mBlockCount -= count;
+  incrementEpoch(/*start=*/false);
+  mAvailable -= count * kBlockCapacity;
+  deallocateBlockChain(mRegion, *mLocalAllocator, next, newNext);
+
+  return pw::OkStatus();
+}
+
+pw::Status ProducerBase::updateWriteIndex(ShadowBlockNode *tailBlock,
+                                          uint32_t writeIndex,
+                                          uint32_t correction) {
+  auto diff = writeReadDiff(writeIndex, mWriteIndex);
+  PW_ASSERT(diff <= mReserved);
+  mReserved -= diff;
+  auto epoch = getProducerDescEpoch(*mDesc);
+  if (tailBlock == mTailBlock) {
+    PW_TRY(verifyField(mWriteIndex, mDesc->writeIndex, "updateWriteIndex",
+                       "writeIndex"));
+    PW_TRY(verifyField(toOffset(mRegion.base, mTailBlock->blockHeader),
+                       mDesc->tailBlockOffsetBytes, "updateWriteIndex",
+                       "tailBlockOffsetBytes"));
+    if (diff >= kBlockCapacity) {
+      setProducerDescEpoch(*mDesc, ++epoch);
+    }
     ::chre::AtomicUint32Ref(mDesc->writeIndex).store(writeIndex);
+    setPendingWrite(*mDesc, mReserved);
+    ::chre::AtomicUint32Ref(mDesc->indexCorrection).store(correction);
+    if (diff >= kBlockCapacity) {
+      setProducerDescEpoch(*mDesc, ++epoch);
+    }
   } else {
-    // Initialize the descriptor in the new tail block, then link it.
-    auto &newDesc = tailBlock->sourceMetadata;
-    initProducerDesc(newDesc, writeIndex, correction);
-    ::chre::AtomicUint32Ref(mQueue->queue.sourceMetadataOffsetBytes)
+    PW_TRY(verifyField(toOffset(mRegion.base, mDesc),
+                       mQueue->sourceMetadataOffsetBytes, "updateWriteIndex",
+                       "sourceMetadataOffsetBytes"));
+    auto &newDesc = tailBlock->blockHeader->sourceMetadata;
+    setProducerDescEpoch(newDesc, ++epoch);
+    initProducerDesc(newDesc, writeIndex, correction, mReserved);
+    setProducerDescEpoch(newDesc, ++epoch);
+    ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes)
         .store(toOffset(mRegion.base, &newDesc));
     mDesc = &newDesc;
+    mTailBlock = tailBlock;
   }
+  mWriteIndex = writeIndex;
+  mIndexCorrection = correction;
+  return pw::OkStatus();
 }
 
 void ProducerBase::updateAvailable(uint32_t increment) {
-  auto tail = ::chre::AtomicUint32Ref(mDesc->writeIndex).load() + mReserved;
   mRawAvailable = mAvailable =
       capacity() - mReserved;  // Reset available counts.
   // Only consider consumers that are in a valid state or are overwritten.
@@ -933,21 +1141,18 @@ void ProducerBase::updateAvailable(uint32_t increment) {
   forAllConsumers(
       excludeMask,
       [this](internal::ConsumerNode &node, uint32_t producerFlags,
-             uint32_t tail, uint32_t increment) {
+             uint32_t increment) {
         auto readIndex = ::chre::AtomicUint32Ref(node.desc->readIndex).load();
-        auto diff = writeReadDiff(tail, readIndex);
+        auto baseDiff = writeReadDiff(mWriteIndex, readIndex);
+        auto rem = baseDiff % kMinIncrement;
+        auto diff =
+            mReserved + (rem ? baseDiff + (kMinIncrement - rem) : baseDiff);
         bool overwritable = node.policy.overwrite == OverwritePolicy::kAllowed;
         bool overwritten = false;
         const auto kCapacity = capacity();
-        // For the purposes of flagging kOverwrite and kBlocking, only reduce
-        // the available space due to skipping to a new block once we move back
-        // to the original blocks from the fresh blocks.
-        uint32_t skipReductionForFlagging = 0;
-        if (mUnavailableFromSkip && !mExpansionCountCountdown) {
-          skipReductionForFlagging = mUnavailableFromSkip;
-        }
         if (overwritable) {
-          if (diff + increment > kCapacity - skipReductionForFlagging) {
+          if (diff + increment > kCapacity - mUnavailableFromSkip &&
+              (!increment || increment > mExpansionFreeAvailability)) {
             // If the consumer is behind by more than the current capacity or
             // would be if the increment is applied, mark it overwritten.
             setConsumerFlag(node, producerFlags, ProducerFlags::kOverwrite);
@@ -955,7 +1160,8 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           }
         } else {
           PW_ASSERT(diff <= kCapacity);
-          if (diff + increment >= kCapacity - skipReductionForFlagging) {
+          if (diff + increment >= kCapacity - mUnavailableFromSkip &&
+              (!increment || increment >= mExpansionFreeAvailability)) {
             // If the queue is at capacity or would be if the increment is
             // applied and the consumer cannot be overwritten, indicate that the
             // producer is blocked.
@@ -969,7 +1175,7 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           // because the producer cannot progress into the next block from the
           // expansion blocks until the slowest non-overwritable consumers leave
           // the skipped block and enter that next block.
-          const auto kMaxAvailable = kCapacity - diff;
+          const auto kMaxAvailable = kCapacity > diff ? kCapacity - diff : 0;
           auto available = kMaxAvailable > mUnavailableFromSkip
                                ? kMaxAvailable - mUnavailableFromSkip
                                : 0;
@@ -977,53 +1183,62 @@ void ProducerBase::updateAvailable(uint32_t increment) {
           mRawAvailable = std::min(mRawAvailable, kMaxAvailable);
         }
       },
-      tail, increment);
+      increment);
   if (mExpansionCount) {
     // Before we have moved through the fresh blocks from an expansion, we get
     // free available space as no consumers could possibly block the producer.
     mAvailable = std::max(mAvailable, mExpansionFreeAvailability);
+  }
+  if (mMaxBlockCountTarget < mBlockCount) {
+    // Cap the available count based on the maximum capacity target if it is now
+    // below the current capacity.
+    auto capacityDiff = kBlockCapacity * (mBlockCount - mMaxBlockCountTarget);
+    mAvailable = mAvailable > capacityDiff ? mAvailable - capacityDiff : 0;
   }
   PW_ASSERT(mAvailable <= capacity());
 }
 
 void ProducerBase::setConsumerFlag(ConsumerNode &node, uint32_t current,
                                    ProducerFlags flag, bool forceNotify) {
-  auto currentFlags = internal::getAndCheckProducerFlags(
-      current, ::chre::AtomicUint32Ref(node.desc->sinkFlags).load());
+  auto sinkFlags = ::chre::AtomicUint32Ref(node.desc->sinkFlags).load();
+  auto currentFlags = internal::getAndCheckProducerFlags(current, sinkFlags);
   uint32_t flagCounter = getFlagsCounter(current) + kFlagCountInc;
   ::chre::AtomicUint32Ref(node.desc->sourceFlags)
       .store(static_cast<uint32_t>(flag) | flagCounter);
   // Notify the consumer if the flag is new, and if either forceNotify is set or
   // the consumer policy allows notifications.
-  // NOTE: If forceNotify, still check that the consumer has been initialized.
-  if (currentFlags != flag &&
-      ((forceNotify && currentFlags != ProducerFlags::kPendingInit) ||
-       node.policy.notification != NotificationPolicy::kNever)) {
-    notifyConsumer(*node.desc);
+  // Skip notification if the consumer is still in kPendingInit state. In this
+  // state, the consumer's notification callback is not yet initialized and its
+  // ID union holds the endpoint ID instead of a valid callback pointer, which
+  // would cause a crash (SEGV) if we attempt to notify it.
+  if (currentFlags != flag && currentFlags != ProducerFlags::kPendingInit &&
+      (forceNotify || node.policy.notification != NotificationPolicy::kNever)) {
+    notifyConsumer(node);
   }
 }
 
-void ProducerBase::notifyConsumer(ConsumerDesc &desc) {
-  notify(*reinterpret_cast<IdOrNotifyFn *>(&desc.id), mRemoteNotifyFn);
+void ProducerBase::notifyConsumer(ConsumerNode &node, bool waking) {
+  ::chre::AtomicUint32Ref(node.writesSinceLastNotify).store(0);
+  notify(*reinterpret_cast<IdOrNotifyFn *>(&node.desc->id), mRemoteNotifyFn,
+         waking);
 }
 
 pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
-                                               const AllocatorRegion &region,
+                                               const PoolRegion &region,
                                                ConsumerPolicy policy) {
   PW_TRY(checkActive());
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   // Attempt to allocate a ConsumerDesc in the given region.
-  auto *desc = region.allocator->New<internal::ConsumerDesc>();
+  auto *desc = region.pool->New<internal::ConsumerDesc>();
   if (!desc) {
     PW_LOG_ERROR("ProducerBase::addConsumer: Failed to allocate ConsumerDesc");
     return pw::Status::ResourceExhausted();
   }
-  // Attempt to allocate a ConsumerNode to track the descriptor from the
-  // queue's primary region.
-  auto *node =
-      mRegion.allocator->New<internal::ConsumerNode>(id, region, desc, policy);
+  // Attempt to allocate a ConsumerNode using mLocalAllocator.
+  auto *node = mLocalAllocator->New<internal::ConsumerNode>(id, region, this,
+                                                            desc, policy);
   if (!node) {
-    region.allocator->Deallocate(desc);
+    region.pool->Deallocate(desc);
     PW_LOG_ERROR("ProducerBase::addConsumer: Failed to allocate ConsumerNode");
     return pw::Status::ResourceExhausted();
   }
@@ -1041,57 +1256,71 @@ pw::Result<uint32_t> ProducerBase::addConsumer(const RemoteEndpointId &id,
       .store(static_cast<uint32_t>(internal::ProducerFlags::kPendingInit) |
              internal::kFlagCountInc);
   // Sync the consumer to the producer.
-  desc->indexCorrection = mDesc->indexCorrection;
-  ::chre::AtomicUint32Ref(desc->readIndex)
-      .store(::chre::AtomicUint32Ref(mDesc->writeIndex).load());
-  desc->initialHeadBlockOffsetBytes = mDesc->tailBlockOffsetBytes;
+  desc->indexCorrection = mIndexCorrection;
+  ::chre::AtomicUint32Ref(desc->readIndex).store(mWriteIndex);
+  desc->initialHeadBlockOffsetBytes =
+      toOffset(mRegion.base, mTailBlock->blockHeader);
   desc->initialBlockListEpoch =
-      ::chre::AtomicUint32Ref(mQueue->queue.blockListEpoch).load();
+      ::chre::AtomicUint32Ref(mQueue->blockListEpoch).load();
   // Link the node to the list of consumers.
-  mQueue->consumerList.push_back(*node);
+  mConsumerList.push_back(*node);
   // Return the offset of the descriptor in the region it was allocated from.
   return toOffset(region.base, desc);
 }
 
 pw::Status ProducerBase::updateConsumerPolicy(const RemoteEndpointId &id,
-                                              ConsumerPolicy policy) {
+                                              ConsumerPolicy newPolicy) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  PW_TRY(checkPolicy(policy));
-  for (auto node = mQueue->consumerList.begin();
-       node != mQueue->consumerList.end();) {
-    if (!std::memcmp(&node->id, &id, sizeof(id))) {
-      node->policy = policy;
-      node->desc->isOverwritable =
-          policy.overwrite == OverwritePolicy::kAllowed;
+  PW_TRY(checkPolicy(newPolicy));
+  for (auto it = mConsumerList.begin(); it != mConsumerList.end();) {
+    auto &node = static_cast<ConsumerNode &>(*it);
+    if (!std::memcmp(&node.id, &id, sizeof(id))) {
+      // Only modify periodic notification configuration if the consumer is
+      // initialized.
+      auto sourceFlags = ::chre::AtomicUint32Ref(node.desc->sourceFlags).load();
+      auto sinkFlags = ::chre::AtomicUint32Ref(node.desc->sinkFlags).load();
+      bool wasOrIsPeriodic =
+          node.policy.notification == NotificationPolicy::kPeriodic ||
+          newPolicy.notification == NotificationPolicy::kPeriodic;
+      node.policy = newPolicy;
+      if (internal::getAndCheckProducerFlags(sourceFlags, sinkFlags) !=
+              ProducerFlags::kPendingInit &&
+          mDataNotifier->supportsPeriodic() && wasOrIsPeriodic) {
+        mDataNotifier->updatePeriod(node);
+      }
+      node.desc->isOverwritable =
+          newPolicy.overwrite == OverwritePolicy::kAllowed;
       return pw::OkStatus();
     }
-    ++node;
+    ++it;
   }
   PW_LOG_ERROR("ProducerBase::updateConsumerPolicy: Consumer not found");
   return pw::Status::NotFound();
 }
 
-pw::Status ProducerBase::pruneConsumers(
+pw::Result<size_t> ProducerBase::pruneConsumers(
     const pw::Function<bool(const RemoteEndpointId &id)> &match) {
   if (mState == State::kMovedFrom) {
     PW_LOG_ERROR("ProducerBase::pruneConsumers: Moved-from instance");
     return pw::Status::FailedPrecondition();
   }
 
+  size_t prunedCount = 0;
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  for (auto node = mQueue->consumerList.begin();
-       node != mQueue->consumerList.end();) {
-    if (match(node->id)) {
+  for (auto it = mConsumerList.begin(); it != mConsumerList.end();) {
+    auto &node = static_cast<ConsumerNode &>(*it);
+    if (match(node.id)) {
       // If the consumer is matched, mark it disconnected and remove it.
-      setConsumerFlag(*node,
-                      ::chre::AtomicUint32Ref(node->desc->sourceFlags).load(),
+      setConsumerFlag(node,
+                      ::chre::AtomicUint32Ref(node.desc->sourceFlags).load(),
                       ProducerFlags::kDisconnected);
-      eraseConsumerNode(node);
+      eraseConsumerNode(it);
+      prunedCount++;
     } else {
-      ++node;
+      ++it;
     }
   }
-  return pw::OkStatus();
+  return prunedCount;
 }
 
 size_t ProducerBase::getNumConsumers() {
@@ -1106,23 +1335,32 @@ size_t ProducerBase::getNumConsumers() {
   // consumers so that consumers that have set ConsumerFlags::kFinished are
   // pruned and not counted.
   forAllConsumers(
-      /*excludeMask=*/0,
-      [&count](internal::ConsumerNode &, uint32_t) { ++count; });
+      /*excludeMask=*/0, [&count](ConsumerNode &, uint32_t) { ++count; });
   return count;
 }
 
-bool ProducerBase::isFlagInMask(internal::ConsumerDesc &desc,
-                                uint32_t producerFlags, uint32_t consumerFlags,
-                                uint16_t producerMask) {
+bool ProducerBase::isFlagInMask(ConsumerNode &node, uint32_t producerFlags,
+                                uint32_t consumerFlags, uint16_t producerMask) {
   // Check whether the consumer has acked the latest flag value.
-  if (internal::getAndCheckProducerFlags(producerFlags, consumerFlags) ==
-      internal::ProducerFlags::kNone) {
+  if (getAndCheckProducerFlags(producerFlags, consumerFlags) ==
+      ProducerFlags::kNone) {
     // If the flag hasn't been cleared, clear it now.
-    if (internal::getProducerFlags(producerFlags) !=
-        internal::ProducerFlags::kNone) {
-      ::chre::AtomicUint32Ref(desc.sourceFlags)
-          .store(internal::getFlagsCounter(producerFlags) |
-                 static_cast<uint32_t>(internal::ProducerFlags::kNone));
+    auto currentFlags = getProducerFlags(producerFlags);
+    if (currentFlags != ProducerFlags::kNone) {
+      if (currentFlags == ProducerFlags::kPendingInit &&
+          node.policy.notification == NotificationPolicy::kPeriodic) {
+        // The consumer is ready for periodic notifications. Send one off now
+        // if needed, then enable them.
+        if (::chre::AtomicUint32Ref(node.writesSinceLastNotify).exchange(0)) {
+          notifyConsumer(node);
+        }
+        if (mDataNotifier->supportsPeriodic()) {
+          mDataNotifier->updatePeriod(node);
+        }
+      }
+      ::chre::AtomicUint32Ref(node.desc->sourceFlags)
+          .store(getFlagsCounter(producerFlags) |
+                 static_cast<uint32_t>(ProducerFlags::kNone));
     }
     return false;
   }
@@ -1130,26 +1368,31 @@ bool ProducerBase::isFlagInMask(internal::ConsumerDesc &desc,
   return !!(static_cast<uint16_t>(producerFlags) & producerMask);
 }
 
-void ProducerBase::eraseConsumerNode(
-    decltype(QueuePrivate::consumerList)::iterator &node) {
+void ProducerBase::eraseConsumerNode(ConsumerList::iterator &it) {
   // Remove the node from all containers.
-  auto *nodePtr = &*node;
-  node = mQueue->consumerList.erase(node);
+  auto &node = static_cast<ConsumerNode &>(*it);
+  if (node.policy.notification == NotificationPolicy::kPeriodic &&
+      mDataNotifier->supportsPeriodic()) {
+    // Remove this consumer from any tracking in the DataNotifier
+    // implementation.
+    node.policy.notification = NotificationPolicy::kNever;
+    mDataNotifier->updatePeriod(node);
+  }
+  it = mConsumerList.erase(it);
   // TODO(b/449573761): Remove the consumer from any other containers it
   // may be present in.
   // Delete the descriptor and node.
-  nodePtr->region.allocator->Delete(nodePtr->desc);
-  mRegion.allocator->Delete(nodePtr);
+  node.region.pool->Delete(node.desc);
+  mLocalAllocator->Delete(&node);
 }
 
 pw::Status ProducerBase::checkPolicy(ConsumerPolicy policy) {
   if (policy.notification == NotificationPolicy::kHighWaterMark ||
       policy.notification == NotificationPolicy::kOpportunistic) {
     uint64_t threshold = policy.data;
-    if (mQueue->queue.elementConfig.getTag() == ElementConfig::Tag::fixedSize) {
-      threshold *=
-          mQueue->queue.elementConfig.get<ElementConfig::Tag::fixedSize>()
-              .elementSizeBytes;
+    if (mQueue->elementConfig.getTag() == ElementConfig::Tag::fixedSize) {
+      threshold *= mQueue->elementConfig.get<ElementConfig::Tag::fixedSize>()
+                       .elementSizeBytes;
     }
     if (threshold > capacity()) {
       PW_LOG_ERROR("ProducerBase::checkPolicy: watermark of %" PRIu64
@@ -1182,61 +1425,140 @@ void ProducerBase::clear() {
   // consumers to signal that they have torn down before destroying the
   // producer. Otherwise, this does any remaining cleanup. Note that the
   // memory remains on the consumer side.
-  for (auto node = mQueue->consumerList.begin();
-       node != mQueue->consumerList.end();) {
+  for (auto node = mConsumerList.begin(); node != mConsumerList.end();) {
     eraseConsumerNode(node);
   }
-  // Release element storage back to the region allocator.
-  deallocateBlockChain(mRegion, kBlockLayout, mCurrBlock);
-  mRegion.allocator->Deallocate(mQueue);
+  // Release element storage along with the shadow blocks to their respective
+  // allocators.
+  deallocateBlockChain(mRegion, *mLocalAllocator, mCurrBlock);
+  mRegion.allocator->Delete(mQueue);
 }
 
 uint32_t ProducerBase::getTailBlockIndex() const {
-  return (::chre::AtomicUint32Ref(mDesc->writeIndex).load() +
-          mDesc->indexCorrection) %
-         kBlockCapacity;
-}
-
-BlockHeader *ProducerBase::getTailBlock() const {
-  return fromOffset<BlockHeader>(mRegion, mDesc->tailBlockOffsetBytes,
-                                 kBlockLayout);
+  return (mWriteIndex + mIndexCorrection) % kBlockCapacity;
 }
 
 void ProducerBase::incrementEpoch(bool start) {
-  auto epochCounter = static_cast<uint16_t>(mQueue->queue.blockListEpoch);
+  auto epochCounter = static_cast<uint16_t>(mQueue->blockListEpoch);
   bool isEvenEpoch = (epochCounter % 2) == 0;
   PW_ASSERT(start ? isEvenEpoch : !isEvenEpoch);
   auto epoch = getBlockListEpoch(mBlockCount, epochCounter + 1);
-  ::chre::AtomicUint32Ref(mQueue->queue.blockListEpoch).store(epoch);
+  ::chre::AtomicUint32Ref(mQueue->blockListEpoch).store(epoch);
+}
+
+pw::Result<ShadowBlockNode *> ProducerBase::getNextBlock(ShadowBlockNode &block,
+                                                         const char *method) {
+  PW_ASSERT(block.next != nullptr);
+  if (toOffset(mRegion.base, block.next->blockHeader) !=
+      static_cast<uint32_t>(block.blockHeader->nextBlockOffsetBytes)) {
+    PW_LOG_ERROR("ProducerBase::%s: Next block offset mismatch", method);
+    stop();
+    return pw::Status::Internal();
+  }
+  return block.next;
+}
+
+pw::Status ProducerBase::verifyField(uint32_t expected, uint32_t actual,
+                                     const char *method, const char *field) {
+  if (expected != actual) {
+    PW_LOG_ERROR("ProducerBase::%s: Offset corrupted for %s: expected %" PRIu32
+                 ", actual %" PRIu32,
+                 method, field, expected, actual);
+    stop();
+    return pw::Status::Internal();
+  }
+  return pw::OkStatus();
+}
+
+pw::Status ProducerBase::updateBaseIndex(ShadowBlockNode *node,
+                                         uint32_t newBaseIndex) {
+  PW_ASSERT(node != nullptr);
+  PW_ASSERT(node->blockHeader != nullptr);
+
+  uint32_t sharedBaseIndex =
+      ::chre::AtomicUint32Ref(node->blockHeader->baseIndex).load();
+  if (sharedBaseIndex != node->baseIndex) {
+    PW_LOG_ERROR("Base index corruption: expected %" PRIu32 ", actual %" PRIu32,
+                 node->baseIndex, sharedBaseIndex);
+    stop();
+    return pw::Status::Internal();
+  }
+  node->baseIndex = newBaseIndex;
+  ::chre::AtomicUint32Ref(node->blockHeader->baseIndex).store(newBaseIndex);
+  return pw::OkStatus();
+}
+
+pw::Status ProducerBase::updateSkipIndex(ShadowBlockNode *node,
+                                         uint32_t newSkipIndex) {
+  PW_ASSERT(node != nullptr);
+  PW_ASSERT(node->blockHeader != nullptr);
+
+  uint32_t sharedSkipIndex =
+      ::chre::AtomicUint32Ref(node->blockHeader->skipIndex).load();
+  if (sharedSkipIndex != node->skipIndex) {
+    PW_LOG_ERROR("Skip index corruption: expected %" PRIu32 ", actual %" PRIu32,
+                 node->skipIndex, sharedSkipIndex);
+    stop();
+    return pw::Status::Internal();
+  }
+  node->skipIndex = newSkipIndex;
+  ::chre::AtomicUint32Ref(node->blockHeader->skipIndex).store(newSkipIndex);
+  return pw::OkStatus();
+}
+
+ConsumerBase::ScopedEpochUpdate::ScopedEpochUpdate(ConsumerBase &_self)
+    : self(&_self) {
+  PW_ASSERT((self->mBlockListEpoch & 0x1) == 0);
+  self->mUpdatedEpoch = self->mBlockListEpoch;
+}
+
+ConsumerBase::ScopedEpochUpdate::~ScopedEpochUpdate() {
+  PW_ASSERT((self->mUpdatedEpoch & 0x1) == 0);
+  self->mBlockListEpoch = self->mUpdatedEpoch;
 }
 
 pw::Result<std::pair<Queue *, ConsumerDesc *>> ConsumerBase::checkArgs(
     const Region &region, const Region *descRegion, uint32_t queueOffset,
     uint32_t descOffset) {
-  auto *queue = fromOffset<Queue>(region, queueOffset);
-  auto *desc = descRegion ? fromOffset<ConsumerDesc>(*descRegion, descOffset)
-                          : fromOffset<ConsumerDesc>(region, descOffset);
-  if (!queue || !desc) {
-    PW_LOG_ERROR("ConsumerBase::checkArgs: Invalid queue or desc offset");
-    return pw::Status::InvalidArgument();
-  }
+  PW_TRY_ASSIGN(
+      auto *queue,
+      fromOffset<Queue>(region, queueOffset, "ConsumerBase::checkArgs", "queue")
+          .or_else([](pw::Status) { return pw::Status::InvalidArgument(); }));
+  const auto *actualDescRegion = descRegion ? descRegion : &region;
+  PW_TRY_ASSIGN(
+      ConsumerDesc * desc,
+      fromOffset<ConsumerDesc>(*actualDescRegion, descOffset,
+                               "ConsumerBase::checkArgs", "desc")
+          .or_else([](pw::Status) { return pw::Status::InvalidArgument(); }));
   return std::make_pair(queue, desc);
 }
 
 ConsumerBase::ConsumerBase(const Region &region, Queue &queue,
                            ConsumerDesc &desc,
                            pw::allocator::Layout baseBlockLayout,
-                           uint32_t dataOffset, RemoteNotifyFn remoteNotifyFn,
+                           uint32_t dataOffset, size_t minIncrement,
+                           RemoteNotifyFn remoteNotifyFn,
                            MemoryAccess *memAccess)
     : mRegion(region),
       mRemoteNotifyFn(std::move(remoteNotifyFn)),
-      kBlockLayout{baseBlockLayout.size() + queue.blockCapacityBytes,
-                   baseBlockLayout.alignment()},
       mQueue(&queue),
       mDesc(&desc),
       mMemAccess(memAccess),
       kBlockCapacity(queue.blockCapacityBytes),
-      kDataOffset(dataOffset) {}
+      kDataOffset(dataOffset),
+      kMinIncrement(minIncrement) {
+  kBlockLayout = pw::allocator::Layout(baseBlockLayout.size() + kBlockCapacity,
+                                       baseBlockLayout.alignment());
+}
+
+pw::Result<BlockHeader *> ConsumerBase::blockFromOffset(const char *methodName,
+                                                        const char *fieldName,
+                                                        uint32_t offset,
+                                                        bool allowNull) {
+  return fromOffset<BlockHeader>(mRegion, offset, methodName, fieldName,
+                                 kBlockLayout, allowNull)
+      .or_else([this](pw::Status) { disableAndNotify(); });
+}
 
 pw::Status ConsumerBase::initialize(
     IdOrNotifyFn idOrNotifyFn, std::optional<size_t> overwriteResetOffset) {
@@ -1246,6 +1568,14 @@ pw::Status ConsumerBase::initialize(
         "queue "
         "or vice versa");
     return pw::Status::FailedPrecondition();
+  }
+  if (kBlockCapacity == 0 || kMinIncrement == 0 ||
+      kMinIncrement > kBlockCapacity || kBlockCapacity % kMinIncrement != 0 ||
+      kBlockLayout.size() > mRegion.size) {
+    PW_LOG_ERROR("ConsumerBase::initialize: Invalid block capacity %" PRIu32
+                 " or minimum increment %zu for region size %" PRIu32,
+                 kBlockCapacity, kMinIncrement, mRegion.size);
+    return pw::Status::InvalidArgument();
   }
   auto consumerFlags = ::chre::AtomicUint32Ref(mDesc->sinkFlags).load();
   mCurrentFlags = ::chre::AtomicUint32Ref(mDesc->sourceFlags).load();
@@ -1263,23 +1593,40 @@ pw::Status ConsumerBase::initialize(
   }
   mDesc->version = kVersion;
   std::memcpy(&mDesc->id, &idOrNotifyFn, sizeof(IdOrNotifyFn));
-  // mBlockListEpoch must be set before capacity() is called when setting a
-  // default mOverwriteResetOffset. This is subsequently used if the consumer
-  // has already been overwritten.
+  // mBlockListEpoch and mUpdatedEpoch must be set before capacity() is called
+  // when setting a default mOverwriteResetOffset. This is subsequently used if
+  // the consumer has already been overwritten.
   mBlockListEpoch = mDesc->initialBlockListEpoch;
+  if (mBlockListEpoch % 2 != 0) {
+    PW_LOG_ERROR("ConsumerBase::initialize: starting epoch not even");
+    return pw::Status::FailedPrecondition();
+  }
+  ScopedEpochUpdate(*this);
   mOverwriteResetOffset = overwriteResetOffset.value_or(capacity() / 2);
-  mHeadBlock = loadBlockHeader(*fromOffset<BlockHeader>(
-      mRegion, mDesc->initialHeadBlockOffsetBytes, kBlockLayout));
-  if (mBlockListEpoch != static_cast<uint32_t>(mDesc->initialBlockListEpoch)) {
+  if (mUpdatedEpoch != mBlockListEpoch) {
     // If the epoch has changed, sync to the producer since we can't recover the
     // block list state.
     PW_TRY(syncToProducer());
   } else {
-    mHeadBlock.readInBlock =
-        ringDiff((mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity,
-                 mHeadBlock.baseIndex, kBlockCapacity);
+    PW_TRY_ASSIGN(auto *headBlock,
+                  blockFromOffset("ConsumerBase::initialize", "headBlock",
+                                  mDesc->initialHeadBlockOffsetBytes));
+    PW_TRY_ASSIGN(mHeadBlock, loadBlockHeader(*headBlock));
+    if (mQueue->version >= kVersionPendingWrite) {
+      mPendingWrite = 0;
+    }
+    uint32_t blockIndex =
+        (mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity;
+    if (blockIndex != mHeadBlock.baseIndex) {
+      mHeadBlock.readInBlock =
+          ringDiff(blockIndex, mHeadBlock.baseIndex, kBlockCapacity);
+    }
     if (flagValue == ProducerFlags::kOverwrite) {
-      PW_TRY(handleOverwrite());
+      if (auto status = handleOverwrite(); !status.IsDataLoss()) {
+        // status might be ok if overwrite flagging was for an aborted write
+        // operation.
+        PW_TRY(status);
+      }
     }
   }
   clearFlags();
@@ -1322,11 +1669,13 @@ pw::Status ConsumerBase::checkStateInternal() {
       return pw::Status::Aborted();
     case ProducerFlags::kOverwrite: {
       PW_LOG_DEBUG("ConsumerBase::checkState: read position overwritten");
-      PW_TRY(handleOverwrite());
+      auto status = handleOverwrite();
       clearFlags();
-      return pw::Status::DataLoss();
+      return status;
     }
     case ProducerFlags::kBlocking:
+      notifyProducer();
+      clearFlags();
       // This state is used to trigger a notification to the producer on a
       // read. Since we can't force the user to read, it isn't worth surfacing
       // to the user.
@@ -1334,9 +1683,19 @@ pw::Status ConsumerBase::checkStateInternal() {
     case ProducerFlags::kNone:
       // As long as we're in a good state, keep the epoch in sync.
       do {
-        mBlockListEpoch =
-            ::chre::AtomicUint32Ref(mQueue->blockListEpoch).load();
-      } while (mBlockListEpoch % 2 != 0);
+        mUpdatedEpoch = ::chre::AtomicUint32Ref(mQueue->blockListEpoch).load();
+      } while (mUpdatedEpoch % 2 != 0);
+      if (mDesc->isOverwritable) {
+        // If a consumer is overwritable, was overwritten, then recovered to a
+        // valid position, the producer may not necessarily flag them as
+        // expected on the next overwrite, since it operates on a cached
+        // available space value. So an overwritable consumer should double
+        // check this.
+        PW_TRY(updateAvailable(true));
+        if (mAvailable + mPendingWrite.value_or(0) > capacity()) {
+          return handleOverwrite();
+        }
+      }
       return pw::OkStatus();
     default:  // Unexpected flag value. Clear it.
       PW_LOG_WARN("ConsumerBase::checkState: unexpected flag value %" PRIu16,
@@ -1346,8 +1705,8 @@ pw::Status ConsumerBase::checkStateInternal() {
   }
 }
 
-pw::Result<pw::ConstByteSpan> ConsumerBase::peek(size_t count) {
-  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+pw::Result<pw::ConstByteSpan> ConsumerBase::peekInternal(size_t count) {
+  PW_TRY(checkStateInternal());
   PW_TRY(checkAvailable(count));
   if (!mPeeked) {
     mPeeked = 0;
@@ -1356,14 +1715,16 @@ pw::Result<pw::ConstByteSpan> ConsumerBase::peek(size_t count) {
                        mDesc->indexCorrection) %
                       kBlockCapacity;
   }
-  updateBlockHeaderData(mCurrBlock, mCurrBlockIndex, *mPeeked);
+  PW_TRY(updateBlockHeaderData(mCurrBlock, mCurrBlockIndex, *mPeeked));
   const auto *data =
       blockData(mCurrBlock.header, kDataOffset) + mCurrBlockIndex;
   uint32_t advance = count;
   if (advanceContiguous(mCurrBlock.baseIndex, mCurrBlock.skipIndex,
                         kBlockCapacity, mCurrBlockIndex, advance)) {
-    mCurrBlock = loadBlockHeader(*fromOffset<BlockHeader>(
-        mRegion, mCurrBlock.nextBlockOffset, kBlockLayout));
+    PW_TRY_ASSIGN(auto *nextBlock,
+                  blockFromOffset("ConsumerBase::peekInternal", "nextBlock",
+                                  mCurrBlock.nextBlockOffset));
+    PW_TRY_ASSIGN(mCurrBlock, loadBlockHeader(*nextBlock));
     mCurrBlockIndex = mCurrBlock.baseIndex;
   } else {
     mCurrBlock.readInBlock += advance;
@@ -1374,6 +1735,12 @@ pw::Result<pw::ConstByteSpan> ConsumerBase::peek(size_t count) {
   mAvailable += count - advance;
   PW_TRY(checkStateInternal());
   return pw::ConstByteSpan(data, advance);
+}
+
+pw::Status ConsumerBase::releaseInternal(size_t count) {
+  PW_TRY(checkStateInternal());
+  PW_TRY(releaseNoNotify(count));
+  return checkStateInternal();
 }
 
 pw::Status ConsumerBase::releaseNoNotify(size_t count) {
@@ -1396,8 +1763,12 @@ pw::Status ConsumerBase::releaseNoNotify(size_t count) {
       mPeeked.reset();
     }
   }
-  PW_TRY(advanceReadIndex(count, /*buf=*/std::nullopt));
-  return checkStateInternal();
+  return advanceReadIndex(count, /*buf=*/std::nullopt).status();
+}
+
+pw::Status ConsumerBase::popInternal(pw::ByteSpan data) {
+  PW_TRY(checkStateInternal());
+  return popNoNotify(data);
 }
 
 pw::Status ConsumerBase::popNoNotify(pw::ByteSpan data) {
@@ -1406,11 +1777,19 @@ pw::Status ConsumerBase::popNoNotify(pw::ByteSpan data) {
     return pw::Status::FailedPrecondition();
   }
   PW_TRY(checkAvailable(data.size()));
-  PW_TRY(advanceReadIndex(data.size(), data));
-  return checkStateInternal();
+  // Simulate the advance, copying out data. Only update the read index and
+  // mHeadBlock after checking that we weren't overwritten during the copy.
+  PW_TRY_ASSIGN(auto state, SimulatedState::create(*this));
+  PW_TRY(simulatedAdvance(state, data.size(), data));
+  PW_TRY(checkStateInternal());
+  mHeadBlock = state.headBlock;
+  ::chre::AtomicUint32Ref(mDesc->readIndex).store(state.readIndex);
+  mDesc->indexCorrection = static_cast<int32_t>(state.correction);
+  return pw::OkStatus();
 }
 
 pw::Status ConsumerBase::resync(size_t offset) {
+  ScopedEpochUpdate epochUpdate(*this);
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY(checkStateInternal());
   PW_TRY(updateAvailable());
@@ -1423,13 +1802,14 @@ pw::Status ConsumerBase::resync(size_t offset) {
         offset, mAvailable);
   } else if (offset < mAvailable) {
     PW_TRY(advanceReadIndex(mAvailable - offset, /*buf=*/std::nullopt));
-    maybeNotifyOnRead();
+    PW_TRY(checkStateInternal());
     mAvailable -= offset;
   }
   return pw::OkStatus();
 }
 
 pw::Result<size_t> ConsumerBase::size() {
+  ScopedEpochUpdate epochUpdate(*this);
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY(checkStateInternal());
   PW_TRY(updateAvailable());
@@ -1437,13 +1817,13 @@ pw::Result<size_t> ConsumerBase::size() {
 }
 
 pw::Result<bool> ConsumerBase::isOverwritable() {
+  ScopedEpochUpdate epochUpdate(*this);
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   PW_TRY(checkStateInternal());
   return mDesc->isOverwritable;
 }
 
 pw::Status ConsumerBase::checkAvailable(size_t count) {
-  PW_TRY(checkStateInternal());
   if (count > capacity()) {
     PW_LOG_ERROR("ConsumerBase::checkAvailable: count %zu exceeds capacity %zu",
                  count, capacity());
@@ -1452,6 +1832,10 @@ pw::Status ConsumerBase::checkAvailable(size_t count) {
   if (count > mAvailable) {
     // Check if the producer has pushed new data.
     PW_TRY(updateAvailable());
+    if (mDesc->isOverwritable &&
+        mAvailable + mPendingWrite.value_or(0) > capacity()) {
+      PW_TRY(handleOverwrite());
+    }
     if (count > mAvailable) {
       return pw::Status::Unavailable();
     }
@@ -1460,146 +1844,279 @@ pw::Status ConsumerBase::checkAvailable(size_t count) {
   return pw::OkStatus();
 }
 
-pw::Result<size_t> ConsumerBase::advanceReadIndex(
-    size_t count, std::optional<pw::ByteSpan> buf, bool stopOnNextBlock) {
-  uint32_t totalAdvance = 0;
-  auto readIndex = ::chre::AtomicUint32Ref(mDesc->readIndex).load();
-  uint32_t blockIndex = (readIndex + mDesc->indexCorrection) % kBlockCapacity;
-  auto correction = mDesc->indexCorrection;
-  updateBlockHeaderData(mHeadBlock, blockIndex, totalAdvance);
-  // Loop through the contiguous regions, copying out data and tracking index
-  // corrections as the read index moves between blocks.
+pw::Result<size_t> ConsumerBase::simulatedAdvance(
+    SimulatedState &state, size_t count, std::optional<pw::ByteSpan> buf,
+    bool stopOnNextBlock) {
+  size_t totalAdvance = 0;
   while (totalAdvance < count) {
     uint32_t advance = count - totalAdvance;
     const auto *dataPtr =
-        blockData(mHeadBlock.header, kDataOffset) + blockIndex;
+        blockData(state.headBlock.header, kDataOffset) + state.blockIndex;
     bool toNextBlock =
-        advanceContiguous(mHeadBlock.baseIndex, mHeadBlock.skipIndex,
-                          kBlockCapacity, blockIndex, advance);
+        advanceContiguous(state.headBlock.baseIndex, state.headBlock.skipIndex,
+                          kBlockCapacity, state.blockIndex, advance);
     if (buf) {
       std::memcpy(buf->data(), dataPtr, advance);
-      buf = buf->subspan(advance);
+      *buf = buf->subspan(advance);
     }
     totalAdvance += advance;
+    state.readIndex += advance;
+    state.advanceOverReadIndex += advance;
     if (toNextBlock) {
-      auto *nextBlock = fromOffset<BlockHeader>(
-          mRegion, mHeadBlock.nextBlockOffset, kBlockLayout);
-      correction += indexCorrectionIncrement(
-          mHeadBlock.baseIndex, mHeadBlock.skipIndex,
-          ::chre::AtomicUint32Ref(nextBlock->baseIndex).load(), kBlockCapacity);
-      mHeadBlock = loadBlockHeader(*nextBlock);
-      blockIndex = mHeadBlock.baseIndex;
+      PW_TRY_ASSIGN(
+          auto *nextBlock,
+          blockFromOffset("ConsumerBase::simulatedAdvance", "nextBlock",
+                          state.headBlock.nextBlockOffset));
+      PW_TRY_ASSIGN(state.headBlock, loadBlockHeader(*nextBlock));
+      state.correction = getIndexCorrection(
+          state.readIndex, state.headBlock.baseIndex, kBlockCapacity);
+      state.blockIndex = state.headBlock.baseIndex;
       if (stopOnNextBlock) {
         break;
       }
     } else {
-      mHeadBlock.readInBlock += advance;
+      state.headBlock.readInBlock += advance;
     }
   }
-  ::chre::AtomicUint32Ref(mDesc->readIndex).store(readIndex + totalAdvance);
-  mDesc->indexCorrection = correction;
   return totalAdvance;
 }
 
-void ConsumerBase::maybeNotifyOnRead() {
-  if (getProducerFlags(mCurrentFlags) == ProducerFlags::kBlocking) {
-    notifyProducer();
-    clearFlags();
-  }
+pw::Result<size_t> ConsumerBase::advanceReadIndex(
+    size_t count, std::optional<pw::ByteSpan> buf, bool stopOnNextBlock) {
+  PW_TRY_ASSIGN(auto state, SimulatedState::create(*this));
+  PW_TRY_ASSIGN(auto advanced,
+                simulatedAdvance(state, count, buf, stopOnNextBlock));
+  mHeadBlock = state.headBlock;
+  ::chre::AtomicUint32Ref(mDesc->readIndex).store(state.readIndex);
+  mDesc->indexCorrection = static_cast<int32_t>(state.correction);
+  return advanced;
 }
 
 pw::Status ConsumerBase::handleOverwrite() {
-  mPeeked.reset();
-  // If the epoch has changed, just sync to the producer.
-  if (::chre::AtomicUint32Ref(mQueue->blockListEpoch).load() !=
-      mBlockListEpoch) {
-    return syncToProducer();
+  ScopedFlag scopedOverwrite(mInHandleOverwrite);
+  if (mQueue->version < kVersionDoublyLinkedRecovery) {
+    return syncAndReportDataLoss();
   }
-  // Update mAvailable to determine how much to fast-forward.
-  PW_TRY(updateAvailable());
+  // Get a snapshot of the producer state we can start recovering from.
+  PW_TRY_ASSIGN(auto syncState, getProducerSnapshot());
   // Cap the offset from the write index to half the current queue capacity.
   // This avoids fast-forwarding by such a small amount that the consumer gets
   // overwritten again quickly.
   auto offset = std::min(mOverwriteResetOffset, capacity() / 2);
-  if (mAvailable <= offset) {
-    // No point fast-forwarding if we appear to be in a good position to read
-    // already. It's possible that we were previously overwritten,
-    // fast-forwarded, but were marked overwritten again in the meantime. Log
-    // this rare case.
+  if (*mPendingWrite >= offset) {
     PW_LOG_DEBUG(
-        "ConsumerBase::handleOverwrite: available data %zu <= than requested "
-        "fast-forward offset %zu",
-        mAvailable, offset);
+        "ConsumerBase::handleOverwrite: pending write larger than desired "
+        "offset from producer, syncing (%zu >= %zu, capacity: %zu)",
+        *mPendingWrite, offset, capacity());
+    return syncAndReportDataLoss();
+  } else if (mAvailable + *mPendingWrite <= offset) {
+    PW_LOG_DEBUG(
+        "ConsumerBase::handleOverwrite: consumer already fast-forwarded to a "
+        "valid position, or a pending write was cancelled");
     return pw::OkStatus();
   }
-  PW_TRY(overwriteFastForward(offset));
-  // If the epoch changed since we attempted to fast forward, the fast forward
-  // is invalidated. Sync to the producer.
-  if (::chre::AtomicUint32Ref(mQueue->blockListEpoch).load() !=
-      mBlockListEpoch) {
-    return syncToProducer();
+  PW_TRY_ASSIGN(auto state, overwriteRewindFromSync(syncState, offset)
+                                .or_else([this](pw::Status status) {
+                                  return status.IsDataLoss()
+                                             ? syncAndReportDataLoss()
+                                             : status;
+                                }));
+  commitSimulatedState(state);
+  return pw::Status::DataLoss();
+}
+
+pw::Status ConsumerBase::updateAvailable(bool log) {
+  PW_TRY_ASSIGN(auto *producerDesc, getProducerDesc());
+  if (mQueue->version >= kVersionPendingWrite) {
+    mPendingWrite = getPendingWrite(*producerDesc);
+  }
+  auto writeIndex = ::chre::AtomicUint32Ref(producerDesc->writeIndex).load();
+  auto readIndex = ::chre::AtomicUint32Ref(mDesc->readIndex).load();
+  mAvailable = writeReadDiff(writeIndex, readIndex);
+  if (log) {
+    PW_LOG_DEBUG(
+        "ConsumerBase::updateAvailable: writeIndex %u, readIndex %u, "
+        "pendingWrite: %d",
+        writeIndex, readIndex,
+        mPendingWrite ? static_cast<int>(*mPendingWrite) : -1);
   }
   return pw::OkStatus();
 }
 
-pw::Status ConsumerBase::updateAvailable() {
-  PW_TRY_ASSIGN(auto *producerDesc, getProducerDesc());
-  mAvailable =
-      writeReadDiff(::chre::AtomicUint32Ref(producerDesc->writeIndex).load(),
-                    ::chre::AtomicUint32Ref(mDesc->readIndex).load());
+pw::Result<ConsumerBase::SimulatedState> ConsumerBase::overwriteRewindFromSync(
+    const SimulatedState &syncState, size_t offset) {
+  auto state = syncState;
+  auto recoverySnapshot = state;
+  // Use advanceOverReadIndex to track the diff between the simulated and actual
+  // read index.
+  state.advanceOverReadIndex = mAvailable;
+  // Determine how much data we can afford to preserve, targeting offset and
+  // limited by mAvailable and the amount of data pending write.
+  offset = std::min({mAvailable, capacity() - *mPendingWrite, offset});
+  size_t rewound = 0;
+  while (rewound < offset) {
+    // Rewind as much as possible within the current block.
+    auto rewindInBlock = std::min(static_cast<uint32_t>(offset - rewound),
+                                  state.headBlock.readInBlock);
+    if (mAvailable + *mPendingWrite - state.advanceOverReadIndex >=
+        capacity() - rewindInBlock) {
+      // The producer is catching up, abandon the rewind and sync to the
+      // original producer position.
+      return syncState;
+    }
+    state.readIndex = writeReadDiff(state.readIndex, rewindInBlock);
+    state.blockIndex = (state.readIndex + state.correction) % kBlockCapacity;
+    state.headBlock.readInBlock -= rewindInBlock;
+    state.advanceOverReadIndex -= rewindInBlock;
+    PW_TRY(updateRecoverySnapshot(recoverySnapshot, state));
+    rewound += rewindInBlock;
+    if (rewound == offset) {
+      break;
+    }
+    // Attempt to move into the previous block.
+    PW_TRY_ASSIGN(
+        auto *prevBlockPtr,
+        blockFromOffset("ConsumerBase::overwriteRewindFromSync", "prevBlock",
+                        state.headBlock.prevBlockOffset));
+    auto epoch = ::chre::AtomicUint32Ref(mQueue->blockListEpoch).load();
+    PW_TRY_ASSIGN(auto prevBlock, loadBlockHeader(*prevBlockPtr));
+    PW_TRY(updateAvailable());
+    if (epoch != mUpdatedEpoch &&
+        mAvailable + *mPendingWrite - state.advanceOverReadIndex >
+            capacity() - kBlockCapacity) {
+      // The epoch has changed and the producer could possibly have modified the
+      // header for the previous block. We cannot make any decisions based on
+      // it.
+      return syncState;
+    }
+    // Update the state to the previous block, determining the position of the
+    // read index within the block.
+    prevBlock.readInBlock =
+        prevBlock.skipIndex >= kBlockCapacity
+            ? kBlockCapacity
+            : ringDiffOrZero(prevBlock.skipIndex, prevBlock.baseIndex,
+                             kBlockCapacity);
+    state.correction = getIndexCorrection(
+        writeReadDiff(state.readIndex, prevBlock.readInBlock),
+        prevBlock.baseIndex, kBlockCapacity);
+    state.headBlock = prevBlock;
+  }
+  return recoverySnapshot;
+}
+
+pw::Status ConsumerBase::updateRecoverySnapshot(SimulatedState &snapshot,
+                                                const SimulatedState &current) {
+  snapshot = current;
   return pw::OkStatus();
 }
 
-pw::Status ConsumerBase::overwriteFastForward(size_t offset) {
-  PW_TRY(advanceReadIndex(mAvailable - offset, /*buf=*/std::nullopt));
-  mAvailable = offset;
-  return pw::OkStatus();
+pw::Result<ConsumerBase::SimulatedState> ConsumerBase::getProducerSnapshot() {
+  SimulatedState state;
+  PW_TRY_ASSIGN(auto *producerDesc, getProducerDesc());
+  uint32_t epoch = getProducerDescEpoch(*producerDesc);
+  while (true) {
+    PW_TRY_ASSIGN(
+        auto *tailBlock,
+        blockFromOffset("ConsumerBase::getProducerSnapshot", "tailBlock",
+                        producerDesc->tailBlockOffsetBytes));
+    PW_TRY_ASSIGN(
+        state.headBlock,
+        loadBlockHeader(*tailBlock).or_else([this](pw::Status status) {
+          if (status.IsDataLoss()) {
+            disableAndNotify();
+            return pw::Status::Internal();
+          }
+          return status;
+        }));
+    // Update mAvailable and mPendingWrite (if appropriate) while we already
+    // have the producer descriptor loaded.
+    if (mQueue->version >= kVersionPendingWrite) {
+      mPendingWrite = getPendingWrite(*producerDesc);
+    }
+    state.readIndex = ::chre::AtomicUint32Ref(producerDesc->writeIndex).load();
+    state.correction =
+        ::chre::AtomicUint32Ref(producerDesc->indexCorrection).load();
+    mAvailable = writeReadDiff(state.readIndex, mDesc->readIndex);
+    PW_TRY_ASSIGN(auto *tmpProducerDesc, getProducerDesc());
+    auto tmpEpoch = getProducerDescEpoch(*tmpProducerDesc);
+    if (tmpProducerDesc == producerDesc &&
+        (mQueue->version < kVersionPendingWrite ||
+         (tmpEpoch == epoch && epoch % 2 == 0))) {
+      break;
+    }
+    producerDesc = tmpProducerDesc;
+    epoch = tmpEpoch;
+  }
+  state.blockIndex = (state.readIndex + state.correction) % kBlockCapacity;
+  if (state.blockIndex != state.headBlock.baseIndex) {
+    // If the block index is not the same as the base index, then we need to
+    // calculate how far into the block we have synced to.
+    state.headBlock.readInBlock =
+        ringDiff(state.blockIndex, state.headBlock.baseIndex, kBlockCapacity);
+  }
+  return state;
+}
+
+void ConsumerBase::commitSimulatedState(const SimulatedState &state) {
+  mHeadBlock = state.headBlock;
+  ::chre::AtomicUint32Ref(mDesc->readIndex).store(state.readIndex);
+  mDesc->indexCorrection = static_cast<int32_t>(state.correction);
+  mPeeked.reset();
+  mAvailable = 0;  // Force updateAvailable() on the next peek()/pop().
+  if (mQueue->version >= kVersionPendingWrite) {
+    mPendingWrite = 0;
+  }
 }
 
 pw::Status ConsumerBase::syncToProducer() {
-  PW_TRY_ASSIGN(auto *producerDesc, getProducerDesc());
-  auto readIndex = ::chre::AtomicUint32Ref(producerDesc->writeIndex).load();
-  ::chre::AtomicUint32Ref(mDesc->readIndex).store(readIndex);
-  mDesc->indexCorrection = producerDesc->indexCorrection;
-  mHeadBlock = loadBlockHeader(*fromOffset<BlockHeader>(
-      mRegion, producerDesc->tailBlockOffsetBytes, kBlockLayout));
-  auto blockIndex = (readIndex + mDesc->indexCorrection) % kBlockCapacity;
-  mHeadBlock.readInBlock =
-      ringDiff(blockIndex, mHeadBlock.baseIndex, kBlockCapacity);
-  mPeeked.reset();
+  PW_TRY_ASSIGN(auto state, getProducerSnapshot());
+  commitSimulatedState(state);
+  PW_LOG_DEBUG("ConsumerBase::syncToProducer: Synced to %u", mDesc->readIndex);
   return pw::OkStatus();
 }
 
-void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
-                                         uint32_t blockIndex,
-                                         uint32_t advanceOverReadIndex) {
-  auto newData = loadBlockHeader(*data.header);
+pw::Status ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
+                                               uint32_t blockIndex,
+                                               uint32_t advanceOverReadIndex) {
+  PW_TRY_ASSIGN(auto newData, loadBlockHeader(*data.header));
   // A previous pass through this method indicated that we should ignore any
   // future updates to the block header.
   if (data.rejectUpdate) {
-    return;
+    return pw::OkStatus();
   }
   newData.readInBlock = data.readInBlock;
-  if (data.skipIndex == newData.skipIndex &&
+  auto effectiveReadIndex =
+      ::chre::AtomicUint32Ref(mDesc->readIndex).load() + advanceOverReadIndex;
+  auto effectiveSkipIndex =
+      data.skipIndex > kBlockCapacity ? kBlockCapacity : data.skipIndex;
+  auto newEffectiveSkipIndex =
+      newData.skipIndex > kBlockCapacity ? kBlockCapacity : newData.skipIndex;
+  if (effectiveSkipIndex == newEffectiveSkipIndex &&
       data.baseIndex == newData.baseIndex) {
-    if (data.nextBlockOffset != newData.nextBlockOffset) {
-      // This specifically catches the following case: this consumer was
-      // up-to-date with the producer at the base of a block, after which the
-      // producer skipped. The consumer did not load the header again until
-      // after the producer had made it all the way around the queue, returning
-      // to the same block and clearing the skip index. Now the skip and base
-      // indices match, but the next block is new. So we infer that the consumer
-      // should skip immediately to the new next block.
+    // The following condition catches this specific case: this consumer was
+    // up-to-date with the producer at the base of a block, after which the
+    // producer skipped. The consumer did not load the header again until
+    // after the producer had made it all the way around the queue, returning
+    // to the same block and clearing the skip index. Now the skip and base
+    // indices match, but the next block is new. So we infer that the consumer
+    // should skip immediately to the new next block.
+    if (data.nextBlockOffset != newData.nextBlockOffset &&
+        blockIndex == data.baseIndex && data.skipIndex == kBlockCapacity &&
+        newData.skipIndex == kBlockCapacity &&
+        // Check that an expansion has occurred, guarding against a case where
+        // shrinking the queue at the block boundary changed the
+        // nextBlockOffset.
+        newData.blockCount > data.blockCount) {
       data.skipIndex = newData.baseIndex;
       data.nextBlockOffset = newData.nextBlockOffset;
       data.rejectUpdate = true;
     } else {
-      // The relevant data for navigating this block have not changed. Store the
-      // new data and return.
+      // The relevant data for navigating from this block have not changed.
+      // Store the new data and return.
       data = newData;
     }
   } else if (data.baseIndex != newData.baseIndex) {
-    if (data.skipIndex == kBlockCapacity) {
+    if (data.skipIndex >= kBlockCapacity) {
       // The base index has changed, but our original state didn't capture the
       // skip index. Infer the skip index from the new base index and continue
       // to the new next block.
@@ -1612,7 +2129,7 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
       // the producer should follow the updated base index, so ignore the new
       // data.
     }
-  } else if (data.skipIndex != kBlockCapacity) {
+  } else if (data.skipIndex < kBlockCapacity) {
     // This catches the case that we captured the original skip index in our
     // block, but the producer has wrapped back around to the block, reset the
     // base index (which must have been our skip index), and skipped again.
@@ -1635,49 +2152,76 @@ void ConsumerBase::updateBlockHeaderData(BlockHeaderData &data,
     // behind. However, if the current read index (including the advance from
     // peek) is equal to the stored write index in the block header, it
     // indicates we should follow the producer over the skip index.
-    if (newData.writeIndexFromDesc ==
-        ::chre::AtomicUint32Ref(mDesc->readIndex).load() +
-            advanceOverReadIndex) {
+    if (newData.writeIndexOnSkip == effectiveReadIndex) {
       data = newData;
     } else {
       data.rejectUpdate = true;
     }
   }
+  return pw::OkStatus();
 }
 
-ConsumerBase::BlockHeaderData ConsumerBase::loadBlockHeader(
+pw::Result<ConsumerBase::BlockHeaderData> ConsumerBase::loadBlockHeader(
     BlockHeader &header) {
   BlockHeaderData data;
-  uint32_t epoch = mBlockListEpoch;
+  uint32_t epoch = mUpdatedEpoch;
   do {
-    data = {
-        .header = &header,
-        .nextBlockOffset =
-            ::chre::AtomicUint32Ref(header.nextBlockOffsetBytes).load(),
-        .writeIndexFromDesc =
-            ::chre::AtomicUint32Ref(header.sourceMetadata.writeIndex).load(),
-        .baseIndex = ::chre::AtomicUint32Ref(header.baseIndex).load(),
-        .skipIndex = ::chre::AtomicUint32Ref(header.skipIndex).load()};
-    mBlockListEpoch = epoch;
+    data = makeBlockHeaderData(header, epoch);
+    mUpdatedEpoch = epoch;
     epoch = ::chre::AtomicUint32Ref(mQueue->blockListEpoch).load();
-  } while ((epoch != mBlockListEpoch) || (epoch % 2 != 0));
+  } while ((epoch != mUpdatedEpoch) || (epoch % 2 != 0));
+  bool baseIndexValid = (data.baseIndex <= kBlockCapacity - kMinIncrement) &&
+                        (data.baseIndex % kMinIncrement == 0);
+  bool skipIndexValid = (data.skipIndex <= kBlockCapacity &&
+                         data.skipIndex % kMinIncrement == 0) ||
+                        (data.skipIndex == kBlockCapacity + 1);
+  if (!baseIndexValid || !skipIndexValid) {
+    PW_LOG_ERROR(
+        "ConsumerBase::loadBlockHeader: Invalid indices: baseIndex=%" PRIu32
+        ", skipIndex=%" PRIu32 ", kBlockCapacity=%" PRIu32
+        ", kMinIncrement=%zu",
+        data.baseIndex, data.skipIndex, kBlockCapacity, kMinIncrement);
+    if (mInHandleOverwrite) {
+      return pw::Status::DataLoss();
+    }
+    PW_TRY(checkStateInternal());
+    disableAndNotify();
+    return pw::Status::Internal();
+  }
   return data;
 }
 
+ConsumerBase::BlockHeaderData ConsumerBase::makeBlockHeaderData(
+    BlockHeader &header, uint32_t epoch) {
+  return {.header = &header,
+          .nextBlockOffset =
+              ::chre::AtomicUint32Ref(header.nextBlockOffsetBytes).load(),
+          .prevBlockOffset = getPrevBlockOffsetBytes(header),
+          .writeIndexOnSkip = getWriteIndexOnSkip(header),
+          .baseIndex = ::chre::AtomicUint32Ref(header.baseIndex).load(),
+          .skipIndex = ::chre::AtomicUint32Ref(header.skipIndex).load(),
+          .blockCount = static_cast<uint16_t>(blockCountForEpoch(epoch))};
+}
+
 pw::Result<ProducerDesc *> ConsumerBase::getProducerDesc() {
-  auto *producerDesc = fromOffset<ProducerDesc>(
-      mRegion,
-      ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes).load());
+  auto producerDescOffset =
+      ::chre::AtomicUint32Ref(mQueue->sourceMetadataOffsetBytes).load();
+  PW_TRY_ASSIGN(
+      ProducerDesc * producerDesc,
+      fromOffset<ProducerDesc>(mRegion, producerDescOffset,
+                               "ConsumerBase::getProducerDesc", "producerDesc",
+                               kBlockLayout, /*allowNull=*/true)
+          .or_else([this](pw::Status) { disableAndNotify(); }));
   if (!producerDesc) {
-    disableAndNotify();
+    // The producer unset the descriptor offset, the queue is closed.
     PW_LOG_ERROR("ConsumerBase::getProducerDesc: Producer gone");
     return pw::Status::Aborted();
   }
   return producerDesc;
 }
 
-size_t ConsumerBase::capacity() {
-  return kBlockCapacity * blockCountForEpoch(mBlockListEpoch);
+size_t ConsumerBase::capacity(std::optional<uint32_t> epoch) {
+  return kBlockCapacity * blockCountForEpoch(epoch.value_or(mUpdatedEpoch));
 }
 
 void ConsumerBase::disableAndNotify() {
@@ -1687,8 +2231,9 @@ void ConsumerBase::disableAndNotify() {
   notifyProducer();
 }
 
-void ConsumerBase::notifyProducer() {
-  notify(*reinterpret_cast<IdOrNotifyFn *>(&mQueue->sourceId), mRemoteNotifyFn);
+void ConsumerBase::notifyProducer(bool waking) {
+  notify(*reinterpret_cast<IdOrNotifyFn *>(&mQueue->sourceId), mRemoteNotifyFn,
+         waking);
 }
 
 void ConsumerBase::clearFlags() {
@@ -1698,7 +2243,48 @@ void ConsumerBase::clearFlags() {
   mCurrentFlags = static_cast<uint32_t>(ProducerFlags::kNone) | counter;
 }
 
+pw::Status ConsumerBase::reloadFlagsInFastForward() {
+  auto latestFlags = ::chre::AtomicUint32Ref(mDesc->sourceFlags).load();
+  if (getProducerFlags(latestFlags) != internal::ProducerFlags::kOverwrite) {
+    // We've encountered a different exceptional state. Return now so the next
+    // API call can handle the new flags.
+    clearFlags();
+    return pw::Status::DataLoss();
+  }
+  mCurrentFlags = latestFlags;
+  return pw::OkStatus();
+}
+
+void logOffsetError(const char *methodName, const char *variableName) {
+  PW_LOG_ERROR("%s: %s is nullptr", methodName, variableName);
+}
+
 }  // namespace internal
+
+namespace {
+
+/**
+ * @return pre-data padding bytes required after header to align data to
+ *     elementAlignment.
+ */
+constexpr size_t getVariableElementPreDataPadding(size_t blockOffset,
+                                                 size_t elementAlignment) {
+  size_t headerEnd = blockOffset + sizeof(internal::VariableElementHeader);
+  return internal::alignTo(headerEnd, elementAlignment) - headerEnd;
+}
+
+/** @return total slot size (header + pre-padding + payload + post-padding). */
+constexpr size_t getVariableElementTotalSize(size_t blockOffset,
+                                             size_t payloadSize,
+                                             size_t elementAlignment) {
+  size_t headerEnd = blockOffset + sizeof(internal::VariableElementHeader);
+  size_t dataStart = internal::alignTo(headerEnd, elementAlignment);
+  size_t dataEnd = dataStart + payloadSize;
+  return internal::alignTo(dataEnd, alignof(internal::VariableElementHeader)) -
+         blockOffset;
+}
+
+}  // namespace
 
 void DataNotifier::onWrite(internal::ProducerBase &producer) {
   // Only notify consumers that are in a good state to read (i.e. either no
@@ -1710,87 +2296,73 @@ void DataNotifier::onWrite(internal::ProducerBase &producer) {
       excludeMask,
       [&](internal::ConsumerNode &node, uint32_t /*producerFlags*/,
           uint32_t tail) {
-        auto &desc = *node.desc;
-        bool clearPeriod = true;
-        auto policyData = node.policy.data;
+        ::chre::AtomicUint32Ref(node.writesSinceLastNotify).fetch_increment();
         switch (node.policy.notification) {
           case NotificationPolicy::kNever:
             break;
           case NotificationPolicy::kOpportunistic:
-            // Check that either the queue is local or the remote endpoint is
-            // active. Then check that the low watermark has been reached.
-            if ((!producer.mRemoteNotifyFn || isActive(node.id))) {
-              notifyIfAtWatermark(producer, tail, policyData, desc);
-            }
+            notifyIfAtWatermark(tail, node, /*waking=*/false);
             break;
           case NotificationPolicy::kHighWaterMark:
-            notifyIfAtWatermark(producer, tail, policyData, desc);
+            notifyIfAtWatermark(tail, node, /*waking=*/true);
             break;
           case NotificationPolicy::kStreaming:
-            producer.notifyConsumer(desc);
+            producer.notifyConsumer(node);
             break;
-          case NotificationPolicy::kPeriodic:
-            clearPeriod = false;
-            updatePeriod(producer, node, policyData);
+          case NotificationPolicy::kPeriodic: {
+            if (!supportsPeriodic()) {
+              producer.notifyConsumer(node);
+            }
             break;
+          }
           default:
             // Invalid policy. Ignore.
             break;
-        }
-        if (clearPeriod) {
-          // Disable any timers associated with this consumer.
-          updatePeriod(producer, node, /*periodMs=*/std::nullopt);
         }
       },
       tail);
 }
 
-void DataNotifier::updatePeriod(internal::ProducerBase &producer,
-                                internal::ConsumerNode &consumer,
-                                std::optional<uint32_t> periodMs) {
-  if (periodMs) {
-    // The default implementation has no timer support, so just notify the
-    // consumer.
-    producer.notifyConsumer(*consumer.desc);
-  }
-}
-
-void DataNotifier::notifyIfAtWatermark(internal::ProducerBase &producer,
-                                       uint32_t writeIndex, uint32_t policyData,
-                                       internal::ConsumerDesc &consumer) {
+void DataNotifier::notifyIfAtWatermark(uint32_t writeIndex,
+                                       internal::ConsumerNode &consumer,
+                                       bool waking) {
   // Calculate the threshold in bytes from the policy data and queue
   // configuration.
-  uint32_t threshold = policyData;
-  if (producer.mQueue->queue.elementConfig.getTag() ==
+  auto &producer = *consumer.producer;
+  uint32_t threshold = consumer.policy.data;
+  if (producer.mQueue->elementConfig.getTag() ==
       internal::ElementConfig::Tag::fixedSize) {
-    threshold *= producer.mQueue->queue.elementConfig
+    threshold *= producer.mQueue->elementConfig
                      .get<internal::ElementConfig::Tag::fixedSize>()
                      .elementSizeBytes;
   }
   if (internal::writeReadDiff(
-          writeIndex, ::chre::AtomicUint32Ref(consumer.readIndex).load()) >=
+          writeIndex,
+          ::chre::AtomicUint32Ref(consumer.desc->readIndex).load()) >=
       threshold) {
-    producer.notifyConsumer(consumer);
+    producer.notifyConsumer(consumer, waking);
   }
 }
 
 pw::Result<VariableDataProducer> VariableDataProducer::createLocal(
     AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
     size_t minBlockCount, DataNotifier &dataNotifier,
-    LocalNotifyArgs notifyArgs, MemoryAccess *memAccess) {
+    LocalNotifyArgs notifyArgs, MemoryAccess *memAccess,
+    pw::Allocator *localAllocator, size_t elementAlignment) {
   ScopedMemoryAccess memAccessScope(memAccess);
   if (!notifyArgs.fn) {
     PW_LOG_ERROR(
         "VariableDataProducer::createLocal: Invalid notifyArgs or queue");
     return pw::Status::InvalidArgument();
   }
-  PW_TRY_ASSIGN(internal::QueuePrivate * queuePtr,
+  PW_TRY_ASSIGN(internal::Queue * queuePtr,
                 Base::initQueue(region, blockCapacity, /*elementSize=*/0,
-                                /*elementAlignment=*/1,
+                                elementAlignment,
                                 {.localNotify = notifyArgs}, /*local=*/true));
   VariableDataProducer producer(region, *queuePtr, blockCapacity, maxBlockCount,
                                 minBlockCount, dataNotifier,
-                                /*remoteNotifyFn=*/{}, memAccess);
+                                /*remoteNotifyFn=*/{}, memAccess,
+                                localAllocator, elementAlignment);
   PW_TRY(producer.initialize(internal::initVariableDataBlock));
   return producer;
 }
@@ -1798,54 +2370,93 @@ pw::Result<VariableDataProducer> VariableDataProducer::createLocal(
 pw::Result<VariableDataProducer> VariableDataProducer::createRemote(
     AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
     size_t minBlockCount, DataNotifier &dataNotifier,
-    RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess) {
+    RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess,
+    pw::Allocator *localAllocator, size_t elementAlignment) {
   ScopedMemoryAccess memAccessScope(memAccess);
   if (!notifyArgs.fn) {
     PW_LOG_ERROR(
         "VariableDataProducer::createRemote: Invalid notifyArgs or queue");
     return pw::Status::InvalidArgument();
   }
-  PW_TRY_ASSIGN(internal::QueuePrivate * queuePtr,
+  PW_TRY_ASSIGN(internal::Queue * queuePtr,
                 Base::initQueue(region, blockCapacity, /*elementSize=*/0,
-                                /*elementAlignment=*/1,
+                                elementAlignment,
                                 {.remoteId = notifyArgs.id}, /*local=*/false));
-  VariableDataProducer producer(region, *queuePtr, blockCapacity, maxBlockCount,
-                                minBlockCount, dataNotifier,
-                                std::move(notifyArgs.fn), memAccess);
+  VariableDataProducer producer(
+      region, *queuePtr, blockCapacity, maxBlockCount, minBlockCount,
+      dataNotifier, std::move(notifyArgs.fn), memAccess, localAllocator,
+      elementAlignment);
   PW_TRY(producer.initialize(internal::initVariableDataBlock));
   return producer;
 }
 
 VariableDataProducer::VariableDataProducer(
-    const AllocatorRegion &region, internal::QueuePrivate &queue,
-    size_t blockCapacity, size_t maxBlockCount, size_t minBlockCount,
-    DataNotifier &dataNotifier, RemoteNotifyFn remoteNotifyFn,
-    MemoryAccess *memAccess)
-    : ProducerBase(region, queue,
-                   internal::variableDataBlockLayout(blockCapacity),
-                   blockCapacity, offsetof(internal::VariableDataBlock, data),
-                   maxBlockCount, minBlockCount, dataNotifier,
-                   std::move(remoteNotifyFn), memAccess) {}
+    const AllocatorRegion &region, internal::Queue &queue, size_t blockCapacity,
+    size_t maxBlockCount, size_t minBlockCount, DataNotifier &dataNotifier,
+    RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
+    pw::Allocator *localAllocator, size_t elementAlignment)
+    : ProducerBase(
+          region, queue,
+          internal::variableDataBlockLayout(blockCapacity, elementAlignment),
+          internal::variableDataBlockCapacity(blockCapacity, elementAlignment),
+          internal::getVariableDataOffset(elementAlignment),
+          std::max<size_t>(sizeof(internal::VariableElementHeader),
+                           elementAlignment),
+          maxBlockCount, minBlockCount,
+          dataNotifier, std::move(remoteNotifyFn), memAccess, localAllocator),
+      kElementAlignment(elementAlignment) {}
 
 pw::Result<pw::ByteSpan> VariableDataProducer::reserve(size_t count) {
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
   if (mCurrentHdrPtr) {
-    PW_TRY_ASSIGN(auto reservation, Base::reserve(count));
-    mCurrentHdrPtr->sizeBytes += count;
+    // We are extending an existing reservation.
+    auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
+    auto prePadding =
+        getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+    auto currentPayload =
+        mReserved - sizeof(internal::VariableElementHeader) - prePadding;
+    auto newPayload = currentPayload + count;
+    auto totalSize =
+        getVariableElementTotalSize(blockIndex, newPayload,
+                                    kElementAlignment) -
+        mReserved;
+    ScopedPendingWrite pendingWrite(*this, totalSize);
+    PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
+    PW_ASSERT(size == totalSize);
+    PW_TRY_ASSIGN(auto reservation, reserveNoCheck(count));
+    finalizeReservation(totalSize, reservation.size());
+    mCurrentHdrPtr->sizeBytes += reservation.size();
     return reservation;
   }
-  // Reserve space for the element size and data.
-  PW_TRY_ASSIGN(auto reservation,
-                Base::reserve(count + sizeof(internal::VariableElementHeader)));
+  // Reserve space for the element size and data. Include alignment padding in
+  // the available space check to ensure that commit() will be able to advance
+  // the write index over that space.
+  auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
+  auto prePadding =
+      getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+  auto baseSize =
+      count + sizeof(internal::VariableElementHeader) + prePadding;
+  auto totalSize =
+      getVariableElementTotalSize(blockIndex, count, kElementAlignment);
+  ScopedPendingWrite pendingWrite(*this, totalSize);
+  PW_TRY_ASSIGN(auto size, checkAvailable(totalSize, /*allOrNothing=*/true));
+  PW_ASSERT(size == totalSize);
+  PW_TRY_ASSIGN(auto reservation, reserveNoCheck(baseSize));
+  PW_ASSERT(reservation.size() >=
+            sizeof(internal::VariableElementHeader) + prePadding);
   mCurrentHdrPtr =
       reinterpret_cast<internal::VariableElementHeader *>(reservation.data());
-  mCurrentHdrPtr->sizeBytes = count;
-  reservation = reservation.subspan(sizeof(internal::VariableElementHeader));
-  // If the reservation was at the end of a contiguous chunk, retrieve the next
-  // contiguous chunk. This must succeed.
+  reservation = reservation.subspan(
+      sizeof(internal::VariableElementHeader) + prePadding);
   if (reservation.empty()) {
-    reservation = Base::reserve(count).value();
+    // If the reservation was at the end of a contiguous chunk, retrieve the
+    // next contiguous chunk.
+    PW_TRY_ASSIGN(reservation, reserveNoCheck(count));
   }
+  finalizeReservation(
+      totalSize, reservation.size() +
+                     sizeof(internal::VariableElementHeader) + prePadding);
+  mCurrentHdrPtr->sizeBytes = reservation.size();
   return reservation;
 }
 
@@ -1856,7 +2467,11 @@ pw::Status VariableDataProducer::truncate(size_t size) {
     return pw::Status::FailedPrecondition();
   }
   if (size > 0) {
-    PW_TRY(Base::truncate(size + sizeof(internal::VariableElementHeader)));
+    auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
+    auto prePadding =
+        getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+    PW_TRY(Base::truncate(size + sizeof(internal::VariableElementHeader) +
+                          prePadding));
     // Store the new size. The memory address of the element size has not
     // changed.
     mCurrentHdrPtr->sizeBytes = size;
@@ -1876,14 +2491,21 @@ pw::Status VariableDataProducer::commit() {
   mCurrentHdrPtr = nullptr;
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  updateFirstElementIndex();  // Enable consumers to seek to an element.
+  PW_TRY(updateFirstElementIndex());  // Enable consumers to seek to an element.
   // Commit the entire reservation. Notifies consumers as required. Round up the
   // reservation size to the header alignment. This should always be possible as
   // the reservation is header aligned and the block capacity is a multiple of
   // the header size.
-  mReserved =
+  auto totalSize =
       internal::alignTo(mReserved, alignof(internal::VariableElementHeader));
+  if (totalSize > mReserved) {
+    PW_TRY(Base::reserve(totalSize - mReserved).status());
+    // This must succeed as reserve() would have ensured that this space was
+    // available.
+    PW_ASSERT(mReserved == totalSize);
+  }
   PW_TRY(Base::commit(mReserved));
+  PW_ASSERT(mReserved == 0);
   return pw::OkStatus();
 }
 
@@ -1895,45 +2517,97 @@ pw::Status VariableDataProducer::push(pw::ConstByteSpan element) {
   }
 
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  auto blockIndex = (mWriteIndex + mIndexCorrection) % kBlockCapacity;
   // Calculate the total size of the element and header, rounding up to align
   // the next header.
-  const auto kTotalSize = internal::alignTo(
-      element.size() + sizeof(internal::VariableElementHeader),
-      alignof(internal::VariableElementHeader));
+  const auto kTotalSize = getVariableElementTotalSize(
+      blockIndex, element.size(), kElementAlignment);
+  const auto kPrePadding =
+      getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+  ScopedPendingWrite pendingWrite(*this, kTotalSize);
   PW_TRY(checkAvailable(kTotalSize, /*allOrNothing=*/true));
-  updateFirstElementIndex();  // Enable consumers to seek to an element.
+  PW_TRY(updateFirstElementIndex());  // Enable consumers to seek to an element.
   internal::VariableElementHeader hdr{.sizeBytes =
                                           static_cast<int32_t>(element.size())};
-  advanceWriteIndex(sizeof(hdr), pw::as_bytes(pw::span(&hdr, 1)));
-  advanceWriteIndex(hdr.sizeBytes, element);
-  advanceWriteIndex(kTotalSize - element.size() - sizeof(hdr),
-                    /*data=*/std::nullopt);
+  // Copy the header and element into the queue, then advance the write index
+  // over both along with any alignment padding at the end.
+  uint32_t writeIndex = mWriteIndex;
+  uint32_t correction = mIndexCorrection;
+  PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
+                                   sizeof(hdr), pw::as_bytes(pw::span(&hdr, 1)),
+                                   /*doOneTimeTransitionOps=*/true,
+                                   &writeIndex));
+  if (kPrePadding > 0) {
+    PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
+                                     kPrePadding, /*data=*/std::nullopt,
+                                     /*doOneTimeTransitionOps=*/true,
+                                     &writeIndex));
+  }
+  PW_TRY(advanceBlockIndexWithData(
+      mCurrBlock, mCurrBlockIndex, &correction, element.size(), element,
+      /*doOneTimeTransitionOps=*/true, &writeIndex));
+  const auto kPostPadding =
+      kTotalSize - element.size() - sizeof(hdr) - kPrePadding;
+  if (kPostPadding > 0) {
+    PW_TRY(advanceBlockIndexWithData(mCurrBlock, mCurrBlockIndex, &correction,
+                                     kPostPadding, /*data=*/std::nullopt,
+                                     /*doOneTimeTransitionOps=*/true,
+                                     &writeIndex));
+  }
+  PW_TRY(updateWriteIndex(mCurrBlock, writeIndex, correction));
   // Notify consumers as required.
   mDataNotifier->onWrite(*this);
+  PW_ASSERT(mReserved == 0);
   return pw::OkStatus();
 }
 
-void VariableDataProducer::updateFirstElementIndex() {
-  auto *tailBlock = internal::fromOffset<internal::VariableDataBlock>(
-      mRegion, mDesc->tailBlockOffsetBytes, kBlockLayout);
-  if (static_cast<uint32_t>(tailBlock->header.firstElementIndex) ==
+pw::Status VariableDataProducer::updateFirstElementIndex() {
+  auto *tailBlock = reinterpret_cast<internal::VariableDataBlockHeader *>(
+      mTailBlock->blockHeader);
+  if (::chre::AtomicUint32Ref(tailBlock->firstElementIndex).load() ==
       kBlockCapacity) {
     // Only set the first element index if this is the first variable size
     // element to be written into this block (on this pass through the block).
-    tailBlock->header.firstElementIndex =
-        (::chre::AtomicUint32Ref(mDesc->writeIndex).load() +
-         mDesc->indexCorrection) %
-        kBlockCapacity;
+    ::chre::AtomicUint32Ref(tailBlock->firstElementIndex)
+        .store(getTailBlockIndex());
   }
+  return pw::OkStatus();
 }
 
-void VariableDataProducer::enterNextBlock(internal::BlockHeader *&block,
-                                          uint32_t *correction, uint32_t &index,
-                                          bool convertSkipToBase,
-                                          std::optional<uint32_t> writeIndex) {
-  Base::enterNextBlock(block, correction, index, convertSkipToBase, writeIndex);
-  auto *varDataBlock = reinterpret_cast<internal::VariableDataBlock *>(block);
-  varDataBlock->header.firstElementIndex = kBlockCapacity;
+pw::Status VariableDataProducer::enterNextBlock(
+    internal::ShadowBlockNode *&block, uint32_t *correction, uint32_t &index,
+    bool doOneTimeTransitionOps, const uint32_t *writeIndex) {
+  PW_TRY(Base::enterNextBlock(block, correction, index, doOneTimeTransitionOps,
+                              writeIndex));
+  auto *varDataBlock =
+      reinterpret_cast<internal::VariableDataBlockHeader *>(block->blockHeader);
+  if (doOneTimeTransitionOps) {
+    ::chre::AtomicUint32Ref(varDataBlock->firstElementIndex)
+        .store(kBlockCapacity);
+  }
+  return pw::OkStatus();
+}
+
+pw::Result<VariableDataConsumer::VariableDataConsumerArgs>
+VariableDataConsumer::checkArgs(const Region &region, const Region *descRegion,
+                                uint32_t queueOffset, uint32_t descOffset) {
+  PW_TRY_ASSIGN(
+      auto queueAndDesc,
+      ConsumerBase::checkArgs(region, descRegion, queueOffset, descOffset));
+  if (queueAndDesc.first->elementConfig.getTag() !=
+      internal::ElementConfig::Tag::variableSize) {
+    PW_LOG_ERROR(
+        "VariableDataConsumer::checkArgs: Unexpected queue config. Must be "
+        "variable size.");
+    return pw::Status::FailedPrecondition();
+  }
+  const auto &config = queueAndDesc.first->elementConfig
+                           .get<internal::ElementConfig::Tag::variableSize>();
+  return VariableDataConsumerArgs{
+      .queue = queueAndDesc.first,
+      .desc = queueAndDesc.second,
+      .elementAlignment = config.elementAlignmentBytes,
+  };
 }
 
 pw::Result<VariableDataConsumer> VariableDataConsumer::createLocal(
@@ -1941,26 +2615,16 @@ pw::Result<VariableDataConsumer> VariableDataConsumer::createLocal(
     LocalNotifyArgs notifyArgs, MemoryAccess *memAccess,
     std::optional<size_t> overwriteResetOffset) {
   if (!notifyArgs.fn) {
-    PW_LOG_ERROR("Received null notify function");
+    PW_LOG_ERROR(
+        "VariableDataConsumer::createLocal: Received null notify function");
     return pw::Status::InvalidArgument();
   }
   ScopedMemoryAccess memAccessScope(memAccess);
-  PW_TRY_ASSIGN(auto queueAndDesc, checkArgs(region, /*descRegion=*/nullptr,
-                                             queueOffset, descOffset));
-  if (queueAndDesc.first->elementConfig.getTag() ==
-      internal::ElementConfig::Tag::fixedSize) {
-    PW_LOG_ERROR("VariableDataConsumer::createLocal: Fixed size queue");
-    return pw::Status::FailedPrecondition();
-  } else if (queueAndDesc.first->elementConfig.getTag() !=
-             internal::ElementConfig::Tag::variableSize) {
-    PW_LOG_ERROR(
-        "VariableDataConsumer::createLocal: Aligned variable-size data not "
-        "supported");
-    return pw::Status::Unimplemented();
-  }
-  VariableDataConsumer consumer(region, *queueAndDesc.first,
-                                *queueAndDesc.second,
-                                /*remoteNotifyFn=*/{}, memAccess);
+  PW_TRY_ASSIGN(auto args, checkArgs(region, /*descRegion=*/nullptr,
+                                     queueOffset, descOffset));
+  VariableDataConsumer consumer(region, *args.queue, *args.desc,
+                                args.elementAlignment, /*remoteNotifyFn=*/{},
+                                memAccess);
   PW_TRY(
       consumer.initialize({.localNotify = notifyArgs}, overwriteResetOffset));
   return consumer;
@@ -1971,26 +2635,16 @@ pw::Result<VariableDataConsumer> VariableDataConsumer::createRemote(
     uint32_t descOffset, RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess,
     std::optional<size_t> overwriteResetOffset) {
   if (!notifyArgs.fn) {
-    PW_LOG_ERROR("Received null notify function");
+    PW_LOG_ERROR(
+        "VariableDataConsumer::createRemote: Received null notify function");
     return pw::Status::InvalidArgument();
   }
   ScopedMemoryAccess memAccessScope(memAccess);
   auto *descRegionPtr = descRegion ? &*descRegion : nullptr;
-  PW_TRY_ASSIGN(auto queueAndDesc,
+  PW_TRY_ASSIGN(auto args,
                 checkArgs(region, descRegionPtr, queueOffset, descOffset));
-  if (queueAndDesc.first->elementConfig.getTag() ==
-      internal::ElementConfig::Tag::fixedSize) {
-    PW_LOG_ERROR("VariableDataConsumer::createRemote: Fixed size queue");
-    return pw::Status::FailedPrecondition();
-  } else if (queueAndDesc.first->elementConfig.getTag() !=
-             internal::ElementConfig::Tag::variableSize) {
-    PW_LOG_ERROR(
-        "VariableDataConsumer::createRemote: Aligned variable-size data not "
-        "supported");
-    return pw::Status::Unimplemented();
-  }
-  VariableDataConsumer consumer(region, *queueAndDesc.first,
-                                *queueAndDesc.second, std::move(notifyArgs.fn),
+  VariableDataConsumer consumer(region, *args.queue, *args.desc,
+                                args.elementAlignment, std::move(notifyArgs.fn),
                                 memAccess);
   PW_TRY(
       consumer.initialize({.remoteId = notifyArgs.id}, overwriteResetOffset));
@@ -2000,39 +2654,89 @@ pw::Result<VariableDataConsumer> VariableDataConsumer::createRemote(
 VariableDataConsumer::VariableDataConsumer(const Region &region,
                                            internal::Queue &queue,
                                            internal::ConsumerDesc &desc,
+                                           size_t elementAlignment,
                                            RemoteNotifyFn remoteNotifyFn,
                                            MemoryAccess *memAccess)
-    : ConsumerBase(region, queue, desc, internal::variableDataBlockLayout(0),
-                   offsetof(internal::VariableDataBlock, data),
-                   std::move(remoteNotifyFn), memAccess) {}
+    : ConsumerBase(
+          region, queue, desc,
+          internal::variableDataBlockLayout(0, elementAlignment),
+          internal::getVariableDataOffset(elementAlignment),
+          std::max<size_t>(sizeof(internal::VariableElementHeader),
+                           elementAlignment),
+          std::move(remoteNotifyFn), memAccess),
+      kElementAlignment(elementAlignment) {}
 
-pw::Result<size_t> VariableDataConsumer::getHeadSize() {
-  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+pw::Result<size_t> VariableDataConsumer::getHeadSizeInternal() {
   if (mCurrentHdr) {
     return mCurrentHdr->sizeBytes;
   }
+  PW_TRY(checkStateInternal());
   internal::VariableElementHeader hdr;
+  auto blockIndex =
+      (mDesc->readIndex + mDesc->indexCorrection) % kBlockCapacity;
   PW_TRY(Base::popNoNotify(pw::as_writable_bytes(pw::span(&hdr, 1))));
+  auto prePadding =
+      getVariableElementPreDataPadding(blockIndex, kElementAlignment);
+  if (prePadding > 0) {
+    PW_TRY(Base::releaseNoNotify(prePadding));
+  }
   mCurrentHdr = hdr;
   return mCurrentHdr->sizeBytes;
 }
 
 pw::Result<pw::ConstByteSpan> VariableDataConsumer::peek() {
+  ScopedEpochUpdate epochUpdate(*this);
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  if (!mCurrentHdr) {
-    PW_TRY(getHeadSize());
-  }
+  PW_TRY(checkStateInternal());
+  PW_TRY(maybeLoadCurrHeader());
   auto peeked = mPeeked ? *mPeeked : 0;
   // Peek from the remaining bytes of the current head element.
   return Base::peek(mCurrentHdr->sizeBytes - peeked);
 }
 
-pw::Status VariableDataConsumer::releaseNoNotify() {
-  // If an element hasn't yet been peeked, get the size of the next element.
-  if (!mCurrentHdr) {
-    PW_TRY(getHeadSize());
+pw::Result<size_t> VariableDataConsumer::getReadableCount(
+    std::optional<size_t> ceiling) {
+  size_t limit =
+      ceiling.value_or(capacity() / sizeof(internal::VariableElementHeader));
+  if (limit == 0) {
+    return 0;
   }
-  // Get the total size including alignment adjustment.
+  ScopedEpochUpdate epochUpdate(*this);
+  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+  PW_TRY(checkStateInternal());
+  PW_TRY(updateAvailable());
+  // Initialize simulated state.
+  PW_TRY_ASSIGN(auto state, SimulatedState::create(*this));
+  size_t count = 0;
+
+  // Handle the head element if its size has been read or it is being peeked.
+  if (mCurrentHdr) {
+    if (++count == limit) {
+      return count;
+    }
+    PW_TRY(skipElementData(*mCurrentHdr, state));
+  }
+
+  // Iterate through each element until we run out of available data or hit the
+  // ceiling.
+  while (state.advanceOverReadIndex < mAvailable) {
+    PW_ASSERT(state.advanceOverReadIndex +
+                  sizeof(internal::VariableElementHeader) <=
+              mAvailable);
+    if (++count == limit) {
+      return count;
+    }
+    PW_TRY_ASSIGN(auto hdr, getElementHeader(state));
+    PW_TRY(skipElementData(hdr, state));
+  }
+  return count;
+}
+
+pw::Status VariableDataConsumer::releaseNoNotify() {
+  PW_TRY(maybeLoadCurrHeader());
+  // Get the total payload size including alignment adjustment. The element
+  // starts aligned at least to the VariableElementHeader alignment, so just
+  // round up the size.
   auto totalSize = internal::alignTo(mCurrentHdr->sizeBytes,
                                      alignof(internal::VariableElementHeader));
   PW_TRY(Base::releaseNoNotify(totalSize));
@@ -2041,28 +2745,33 @@ pw::Status VariableDataConsumer::releaseNoNotify() {
 }
 
 pw::Status VariableDataConsumer::pop(pw::ByteSpan &buffer) {
+  ScopedEpochUpdate epochUpdate(*this);
   ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-  if (!mCurrentHdr) {
-    PW_TRY(getHeadSize());
+  PW_TRY(checkStateInternal());
+  PW_TRY_ASSIGN(auto size, getHeadSizeInternal());
+  if (buffer.size() < size) {
+    PW_LOG_ERROR(
+        "VariableDataConsumer::pop: Buffer size %zu is smaller than "
+        "element size %zu",
+        buffer.size(), size);
+    return pw::Status::InvalidArgument();
   }
-  buffer = buffer.subspan(0, mCurrentHdr->sizeBytes);
+  buffer = buffer.subspan(0, size);
   PW_TRY(Base::popNoNotify(buffer));
   // Move the read index to the start of the next element, notifying the
   // producer if required.
   constexpr size_t kAlignment = alignof(internal::VariableElementHeader);
-  auto offset = mCurrentHdr->sizeBytes & (kAlignment - 1);
+  auto offset = size & (kAlignment - 1);
   auto adjustment = offset ? kAlignment - offset : 0;
-  PW_TRY(Base::release(adjustment));
+  PW_TRY(Base::releaseNoNotify(adjustment));
   mCurrentHdr.reset();
   return pw::OkStatus();
 }
 
-pw::Status VariableDataConsumer::resync(size_t offset) {
-  ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+pw::Status VariableDataConsumer::resyncInternal(size_t offset) {
   mCurrentHdr.reset();
   PW_TRY(checkStateInternal());
   PW_TRY(updateAvailable());
-  mCurrentHdr.reset();
   if (offset > mAvailable) {
     PW_LOG_WARN(
         "VariableDataConsumer::resync: offset %zu exceeds available data %zu. "
@@ -2072,48 +2781,90 @@ pw::Status VariableDataConsumer::resync(size_t offset) {
   // Fast-forward through elements until the offset is reached.
   while (mAvailable > offset) {
     PW_TRY(releaseNoNotify());
-    maybeNotifyOnRead();
+  }
+  return checkStateInternal();
+}
+
+pw::Status VariableDataConsumer::maybeLoadCurrHeader() {
+  return mCurrentHdr ? pw::OkStatus() : getHeadSizeInternal().status();
+}
+
+pw::Result<internal::VariableElementHeader>
+VariableDataConsumer::getElementHeader(SimulatedState &state) {
+  internal::VariableElementHeader hdr;
+  auto dataAlignPadding =
+      getVariableElementPreDataPadding(state.blockIndex, kElementAlignment);
+  PW_TRY_ASSIGN(auto advance,
+                simulatedAdvance(state, sizeof(hdr),
+                                 pw::as_writable_bytes(pw::span(&hdr, 1))));
+  if (advance != sizeof(hdr)) {
+    PW_TRY(checkStateInternal());
+    PW_ASSERT(advance == sizeof(hdr));
+  }
+  if (dataAlignPadding > 0) {
+    PW_TRY_ASSIGN(advance, simulatedAdvance(state, dataAlignPadding));
+    if (advance != dataAlignPadding) {
+      PW_TRY(checkStateInternal());
+      PW_ASSERT(advance == dataAlignPadding);
+    }
+  }
+  return hdr;
+}
+
+pw::Status VariableDataConsumer::skipElementData(
+    const internal::VariableElementHeader &hdr, SimulatedState &state) {
+  auto totalSize = internal::alignTo(hdr.sizeBytes,
+                                     alignof(internal::VariableElementHeader));
+  PW_TRY_ASSIGN(auto advance, simulatedAdvance(state, totalSize));
+  if (advance != totalSize) {
+    PW_TRY(checkStateInternal());
+    PW_ASSERT(advance == totalSize);
   }
   return pw::OkStatus();
 }
 
-pw::Status VariableDataConsumer::overwriteFastForward(size_t offset) {
-  // Fast-forward through blocks until we reach an identifiable element boundary
-  // past where the producer has overwritten.
-  while (mAvailable > offset) {
-    PW_TRY_ASSIGN(auto advance,
-                  advanceReadIndex(mAvailable, /*buf=*/std::nullopt,
-                                   /*stopOnNextBlock=*/true));
-    mAvailable -= advance;
-    uint32_t firstElementIndex =
-        reinterpret_cast<internal::VariableDataBlock *>(mHeadBlock.header)
-            ->header.firstElementIndex;
-    if (firstElementIndex != kBlockCapacity && mAvailable < capacity()) {
-      auto diff = internal::ringDiff(
-          firstElementIndex,
-          ::chre::AtomicUint32Ref(mHeadBlock.header->baseIndex).load(),
-          kBlockCapacity);
-      PW_TRY_ASSIGN(advance, advanceReadIndex(diff, /*buf=*/std::nullopt));
-      mAvailable -= advance;
-      break;
-    }
+pw::Status VariableDataConsumer::updateRecoverySnapshot(
+    SimulatedState &snapshot, const SimulatedState &current) {
+  auto currentBaseDiff = internal::ringDiffOrZero(
+      current.blockIndex, current.headBlock.baseIndex, kBlockCapacity);
+  auto firstElementBaseDiff =
+      internal::ringDiffOrZero(current.headBlock.firstElementIndex,
+                               current.headBlock.baseIndex, kBlockCapacity);
+  if (current.headBlock.firstElementIndex != kBlockCapacity &&
+      firstElementBaseDiff >= currentBaseDiff &&
+      // Ensure that the producer hasn't entered this block, in which case it
+      // might have modified the firstElementIndex.
+      // NOTE: firstElementIndex *must* have been read before we refreshed
+      // mAvailable and mPendingWrite otherwise this check is not valid.
+      mAvailable + *mPendingWrite - current.advanceOverReadIndex <
+          capacity() - currentBaseDiff) {
+    auto advance = firstElementBaseDiff - currentBaseDiff;
+    snapshot = current;
+    snapshot.advanceOverReadIndex += advance;
+    snapshot.readIndex += advance;
+    snapshot.blockIndex = current.headBlock.firstElementIndex;
+    snapshot.headBlock.readInBlock += advance;
   }
-  // If the epoch changed since we attempted to fast forward, the fast forward
-  // is invalidated. Sync to the producer.
-  if (::chre::AtomicUint32Ref(mQueue->blockListEpoch).load() !=
-      mBlockListEpoch) {
-    return syncToProducer();
-  }
-  clearFlags();
-  // We're in a good state now. Just resync().
-  return resync(offset);
+  return pw::OkStatus();
+}
+
+internal::ConsumerBase::BlockHeaderData
+VariableDataConsumer::makeBlockHeaderData(internal::BlockHeader &header,
+                                          uint32_t epoch) {
+  auto data = ConsumerBase::makeBlockHeaderData(header, epoch);
+  data.firstElementIndex =
+      ::chre::AtomicUint32Ref(
+          reinterpret_cast<internal::VariableDataBlockHeader &>(header)
+              .firstElementIndex)
+          .load();
+  return data;
 }
 
 pw::Result<UntypedProducer> UntypedProducer::createLocal(
     AllocatorRegion region, size_t blockCapacity, size_t elementSize,
     size_t elementAlignment, size_t maxBlockCount, size_t minBlockCount,
     DataNotifier &dataNotifier, LocalNotifyArgs notifyArgs,
-    MemoryAccess *memAccess) {
+    MemoryAccess *memAccess, pw::Allocator *localAllocator) {
   if (notifyArgs.fn == nullptr) {
     PW_LOG_ERROR(
         "UntypedProducer::createLocal: Received null notify function or "
@@ -2122,13 +2873,14 @@ pw::Result<UntypedProducer> UntypedProducer::createLocal(
   }
   ScopedMemoryAccess memAccessScope(memAccess);
   PW_TRY_ASSIGN(
-      internal::QueuePrivate * queuePtr,
+      internal::Queue * queuePtr,
       ProducerBase::initQueue(region, blockCapacity * elementSize, elementSize,
                               elementAlignment, {.localNotify = notifyArgs},
                               /*local=*/true));
   UntypedProducer producer(region, *queuePtr, blockCapacity, elementSize,
                            elementAlignment, maxBlockCount, minBlockCount,
-                           dataNotifier, /*remoteNotifyFn=*/{}, memAccess);
+                           dataNotifier, /*remoteNotifyFn=*/{}, memAccess,
+                           localAllocator);
   PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
   return producer;
 }
@@ -2137,7 +2889,7 @@ pw::Result<UntypedProducer> UntypedProducer::createRemote(
     AllocatorRegion region, size_t blockCapacity, size_t elementSize,
     size_t elementAlignment, size_t maxBlockCount, size_t minBlockCount,
     DataNotifier &dataNotifier, RemoteNotifyArgs notifyArgs,
-    MemoryAccess *memAccess) {
+    MemoryAccess *memAccess, pw::Allocator *localAllocator) {
   if (notifyArgs.fn == nullptr) {
     PW_LOG_ERROR(
         "UntypedProducer::createRemote: Received null notify function or "
@@ -2146,31 +2898,57 @@ pw::Result<UntypedProducer> UntypedProducer::createRemote(
   }
   ScopedMemoryAccess memAccessScope(memAccess);
   PW_TRY_ASSIGN(
-      internal::QueuePrivate * queuePtr,
+      internal::Queue * queuePtr,
       ProducerBase::initQueue(region, blockCapacity * elementSize, elementSize,
                               elementAlignment, {.remoteId = notifyArgs.id},
                               /*local=*/false));
   UntypedProducer producer(region, *queuePtr, blockCapacity, elementSize,
                            elementAlignment, maxBlockCount, minBlockCount,
-                           dataNotifier, std::move(notifyArgs.fn), memAccess);
+                           dataNotifier, std::move(notifyArgs.fn), memAccess,
+                           localAllocator);
   PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
   return producer;
 }
 
-UntypedProducer::UntypedProducer(
-    const AllocatorRegion &region, internal::QueuePrivate &queue,
-    size_t blockCapacity, size_t elementSize, size_t elementAlignment,
-    size_t maxBlockCount, size_t minBlockCount, DataNotifier &dataNotifier,
-    RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess)
+UntypedProducer::UntypedProducer(const AllocatorRegion &region,
+                                 internal::Queue &queue, size_t blockCapacity,
+                                 size_t elementSize, size_t elementAlignment,
+                                 size_t maxBlockCount, size_t minBlockCount,
+                                 DataNotifier &dataNotifier,
+                                 RemoteNotifyFn remoteNotifyFn,
+                                 MemoryAccess *memAccess,
+                                 pw::Allocator *localAllocator)
     : ProducerBase(region, queue,
                    internal::getBlockLayout(blockCapacity, elementSize,
                                             elementAlignment),
                    blockCapacity * elementSize,
-                   internal::getDataOffset(elementAlignment), maxBlockCount,
-                   minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-                   memAccess),
-      mElementSize(elementSize),
+                   internal::getDataOffset(elementAlignment), elementSize,
+                   maxBlockCount, minBlockCount, dataNotifier,
+                   std::move(remoteNotifyFn), memAccess, localAllocator),
       mElementAlignment(elementAlignment) {}
+
+pw::Result<UntypedConsumer::UntypedConsumerArgs> UntypedConsumer::checkArgs(
+    const Region &region, const Region *descRegion, uint32_t queueOffset,
+    uint32_t descOffset) {
+  PW_TRY_ASSIGN(
+      auto queueAndDesc,
+      ConsumerBase::checkArgs(region, descRegion, queueOffset, descOffset));
+  if (queueAndDesc.first->elementConfig.getTag() !=
+      internal::ElementConfig::Tag::fixedSize) {
+    PW_LOG_ERROR(
+        "UntypedConsumer::checkArgs: Unexpected queue config. Must be fixed "
+        "size.");
+    return pw::Status::FailedPrecondition();
+  }
+  const auto &config = queueAndDesc.first->elementConfig
+                           .get<internal::ElementConfig::Tag::fixedSize>();
+  return UntypedConsumerArgs{
+      .queue = queueAndDesc.first,
+      .desc = queueAndDesc.second,
+      .elementSize = static_cast<size_t>(config.elementSizeBytes),
+      .elementAlignment = config.elementAlignmentBytes,
+  };
+}
 
 pw::Result<UntypedConsumer> UntypedConsumer::createLocal(
     Region region, uint32_t queueOffset, uint32_t descOffset,
@@ -2181,17 +2959,11 @@ pw::Result<UntypedConsumer> UntypedConsumer::createLocal(
     return pw::Status::InvalidArgument();
   }
   ScopedMemoryAccess memAccessScope(memAccess);
-  PW_TRY_ASSIGN(auto queueAndDesc, checkArgs(region, /*descRegion=*/nullptr,
-                                             queueOffset, descOffset));
-  if (queueAndDesc.first->elementConfig.getTag() !=
-      internal::ElementConfig::Tag::fixedSize) {
-    PW_LOG_ERROR(
-        "UntypedConsumer::createLocal: Unexpected queue config. Must be fixed "
-        "size.");
-    return pw::Status::FailedPrecondition();
-  }
-  UntypedConsumer consumer(region, *queueAndDesc.first, *queueAndDesc.second,
-                           /*remoteNotifyFn=*/{}, memAccess);
+  PW_TRY_ASSIGN(auto args, checkArgs(region, /*descRegion=*/nullptr,
+                                     queueOffset, descOffset));
+  UntypedConsumer consumer(region, *args.queue, *args.desc, args.elementSize,
+                           args.elementAlignment, /*remoteNotifyFn=*/{},
+                           memAccess);
   PW_TRY(
       consumer.initialize({.localNotify = notifyArgs}, overwriteResetOffset));
   return consumer;
@@ -2208,17 +2980,11 @@ pw::Result<UntypedConsumer> UntypedConsumer::createRemote(
   }
   ScopedMemoryAccess memAccessScope(memAccess);
   auto *descRegionPtr = descRegion ? &*descRegion : nullptr;
-  PW_TRY_ASSIGN(auto queueAndDesc,
+  PW_TRY_ASSIGN(auto args,
                 checkArgs(region, descRegionPtr, queueOffset, descOffset));
-  if (queueAndDesc.first->elementConfig.getTag() !=
-      internal::ElementConfig::Tag::fixedSize) {
-    PW_LOG_ERROR(
-        "UntypedConsumer::createRemote: Unexpected queue config. Must be fixed "
-        "size.");
-    return pw::Status::FailedPrecondition();
-  }
-  UntypedConsumer consumer(region, *queueAndDesc.first, *queueAndDesc.second,
-                           std::move(notifyArgs.fn), memAccess);
+  UntypedConsumer consumer(region, *args.queue, *args.desc, args.elementSize,
+                           args.elementAlignment, std::move(notifyArgs.fn),
+                           memAccess);
   PW_TRY(
       consumer.initialize({.remoteId = notifyArgs.id}, overwriteResetOffset));
   return consumer;
@@ -2226,16 +2992,37 @@ pw::Result<UntypedConsumer> UntypedConsumer::createRemote(
 
 UntypedConsumer::UntypedConsumer(const Region &region, internal::Queue &queue,
                                  internal::ConsumerDesc &desc,
+                                 size_t elementSize, size_t elementAlignment,
                                  RemoteNotifyFn remoteNotifyFn,
                                  MemoryAccess *memAccess)
     : ConsumerBase(region, queue, desc, internal::getBlockBaseLayout(queue),
-                   internal::getDataOffset(queue), std::move(remoteNotifyFn),
-                   memAccess),
-      mElementSize(
-          queue.elementConfig.get<internal::ElementConfig::Tag::fixedSize>()
-              .elementSizeBytes),
-      mElementAlignment(
-          queue.elementConfig.get<internal::ElementConfig::Tag::fixedSize>()
-              .elementAlignmentBytes) {}
+                   internal::getDataOffset(queue), elementSize,
+                   std::move(remoteNotifyFn), memAccess),
+      kElementAlignment(elementAlignment) {}
+
+pw::Result<QueueInfo> getQueueInfo(const Region &region, uint32_t queueOffset,
+                                   MemoryAccess *memAccess) {
+  ScopedMemoryAccess scope(memAccess);
+  PW_TRY_ASSIGN(auto *queue, internal::fromOffset<internal::Queue>(
+                                 region, queueOffset, "getQueueInfo", "queue")
+                                 .or_else([](pw::Status) {
+                                   return pw::Status::InvalidArgument();
+                                 }));
+
+  QueueInfo info;
+  auto tag = queue->elementConfig.getTag();
+  if (tag == internal::ElementConfig::Tag::fixedSize) {
+    auto &fixed =
+        queue->elementConfig.get<internal::ElementConfig::Tag::fixedSize>();
+    info.elementSize = static_cast<uint32_t>(fixed.elementSizeBytes);
+    info.alignment = static_cast<uint32_t>(fixed.elementAlignmentBytes);
+  } else {
+    auto &variable =
+        queue->elementConfig.get<internal::ElementConfig::Tag::variableSize>();
+    info.elementSize = 0;
+    info.alignment = static_cast<uint32_t>(variable.elementAlignmentBytes);
+  }
+  return info;
+}
 
 }  // namespace android::contexthub::data_flow

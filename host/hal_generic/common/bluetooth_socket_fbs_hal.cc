@@ -21,6 +21,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <thread>
 
 #include "chre/platform/shared/host_protocol_common.h"
 #include "chre_host/generated/host_messages_generated.h"
@@ -58,6 +59,7 @@ flatbuffers::Offset<void> buildSocketChannelInfo(
 
 }  // namespace
 
+using ::android::base::ScopedLockAssertion;
 using ::android::chre::getStringFromByteVector;
 using ndk::ScopedAStatus;
 
@@ -70,53 +72,54 @@ ScopedAStatus BluetoothSocketFbsHal::registerCallback(
 ScopedAStatus BluetoothSocketFbsHal::getSocketCapabilities(
     SocketCapabilities *result) {
   LOGI("Received getSocketCapabilities request");
-  if (!mOffloadLinkAvailable) {
-    LOGE("BT Socket Offload Link not available");
-    return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-        static_cast<int32_t>(STATUS_UNKNOWN_ERROR),
-        "BT offload link not available");
+  auto deadline =
+      std::chrono::steady_clock::now() + mTimeQuotaToGetSocketCapabilities;
+
+  uint32_t initialUpdateCount;
+  {
+    std::lock_guard lock(mMutex);
+    initialUpdateCount = mCapabilitiesUpdateCount;
   }
 
-  std::future<SocketCapabilities> future = sendSocketCapabilitiesRequest();
-  if (!future.valid()) {
-    LOGE("BT socket capabilities future is not valid");
-    return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-        static_cast<int32_t>(STATUS_UNKNOWN_ERROR),
-        "BT socket capabilities future is not valid");
-  }
-  if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
-    LOGE("BT Socket capabilities request timed out");
-    return ScopedAStatus::fromServiceSpecificErrorWithMessage(
-        static_cast<int32_t>(STATUS_UNKNOWN_ERROR),
-        "BT socket capabilities request timed out");
+  while (std::chrono::steady_clock::now() < deadline) {
+    {
+      std::unique_lock<std::mutex> lock(mMutex);
+      ScopedLockAssertion lockAssertion(mMutex);
+
+      if (!waitForOffloadLink(lock, deadline)) {
+        break;
+      }
+
+      if (mCapabilitiesUpdateCount != initialUpdateCount) {
+        *result = mCapabilitiesCache.value();
+        return ScopedAStatus::ok();
+      }
+
+      if (mCapabilitiesRequestInFlight) {
+        if (waitForInFlightRequest(lock, deadline, initialUpdateCount)) {
+          *result = mCapabilitiesCache.value();
+          return ScopedAStatus::ok();
+        }
+        continue;
+      }
+
+      mCapabilitiesRequestInFlight = true;
+    }
+
+    if (sendRequestAndWait(deadline, initialUpdateCount)) {
+      std::lock_guard lock(mMutex);
+      *result = mCapabilitiesCache.value();
+      return ScopedAStatus::ok();
+    }
+    LOGW("BT Socket capabilities request attempt timed out, retrying...");
   }
 
-  *result = future.get();
-  return ScopedAStatus::ok();
-}
-
-std::future<SocketCapabilities>
-BluetoothSocketFbsHal::sendSocketCapabilitiesRequest() {
-  std::lock_guard lock(mMutex);
-  flatbuffers::FlatBufferBuilder builder(64);
-  auto socketCapabilitiesRequest =
-      ::chre::fbs::CreateBtSocketCapabilitiesRequest(builder);
-  ::chre::HostProtocolCommon::finalize(
-      builder, ::chre::fbs::ChreMessage::BtSocketCapabilitiesRequest,
-      socketCapabilitiesRequest.Union());
-  if (!mOffloadLink->sendMessageToOffloadStack(builder.GetBufferPointer(),
-                                               builder.GetSize())) {
-    LOGE("Failed to send BT socket capabilities request message");
-    return std::future<SocketCapabilities>();
-  }
-
-  mCapabilitiesPromise = std::make_optional<std::promise<SocketCapabilities>>();
-  return mCapabilitiesPromise->get_future();
+  return getCachedCapabilitiesOrError(result);
 }
 
 ScopedAStatus BluetoothSocketFbsHal::opened(const SocketContext &context) {
   LOGD("Host opened BT offload socket ID=%" PRIu64, context.socketId);
-  if (!mOffloadLinkAvailable) {
+  if (!isOffloadLinkAvailable()) {
     LOGE("BT Socket Offload Link not available");
     return ScopedAStatus::fromServiceSpecificErrorWithMessage(
         static_cast<int32_t>(STATUS_UNKNOWN_ERROR),
@@ -155,7 +158,7 @@ ScopedAStatus BluetoothSocketFbsHal::opened(const SocketContext &context) {
 
 ScopedAStatus BluetoothSocketFbsHal::closed(int64_t socketId) {
   LOGD("Host closed BT offload socket ID=%" PRIu64, socketId);
-  if (!mOffloadLinkAvailable) {
+  if (!isOffloadLinkAvailable()) {
     LOGE("BT Socket Offload Link not available");
     return ScopedAStatus::fromServiceSpecificErrorWithMessage(
         static_cast<int32_t>(STATUS_UNKNOWN_ERROR),
@@ -178,6 +181,24 @@ ScopedAStatus BluetoothSocketFbsHal::closed(int64_t socketId) {
   }
 
   return ScopedAStatus::ok();
+}
+
+void BluetoothSocketFbsHal::onOffloadLinkDisconnected() {
+  std::lock_guard lock(mMutex);
+  mOffloadLinkAvailable = false;
+}
+
+void BluetoothSocketFbsHal::onOffloadLinkReconnected() {
+  {
+    std::lock_guard lock(mMutex);
+    mOffloadLinkAvailable = true;
+  }
+  mOffloadLinkCondition.notify_all();
+}
+
+bool BluetoothSocketFbsHal::isOffloadLinkAvailable() {
+  std::lock_guard lock(mMutex);
+  return mOffloadLinkAvailable;
 }
 
 void BluetoothSocketFbsHal::handleMessageFromOffloadStack(const void *message,
@@ -240,11 +261,7 @@ void BluetoothSocketFbsHal::handleBtSocketCapabilitiesResponse(
     const ::chre::fbs::BtSocketCapabilitiesResponseT &response) {
   LOGD("Got BT Socket capabilities response");
   std::lock_guard lock(mMutex);
-  if (!mCapabilitiesPromise.has_value()) {
-    LOGE("Received BT Socket capabilities response with no pending request");
-    return;
-  }
-  SocketCapabilities capabilities = {
+  mCapabilitiesCache = {
       .leCocCapabilities =
           {
               .numberOfSupportedSockets =
@@ -258,8 +275,21 @@ void BluetoothSocketFbsHal::handleBtSocketCapabilitiesResponse(
               .maxFrameSize = response.rfcommCapabilities->maxFrameSize,
           },
   };
-  mCapabilitiesPromise->set_value(capabilities);
-  mCapabilitiesPromise = std::nullopt;
+  mCapabilitiesUpdateCount++;
+  mCapabilitiesRequestInFlight = false;
+  mCapabilitiesCondVar.notify_all();
+}
+
+bool BluetoothSocketFbsHal::sendSocketCapabilitiesRequest() {
+  flatbuffers::FlatBufferBuilder builder(64);
+  auto socketCapabilitiesRequest =
+      ::chre::fbs::CreateBtSocketCapabilitiesRequest(builder);
+  ::chre::HostProtocolCommon::finalize(
+      builder, ::chre::fbs::ChreMessage::BtSocketCapabilitiesRequest,
+      socketCapabilitiesRequest.Union());
+
+  return mOffloadLink->sendMessageToOffloadStack(builder.GetBufferPointer(),
+                                                 builder.GetSize());
 }
 
 void BluetoothSocketFbsHal::sendOpenedCompleteMessage(int64_t socketId,
@@ -270,6 +300,85 @@ void BluetoothSocketFbsHal::sendOpenedCompleteMessage(int64_t socketId,
     return;
   }
   mCallback->openedComplete(socketId, status, reason);
+}
+
+bool BluetoothSocketFbsHal::waitForOffloadLink(
+    std::unique_lock<std::mutex> &lock,
+    std::chrono::time_point<std::chrono::steady_clock> deadline) {
+  return mOffloadLinkCondition.wait_until(lock, deadline, [this] {
+    ScopedLockAssertion cvLockAssertion(mMutex);
+    return mOffloadLinkAvailable;
+  });
+}
+
+bool BluetoothSocketFbsHal::waitForInFlightRequest(
+    std::unique_lock<std::mutex> &lock,
+    std::chrono::time_point<std::chrono::steady_clock> deadline,
+    uint32_t initialUpdateCount) {
+  mCapabilitiesCondVar.wait_until(lock, deadline, [this, initialUpdateCount] {
+    ScopedLockAssertion cvLockAssertion(mMutex);
+    return mCapabilitiesUpdateCount != initialUpdateCount ||
+           !mCapabilitiesRequestInFlight;
+  });
+
+  return mCapabilitiesUpdateCount != initialUpdateCount;
+}
+
+bool BluetoothSocketFbsHal::sendRequestAndWait(
+    std::chrono::time_point<std::chrono::steady_clock> deadline,
+    uint32_t initialUpdateCount) {
+  if (!sendSocketCapabilitiesRequest()) {
+    LOGE("Failed to send BT socket capabilities request message");
+
+    {
+      std::lock_guard lock(mMutex);
+      mCapabilitiesRequestInFlight = false;
+    }
+    mCapabilitiesCondVar.notify_all();
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    return false;
+  }
+
+  {
+    std::unique_lock<std::mutex> lock(mMutex);
+    ScopedLockAssertion lockAssertion(mMutex);
+
+    auto attemptDeadline = std::min(
+        deadline, std::chrono::steady_clock::now() + mRetryAttemptTimeout);
+
+    if (mCapabilitiesCondVar.wait_until(
+            lock, attemptDeadline, [this, initialUpdateCount] {
+              ScopedLockAssertion cvLockAssertion(mMutex);
+              return mCapabilitiesUpdateCount != initialUpdateCount;
+            })) {
+      return true;
+    }
+
+    mCapabilitiesRequestInFlight = false;
+  }
+
+  mCapabilitiesCondVar.notify_all();
+  return false;
+}
+
+ndk::ScopedAStatus BluetoothSocketFbsHal::getCachedCapabilitiesOrError(
+    SocketCapabilities *result) {
+  std::lock_guard lock(mMutex);
+  if (mCapabilitiesCache.has_value()) {
+    *result = mCapabilitiesCache.value();
+    LOGW(
+        "BT Socket capabilities request timed out after %lldms. Using "
+        "cached value",
+        static_cast<long long>(mTimeQuotaToGetSocketCapabilities.count()));
+    return ScopedAStatus::ok();
+  }
+
+  LOGE("BT Socket capabilities request totally timed out after %lldms",
+       static_cast<long long>(mTimeQuotaToGetSocketCapabilities.count()));
+  return ScopedAStatus::fromServiceSpecificErrorWithMessage(
+      static_cast<int32_t>(STATUS_UNKNOWN_ERROR),
+      "BT socket capabilities request timed out");
 }
 
 }  // namespace aidl::android::hardware::bluetooth::socket::impl

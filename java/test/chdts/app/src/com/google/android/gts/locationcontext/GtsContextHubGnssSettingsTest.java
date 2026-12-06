@@ -33,13 +33,17 @@ import org.junit.runner.RunWith;
 public class GtsContextHubGnssSettingsTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubGnssSettingsTestExecutor mExecutor =
-            new ContextHubGnssSettingsTestExecutor(
-                    ContextHubHostTestUtil.createNanoAppBinary(
-                            getContextHubInfo(), "chre_settings_test.napp"));
+    private ContextHubGnssSettingsTestExecutor mExecutor;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubGnssSettingsTestExecutor();
+        } else {
+            mExecutor = new ContextHubGnssSettingsTestExecutor(
+                    ContextHubHostTestUtil.createNanoAppBinary(
+                            getContextHubInfo(), "chre_settings_test.napp"));
+        }
         mExecutor.setUp();
     }
 

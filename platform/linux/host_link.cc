@@ -18,6 +18,9 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/platform/linux/pal_ble.h"
+#include "chre/platform/shared/host_protocol_chre.h"
+#include "chre/util/dynamic_vector.h"
+#include "pw_span/span.h"
 
 namespace chre {
 
@@ -75,6 +78,69 @@ void HostLinkBase::sendNanConfiguration(bool enable) {
 #else
   UNUSED_VAR(enable);
 #endif
+}
+
+void HostMessageHandlers::handleNanoappMessage(
+    uint64_t /* appId */, uint32_t /* messageType */,
+    uint16_t /* hostEndpoint */, const void * /* messageData */,
+    size_t /* messageDataLen */, bool /* isReliable */,
+    uint32_t /* messageSequenceNumber */) {}
+
+void HostMessageHandlers::handleMessageDeliveryStatus(
+    uint32_t /* messageSequenceNumber */, uint8_t /* errorCode */) {}
+
+void HostMessageHandlers::handleHubInfoRequest(uint16_t /* hostClientId */) {}
+
+void HostMessageHandlers::handleNanoappListRequest(
+    uint16_t /* hostClientId */) {}
+
+void HostMessageHandlers::handlePulseRequest() {}
+
+void HostMessageHandlers::handleLoadNanoappRequest(
+    uint16_t /* hostClientId */, uint32_t /* transactionId */,
+    uint64_t /* appId */, uint32_t /* appVersion */, uint32_t /* appFlags */,
+    uint32_t /* targetApiVersion */, const void * /* buffer */,
+    size_t /* bufferLen */, const char * /* appFileName */,
+    uint32_t /* fragmentId */, size_t /* appBinaryLen */,
+    bool /* respondBeforeStart */) {}
+
+void HostMessageHandlers::handleUnloadNanoappRequest(
+    uint16_t /* hostClientId */, uint32_t /* transactionId */,
+    uint64_t /* appId */, bool /* allowSystemNanoappUnload */) {}
+
+void HostMessageHandlers::handleTimeSyncMessage(int64_t /* offset */) {}
+
+void HostMessageHandlers::handleDebugDumpRequest(uint16_t /* hostClientId */) {}
+
+void HostMessageHandlers::handleSettingChangeMessage(
+    fbs::Setting /* setting */, fbs::SettingState /* state */) {}
+
+void HostMessageHandlers::handleSelfTestRequest(uint16_t /* hostClientId */) {}
+
+void HostMessageHandlers::handleNanConfigurationUpdate(bool /* enabled */) {}
+
+void HostMessageHandlers::handleBtSocketOpen(
+    uint64_t /* hubId */, const BleL2capCocSocketData & /* socketData */,
+    const char * /* name */, uint32_t /* psm */) {}
+
+void HostMessageHandlers::handleBtSocketOpen(
+    uint64_t /* hubId */, const BtRfcommChannelSocketData & /* socketData */,
+    const char * /* name */, uint32_t /* psm */) {}
+
+void HostMessageHandlers::handleBtSocketCapabilitiesRequest() {}
+
+void HostMessageHandlers::handleBtSocketClosed(uint64_t /* socketId */) {}
+
+void HostMessageHandlers::sendFragmentResponse(
+    uint16_t /* hostClientId */, uint32_t /* transactionId */,
+    uint32_t /* fragmentId */, bool /* success */) {}
+
+void HostMessageHandlers::handleDebugConfiguration(
+    const fbs::DebugConfiguration *debugConfiguration) {
+  EventLoopManagerSingleton::get()
+      ->getSystemHealthMonitor()
+      .setFatalErrorOnCheckFailure(
+          debugConfiguration->health_monitor_failure_crash());
 }
 
 }  // namespace chre

@@ -44,18 +44,11 @@ class ChreServerNanoappChannelOutput : public pw::rpc::ChannelOutput {
   explicit ChreServerNanoappChannelOutput(RpcPermission &permission)
       : ChannelOutput("CHRE"), mPermission(permission) {}
 
-  /**
-   * Sets the nanoapp instance ID that is being communicated with over this
-   * channel output.
-   */
-  void setClient(uint32_t nanoappInstanceId);
-
   size_t MaximumTransmissionUnit() override;
 
   pw::Status Send(pw::span<const std::byte> buffer) override;
 
  private:
-  uint16_t mClientInstanceId = 0;
   RpcPermission &mPermission;
 };
 
@@ -93,17 +86,11 @@ class ChreServerHostChannelOutput : public pw::rpc::ChannelOutput {
   explicit ChreServerHostChannelOutput(RpcPermission &permission)
       : ChannelOutput("CHRE"), mPermission(permission) {}
 
-  /**
-   * Sets the host endpoint being communicated with.
-   */
-  void setHostEndpoint(uint16_t hostEndpoint);
-
   size_t MaximumTransmissionUnit() override;
 
   pw::Status Send(pw::span<const std::byte> buffer) override;
 
  private:
-  uint16_t mEndpointId = CHRE_HOST_ENDPOINT_UNSPECIFIED;
   RpcPermission &mPermission;
 };
 

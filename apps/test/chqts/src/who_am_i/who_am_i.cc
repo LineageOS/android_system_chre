@@ -69,4 +69,11 @@ void nanoappEnd(void) {}
 
 #ifdef CHRE_NANOAPP_INTERNAL
 }  // chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(WhoAmI, 0x476f6f6754fffffa, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
 #endif  // CHRE_NANOAPP_INTERNAL

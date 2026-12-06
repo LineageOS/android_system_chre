@@ -27,13 +27,16 @@ cc_library {
     name: "contexthub_data_flow",
     vendor_available: true,
     host_supported: true,
-    cpp_std: "c++20",
     cflags: [
         "-Wall",
         "-Werror",
     ],
     srcs: [
+        "bitmap_buddy_allocator.cc",
+        "data_flow_inspection_util.cc",
         "host/*.cc",
+        "data_flow_allocator.cc",
+        "non_intrusive_pool.cc",
         "queue.cc",
     ],
     local_include_dirs: ["include"],
@@ -77,9 +80,19 @@ cc_library {
 cc_test_host {
     name: "contexthub_data_flow_unit_tests",
     srcs: [
+        "bitmap_buddy_allocator.cc",
+        "data_flow_allocator.cc",
+        "data_flow_inspection_util.cc",
+        "non_intrusive_pool.cc",
+        "host/*.cc",
+        "queue.cc",
+        "test/bitmap_buddy_allocator_test.cc",
+        "test/data_flow_inspection_util_test.cc",
         "test/host/notification_manager_test.cc",
         "test/host/region_manager_test.cc",
         "test/queue_test.cc",
+        "test/data_flow_allocator_test.cc",
+        "test/non_intrusive_pool_test.cc",
     ],
     local_include_dirs: ["include"],
     header_libs: [

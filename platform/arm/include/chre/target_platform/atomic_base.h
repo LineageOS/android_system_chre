@@ -120,7 +120,6 @@ inline uint32_t subFromWord(volatile uint32_t *word, uint32_t arg) {
   return prevValue;
 }
 
-#if CHRE_ATOMIC_UINT8_ENABLED
 /**
  * Atomically add a value to a byte.
  *
@@ -172,7 +171,6 @@ inline uint8_t subFromByte(volatile uint8_t *byte, uint8_t arg) {
 
   return prevValue;
 }
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
 
 }  // namespace atomic
 
@@ -233,7 +231,6 @@ class AtomicBoolBase : public AtomicBase<bool> {
   }
 };
 
-#if CHRE_ATOMIC_UINT8_ENABLED
 /**
  * Base class implementation for the Atomic Uint8 type.
  */
@@ -270,7 +267,6 @@ class AtomicUint8Base : public AtomicBase<uint8_t> {
     return atomic::subFromByte(&mValue, arg);
   }
 };
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
 
 /**
  * Base class implementation for the Atomic Uint32 type.

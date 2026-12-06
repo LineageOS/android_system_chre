@@ -22,7 +22,6 @@
 #include "chre/core/event_loop.h"
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
-#include "chre/core/wwan_request_manager.h"
 #include "chre/util/macros.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 

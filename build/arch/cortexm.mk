@@ -56,10 +56,11 @@ TARGET_CFLAGS += -Wno-double-promotion
 
 TARGET_SO_LDFLAGS += -shared
 TARGET_SO_LDFLAGS += -z max-page-size=0x8
+TARGET_SO_LDFLAGS += --gc-sections
 
 # Supported Cortex-M Architectures #############################################
 
-CORTEXM_SUPPORTED_ARCHS = m4 m4_hardfp m55
+CORTEXM_SUPPORTED_ARCHS = m4 m4_hardfp m52 m55
 
 # Environment Checks ###########################################################
 
@@ -84,6 +85,15 @@ GCC_CFLAGS += -mcpu=cortex-m4
 CLANG_CFLAGS += --target=arm-none-eabi
 TARGET_CFLAGS += -mfloat-abi=hard
 TARGET_CFLAGS += -mfpu=fpv4-sp-d16
+endif
+
+ifeq ($(CORTEXM_ARCH), m52)
+CLANG_CFLAGS += -march=thumbv8.1m.main+dsp+mve+mve.fp+ras+lob+pacbti
+CLANG_CFLAGS += --target=thumbv8.1m.main-none-unknown-eabi
+CLANG_CFLAGS += -mcpu=cortex-m52
+GCC_CFLAGS += -march=armv8.1-m.main+fp
+TARGET_CFLAGS += -mfloat-abi=hard
+TARGET_CFLAGS += -mfpu=fpv5-d16
 endif
 
 ifeq ($(CORTEXM_ARCH), m55)

@@ -29,8 +29,6 @@ Nanoseconds SystemTime::getMonotonicTime() {
   return Nanoseconds(Simulator::GetInstance()->GetCurrentTime());
 }
 
-int64_t SystemTime::getEstimatedHostTimeOffset() {
-  return 0;
-}
+int64_t SystemTime::getEstimatedHostTimeOffset() { return 0; }
 
 }  // namespace chre

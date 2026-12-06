@@ -17,9 +17,12 @@
 #include "rpc_service_manager.h"
 
 #include "chre/util/macros.h"
-#include "chre/util/nanoapp/log.h"
 
+#ifndef LOG_TAG
 #define LOG_TAG "[RpcServiceTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 
 namespace chre {
 namespace rpc_service_test {
@@ -53,7 +56,7 @@ bool RpcServiceManager::start() {
 void RpcServiceManager::handleEvent(uint32_t senderInstanceId,
                                     uint16_t eventType, const void *eventData) {
   if (!mServer.handleEvent(senderInstanceId, eventType, eventData)) {
-    LOGE("An RPC error occurred");
+    TLOGE("An RPC error occurred");
   }
 }
 

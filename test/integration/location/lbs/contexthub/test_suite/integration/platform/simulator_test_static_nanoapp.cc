@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+#include <cstddef>
+
 #include "chre/core/nanoapp.h"
 #include "chre/core/static_nanoapps.h"
 

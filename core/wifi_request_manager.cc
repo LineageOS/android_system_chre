@@ -65,7 +65,7 @@ namespace chre {
 WifiRequestManager::DebugLogEntry
 WifiRequestManager::DebugLogEntry::forScanRequest(
     uint16_t nanoappInstanceId, const chreWifiScanParams &scanParams,
-    bool syncResult) {
+    bool syncResult, uint32_t timerHandle) {
   DebugLogEntry entry;
   entry.timestamp = SystemTime::getMonotonicTime();
   entry.logType = WifiScanLogType::SCAN_REQUEST;
@@ -78,6 +78,7 @@ WifiRequestManager::DebugLogEntry::forScanRequest(
   entry.scanRequest.radioChainPref = scanParams.radioChainPref;
   entry.scanRequest.channelSet = scanParams.channelSet;
   entry.scanRequest.syncResult = syncResult;
+  entry.scanRequest.timerHandle = timerHandle;
   return entry;
 }
 
@@ -190,6 +191,7 @@ void WifiRequestManager::dispatchQueuedConfigureScanMonitorRequests() {
 }
 
 void WifiRequestManager::handleConfigureScanMonitorTimeout() {
+  mConfigureScanMonitorTimeoutHandle = CHRE_TIMER_INVALID;
   if (mPendingScanMonitorRequests.empty()) {
     LOGE("Configure Scan Monitor timer timed out with no pending request.");
   } else {
@@ -330,6 +332,7 @@ bool WifiRequestManager::sendRangingRequest(PendingRangingRequest &request) {
 }
 
 void WifiRequestManager::handleRangingRequestTimeout() {
+  mRequestRangingTimeoutHandle = CHRE_TIMER_INVALID;
   if (mPendingRangingRequests.empty()) {
     LOGE("Request ranging timer timed out with no pending request.");
   } else {
@@ -428,6 +431,22 @@ void WifiRequestManager::cancelScanRequestTimer() {
   }
 }
 
+void WifiRequestManager::cancelConfigureScanMonitorTimer() {
+  if (mConfigureScanMonitorTimeoutHandle != CHRE_TIMER_INVALID) {
+    EventLoopManagerSingleton::get()->cancelDelayedCallback(
+        mConfigureScanMonitorTimeoutHandle);
+    mConfigureScanMonitorTimeoutHandle = CHRE_TIMER_INVALID;
+  }
+}
+
+void WifiRequestManager::cancelRangingRequestTimer() {
+  if (mRequestRangingTimeoutHandle != CHRE_TIMER_INVALID) {
+    EventLoopManagerSingleton::get()->cancelDelayedCallback(
+        mRequestRangingTimeoutHandle);
+    mRequestRangingTimeoutHandle = CHRE_TIMER_INVALID;
+  }
+}
+
 bool WifiRequestManager::nanoappHasPendingScanRequest(
     uint16_t instanceId) const {
   for (const auto &scanRequest : mPendingScanRequests) {
@@ -452,36 +471,43 @@ bool WifiRequestManager::requestScan(Nanoapp *nanoapp,
     params = &paramsCompat;
   }
 
-  bool success = false;
   uint16_t nanoappInstanceId = nanoapp->getInstanceId();
   if (nanoappHasPendingScanRequest(nanoappInstanceId)) {
     LOGE("Can't issue new scan request: nanoapp: 0x%" PRIx64
          " already has a pending request",
          nanoapp->getAppId());
-  } else if (!mPendingScanRequests.emplace(nanoappInstanceId, cookie, params)) {
-    LOG_OOM();
-  } else if (!EventLoopManagerSingleton::get()
-                  ->getSettingManager()
-                  .getSettingEnabled(Setting::WIFI_AVAILABLE)) {
-    // Treat as success, but send an async failure per API contract.
-    success = true;
-    handleScanResponse(false /* pending */, CHRE_ERROR_FUNCTION_DISABLED);
-  } else {
-    // If this is the only request, and we can serve it now, attempt to do so
-    if (mPendingScanRequests.size() == 1 && !mScanRequestResultsArePending) {
-      dispatchQueuedScanRequests();
-    }
-
-    success = true;
+    return false;
   }
 
-  return success;
+  if (!mPendingScanRequests.emplace(nanoappInstanceId, cookie)) {
+    LOG_OOM();
+    return false;
+  }
+
+  PendingScanRequest &req = mPendingScanRequests.back();
+  if (!copyScanParamsToRequest(req, params)) {
+    mPendingScanRequests.pop_back();
+    return false;
+  }
+
+  if (!EventLoopManagerSingleton::get()
+           ->getSettingManager()
+           .getSettingEnabled(Setting::WIFI_AVAILABLE)) {
+    // Treat as success, but send an async failure per API contract.
+    handleScanResponse(false /* pending */, CHRE_ERROR_FUNCTION_DISABLED);
+    return true;
+  }
+
+  // If this is the only request, and we can serve it now, attempt to do so
+  if (mPendingScanRequests.size() == 1 && !mScanRequestResultsArePending) {
+    dispatchQueuedScanRequests();
+  }
+
+  return true;
 }
 
 void WifiRequestManager::handleScanMonitorStateChange(bool enabled,
                                                       uint8_t errorCode) {
-  EventLoopManagerSingleton::get()->cancelDelayedCallback(
-      mConfigureScanMonitorTimeoutHandle);
   struct CallbackState {
     bool enabled;
     uint8_t errorCode;
@@ -527,8 +553,6 @@ void WifiRequestManager::handleScanResponse(bool pending, uint8_t errorCode) {
 
 void WifiRequestManager::handleRangingEvent(
     uint8_t errorCode, struct chreWifiRangingEvent *event) {
-  EventLoopManagerSingleton::get()->cancelDelayedCallback(
-      mRequestRangingTimeoutHandle);
   auto callback = [](uint16_t /*type*/, void *data, void *extraData) {
     uint8_t cbErrorCode = NestedDataPtr<uint8_t>(extraData);
     EventLoopManagerSingleton::get()
@@ -766,13 +790,14 @@ void WifiRequestManager::dumpDebugLog(const DebugLogEntry &log,
   debugDump.print("  ts=%" PRIu64 " ", log.timestamp.toRawNanoseconds());
   switch (log.logType) {
     case WifiScanLogType::SCAN_REQUEST:
-      debugDump.print("scanReq: nappId=%" PRIu16 " scanType=%" PRIu8
-                      " maxScanAge(ms)=%" PRIu16 " radioChainPref=%" PRIu8
-                      " channelSet=%" PRIu8 " syncResult=%d\n",
-                      log.scanRequest.nanoappInstanceId,
-                      log.scanRequest.scanType, log.scanRequest.maxScanAgeMs,
-                      log.scanRequest.radioChainPref,
-                      log.scanRequest.channelSet, log.scanRequest.syncResult);
+      debugDump.print(
+          "scanReq: nappId=%" PRIu16 " scanType=%" PRIu8
+          " maxScanAge(ms)=%" PRIu16 " radioChainPref=%" PRIu8
+          " channelSet=%" PRIu8 " syncResult=%d timerHandle=0x%" PRIx32 "\n",
+          log.scanRequest.nanoappInstanceId, log.scanRequest.scanType,
+          log.scanRequest.maxScanAgeMs, log.scanRequest.radioChainPref,
+          log.scanRequest.channelSet, log.scanRequest.syncResult,
+          log.scanRequest.timerHandle);
       break;
     case WifiScanLogType::SCAN_RESPONSE:
       debugDump.print("scanRsp: nappId=0x%" PRIx16 " pending=%" PRIu8
@@ -1112,6 +1137,8 @@ void WifiRequestManager::handleScanEventSync(chreWifiScanEvent *event) {
 
 void WifiRequestManager::handleScanMonitorStateChangeSync(bool enabled,
                                                           uint8_t errorCode) {
+  cancelConfigureScanMonitorTimer();
+
   addDebugLog(DebugLogEntry::forScanMonitorResult(
       mPendingScanMonitorRequests.empty()
           ? kSystemInstanceId
@@ -1299,14 +1326,18 @@ bool WifiRequestManager::dispatchQueuedScanRequests() {
     } else {
       bool syncResult =
           mPlatformWifi.requestScan(&currentScanRequest.scanParams);
-      addDebugLog(DebugLogEntry::forScanRequest(
-          currentScanRequest.nanoappInstanceId, currentScanRequest.scanParams,
-          syncResult));
+      uint32_t timerHandle = CHRE_TIMER_INVALID;
       if (!syncResult) {
         asyncError = CHRE_ERROR;
       } else {
         currentScanRequest.dispatched = true;
         mScanRequestTimeoutHandle = setScanRequestTimer();
+        timerHandle = mScanRequestTimeoutHandle;
+      }
+      addDebugLog(DebugLogEntry::forScanRequest(
+          currentScanRequest.nanoappInstanceId, currentScanRequest.scanParams,
+          syncResult, timerHandle));
+      if (syncResult) {
         return true;
       }
     }
@@ -1321,6 +1352,8 @@ bool WifiRequestManager::dispatchQueuedScanRequests() {
 
 void WifiRequestManager::handleRangingEventSync(
     uint8_t errorCode, struct chreWifiRangingEvent *event) {
+  cancelRangingRequestTimer();
+
   if (!areRequiredSettingsEnabled()) {
     errorCode = CHRE_ERROR_FUNCTION_DISABLED;
   }
@@ -1417,6 +1450,36 @@ bool WifiRequestManager::nanSubscribeCancel(Nanoapp *nanoapp,
   if (!success) {
     LOGE("Failed to cancel subscription %" PRIu32 " for napp %" PRIu16,
          subscriptionId, nanoapp->getInstanceId());
+  }
+
+  return success;
+}
+
+bool WifiRequestManager::copyScanParamsToRequest(
+    PendingScanRequest &req, const struct chreWifiScanParams *params) {
+  req.scanParams = *params;
+  req.scanParams.frequencyList = nullptr;
+  req.scanParams.ssidList = nullptr;
+
+  bool success = true;
+  if (params->frequencyListLen > 0 && params->frequencyList != nullptr) {
+    success &= req.frequencyList.copy_array(params->frequencyList,
+                                            params->frequencyListLen);
+  } else {
+    req.scanParams.frequencyListLen = 0;
+  }
+
+  if (params->ssidListLen > 0 && params->ssidList != nullptr) {
+    success &= req.ssidList.copy_array(params->ssidList, params->ssidListLen);
+  } else {
+    req.scanParams.ssidListLen = 0;
+  }
+
+  if (success) {
+    req.scanParams.frequencyList = req.frequencyList.data();
+    req.scanParams.ssidList = req.ssidList.data();
+  } else {
+    LOG_OOM();
   }
 
   return success;

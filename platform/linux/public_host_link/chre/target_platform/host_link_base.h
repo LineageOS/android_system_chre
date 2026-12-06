@@ -30,6 +30,14 @@ class HostLinkBase {
    *        boolean's value.
    */
   void sendNanConfiguration(bool enable);
+
+  /**
+   * Sends a V2 log message to the host.
+   * Stub implementation for Linux.
+   */
+  void sendLogMessageV2(const uint8_t * /*logMessage*/,
+                        size_t /*logMessageSize*/,
+                        uint32_t /*numLogsDropped*/) {}
 };
 
 }  // namespace chre

@@ -31,21 +31,13 @@ namespace contexthub {
 namespace helpers {
 
 class ChreWwanFullCapabilities : public ChreApiWwanFunctions {
-  uint32_t GetCapabilities() override {
-    return CHRE_WWAN_GET_CELL_INFO;
-  }
-  bool GetCellInfoAsync(const void * /* cookie */) override {
-    return true;
-  }
+  uint32_t GetCapabilities() override { return CHRE_WWAN_GET_CELL_INFO; }
+  bool GetCellInfoAsync(const void* /* cookie */) override { return true; }
 };
 
 class ChreWwanNoCapabilities : public ChreApiWwanFunctions {
-  uint32_t GetCapabilities() override {
-    return CHRE_WWAN_CAPABILITIES_NONE;
-  }
-  bool GetCellInfoAsync(const void * /* cookie */) override {
-    return false;
-  }
+  uint32_t GetCapabilities() override { return CHRE_WWAN_CAPABILITIES_NONE; }
+  bool GetCellInfoAsync(const void* /* cookie */) override { return false; }
 };
 
 inline void SetWwanFullCapabilities() {

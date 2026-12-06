@@ -18,6 +18,7 @@
 #define CHRE_UTIL_SINGLETON_H_
 
 #include <cstddef>
+#include <cstdint>
 #include <type_traits>
 
 #include "chre/util/non_copyable.h"
@@ -41,6 +42,9 @@ class Singleton : public NonCopyable {
    * Constructs the object in the space provided by this container. If the
    * object is already constructed, no operation is performed. Use the
    * isInitialized method to determine if construction is required.
+   *
+   * This is not thread-safe. If init is called multiple times from multiple
+   * threads, the behavior is undefined.
    *
    * @param args The constructor arguments to pass to the singleton instance.
    */
@@ -81,6 +85,13 @@ class Singleton : public NonCopyable {
   static ObjectType *safeGet();
 
  private:
+  //! The state of the singleton.
+  enum class State : uint8_t {
+    kUninitialized,
+    kInitializing,
+    kInitialized,
+  };
+
   //! Static storage for the type of this singleton.
   struct alignas(ObjectType) Storage {
     std::byte data[sizeof(ObjectType)];
@@ -88,7 +99,7 @@ class Singleton : public NonCopyable {
   static Storage sObject;
 
   //! Static storage for the initialized state of this singleton.
-  static bool sIsInitialized;
+  static State sState;
 };
 
 }  // namespace chre

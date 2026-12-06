@@ -209,4 +209,8 @@ void sendInternalFailureToHost(const char *message, const uint32_t *value,
   logFailureMessage(message, value);
 }
 
+void resetTestResult() {
+  gTestFailed = false;
+}
+
 }  // namespace nanoapp_testing

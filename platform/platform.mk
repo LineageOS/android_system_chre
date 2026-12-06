@@ -107,7 +107,9 @@ SLPI_SRCS += platform/shared/chre_api_version.cc
 SLPI_SRCS += platform/shared/chre_api_wifi.cc
 SLPI_SRCS += platform/shared/chre_api_wwan.cc
 SLPI_SRCS += platform/shared/host_link.cc
+SLPI_SRCS += platform/shared/host_message_handlers.cc
 SLPI_SRCS += platform/shared/host_protocol_chre.cc
+SLPI_SRCS += platform/shared/host_protocol_chre_decoder.cc
 SLPI_SRCS += platform/shared/host_protocol_common.cc
 SLPI_SRCS += platform/shared/init.cc
 SLPI_SRCS += platform/shared/memory_manager.cc
@@ -237,6 +239,7 @@ SIM_SRCS += platform/shared/chre_api_user_settings.cc
 SIM_SRCS += platform/shared/chre_api_version.cc
 SIM_SRCS += platform/shared/chre_api_wifi.cc
 SIM_SRCS += platform/shared/chre_api_wwan.cc
+SIM_SRCS += platform/shared/host_message_handlers.cc
 SIM_SRCS += platform/shared/init.cc
 SIM_SRCS += platform/shared/memory_manager.cc
 SIM_SRCS += platform/shared/nanoapp_abort.cc
@@ -371,27 +374,60 @@ GOOGLETEST_CFLAGS += $(FLATBUFFERS_CFLAGS)
 # linux and then SLPI.
 GOOGLETEST_CFLAGS += -Iplatform/shared/fbs/include
 GOOGLETEST_CFLAGS += -Iplatform/shared/include
+GOOGLETEST_CFLAGS += -Iplatform/shared/platform_event_loop_unspecialized/include
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_ble_pal
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_debug_dump_manager
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_gnss_pal
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_wifi_pal
 GOOGLETEST_CFLAGS += -Iplatform/shared/public_platform_wwan_pal
 GOOGLETEST_CFLAGS += -Iplatform/linux/include
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_fatal_error
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_host_link
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_platform_nanoapp
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_power_control_manager
+GOOGLETEST_CFLAGS += -Iplatform/linux/public_system_timer
 GOOGLETEST_CFLAGS += -Iplatform/slpi/include
 GOOGLETEST_CFLAGS += -Iplatform/shared/pw_trace/include
+GOOGLETEST_CFLAGS += -I$(ANDROID_BUILD_TOP)/external/mbedtls/include
+GOOGLETEST_CFLAGS += -Iplatform/shared/mbedtls
+GOOGLETEST_CFLAGS += -DCHRE_TEST_SIGNED_NAPP_ENABLED
+GOOGLETEST_CFLAGS += -Iutil/tests/include
+
 
 # GoogleTest Source Files ######################################################
 
 GOOGLETEST_COMMON_SRCS += platform/linux/assert.cc
 GOOGLETEST_COMMON_SRCS += platform/linux/sim/audio_source.cc
 GOOGLETEST_COMMON_SRCS += platform/linux/sim/platform_audio.cc
+GOOGLETEST_COMMON_SRCS += platform/linux/log_buffer_manager.cc
 GOOGLETEST_COMMON_SRCS += platform/linux/tests/task_test.cc
 GOOGLETEST_COMMON_SRCS += platform/linux/tests/task_manager_test.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/log_buffer_test.cc
 GOOGLETEST_COMMON_SRCS += platform/tests/trace_test.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/init.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/log_buffer.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/log_buffer_manager.cc
 GOOGLETEST_COMMON_SRCS += platform/shared/nanoapp_abort.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/platform_event_loop_unspecialized/platform_event_loop.cc
+
+ifneq ($(filter google_x86_googletest%, $(MAKECMDGOALS)),)
+include platform/shared/mbedtls/mbedtls.mk
+GOOGLETEST_COMMON_SRCS += $(MBEDTLS_SRCS)
+GOOGLETEST_CFLAGS += $(MBEDTLS_CFLAGS)
+endif
+
+GOOGLETEST_COMMON_SRCS += platform/shared/authentication.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/authentication_consts.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/cbor_parser.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/host_message_handlers.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/host_protocol_chre_decoder.cc
+GOOGLETEST_COMMON_SRCS += platform/shared/host_protocol_common.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/authentication_test.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/auth_test_assets.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/cbor_parser_test.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/host_protocol_chre_decoder_test.cc
+GOOGLETEST_COMMON_SRCS += platform/tests/nanoapp_dso_util_test.cc
+
 ifeq ($(CHRE_WIFI_NAN_SUPPORT_ENABLED), true)
 GOOGLETEST_COMMON_SRCS += platform/linux/pal_nan.cc
 endif
@@ -426,6 +462,7 @@ EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_version.cc
 EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_wifi.cc
 EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_wwan.cc
 EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/host_protocol_chre.cc
+EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/host_protocol_chre_decoder.cc
 EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/host_protocol_common.cc
 EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/dlfcn.cc
 EMBOS_SRCS += $(CHRE_PREFIX)/platform/shared/dram_vote_client.cc
@@ -450,6 +487,7 @@ EXYNOS_CFLAGS += -I$(CHRE_PREFIX)/platform/shared/platform_event_loop_unspeciali
 EXYNOS_SRCS += $(CHRE_PREFIX)/platform/exynos/chre_api_re.cc
 EXYNOS_SRCS += $(CHRE_PREFIX)/platform/shared/init.cc
 EXYNOS_SRCS += $(CHRE_PREFIX)/platform/shared/host_link.cc
+EXYNOS_SRCS += $(CHRE_PREFIX)/platform/shared/host_message_handlers.cc
 EXYNOS_SRCS += $(CHRE_PREFIX)/platform/exynos/host_link.cc
 EXYNOS_SRCS += $(CHRE_PREFIX)/platform/exynos/memory.cc
 EXYNOS_SRCS += $(CHRE_PREFIX)/platform/exynos/platform_cache_management.cc
@@ -482,6 +520,9 @@ ARM_CFLAGS += -I$(CHRE_PREFIX)/platform/arm/include
 
 # Tinysys Configurations ######################################################
 
+include $(CHRE_PREFIX)/platform/shared/boringssl/boringssl.mk
+TINYSYS_CFLAGS += $(BORINGSSL_CFLAGS)
+
 # Tinysys sources
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/authentication.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/chre_api_re.cc
@@ -489,6 +530,7 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/chre_init.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/condition_variable_base.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/host_cpu_update.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/host_link.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/init.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/log_buffer_manager.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/memory.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/mpu.cc
@@ -510,6 +552,9 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/riscv/nanoapp_loader.cc
 
 # Shared sources
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/assert.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/authentication.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/authentication_consts.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/cbor_parser.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_audio.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_ble.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_core.cc
@@ -524,9 +569,10 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/chre_api_wwan.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/dram_vote_client.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/dlfcn.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/host_link.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/host_message_handlers.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/host_protocol_chre.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/host_protocol_chre_decoder.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/host_protocol_common.cc
-TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/init.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/log_buffer.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/log_buffer_manager.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/log_common.cc
@@ -541,6 +587,7 @@ TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/system_time.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/tokenized_log.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/version.cc
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/nanoapp/nanoapp_dso_util.cc
+TINYSYS_SRCS += $(BORINGSSL_SRCS)
 TINYSYS_SRCS += $(MBEDTLS_SRCS)
 
 ifeq ($(CHRE_BLE_SUPPORT_ENABLED), true)
@@ -570,6 +617,11 @@ endif
 
 ifeq ($(CHRE_WWAN_SUPPORT_ENABLED), true)
 TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/platform_wwan.cc
+endif
+
+ifeq ($(CHRE_BLE_SOCKET_SUPPORT_ENABLED), true)
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/shared/platform_bt_socket_resources.cc
+TINYSYS_SRCS += $(CHRE_PREFIX)/platform/tinysys/platform_bt_socket.cc
 endif
 
 # Variables

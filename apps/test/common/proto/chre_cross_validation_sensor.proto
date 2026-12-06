@@ -26,6 +26,10 @@ enum MessageType {
   // C2H: Response to a information request for a sensor.
   // Payload must be a SensorInfoResponse message.
   CHRE_CROSS_VALIDATION_INFO_RESPONSE = 4;
+
+  // H2C: Host telling nanoapp to reset its state and cleanup.
+  // Maps to the universal 0x8000 teardown command. No payload required.
+  CHRE_CROSS_VALIDATION_TEARDOWN = 32768;
 }
 
 message StartCommand {

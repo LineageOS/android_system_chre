@@ -30,14 +30,19 @@ import org.junit.runners.JUnit4;
 public class GtsContextHubChrePermissionsTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubChrePermissionsTestExecutor mExecutor =
-            new ContextHubChrePermissionsTestExecutor(
-                    getContextHubManager(), getContextHubInfo(),
-                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
-                        "permission_test.napp"));
+    private ContextHubChrePermissionsTestExecutor mExecutor;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubChrePermissionsTestExecutor(
+                    getContextHubManager(), getContextHubInfo());
+        } else {
+            mExecutor = new ContextHubChrePermissionsTestExecutor(
+                    getContextHubManager(), getContextHubInfo(),
+                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
+                        "permission_test.napp"));
+        }
         mExecutor.init();
     }
 

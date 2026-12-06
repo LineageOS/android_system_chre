@@ -170,5 +170,68 @@ TEST_F(AudioTest, AudioUnsubscribeToDataEventsOnUnload) {
   EXPECT_FALSE(chrePalAudioIsHandle0Enabled());
 }
 
+TEST_F(AudioTest, AudioSettingChangeWhileRequestActive) {
+  CREATE_CHRE_TEST_EVENT(CONFIGURE, 0);
+
+  class App : public AudioNanoapp {
+   public:
+    void handleEvent(uint32_t, uint16_t eventType, const void *eventData) {
+      switch (eventType) {
+        case CHRE_EVENT_AUDIO_SAMPLING_CHANGE: {
+          auto event =
+              static_cast<const struct chreAudioSourceStatusEvent *>(eventData);
+          if (event->handle == 0) {
+            TestEventQueueSingleton::get()->pushEvent(
+                CHRE_EVENT_AUDIO_SAMPLING_CHANGE, event->status.suspended);
+          }
+          break;
+        }
+
+        case CHRE_EVENT_TEST_EVENT: {
+          auto event = static_cast<const TestEvent *>(eventData);
+          switch (event->type) {
+            case CONFIGURE: {
+              auto enable = static_cast<const bool *>(event->data);
+              const bool success = chreAudioConfigureSource(
+                  0 /*handle*/, *enable, 1000000 /*bufferDuration*/,
+                  1000000 /*deliveryInterval*/);
+              TestEventQueueSingleton::get()->pushEvent(CONFIGURE, success);
+              break;
+            }
+          }
+        }
+      }
+    }
+  };
+
+  uint64_t appId = loadNanoapp(MakeUnique<App>());
+  EXPECT_FALSE(chrePalAudioIsHandle0Enabled());
+
+  bool enable = true;
+  bool success;
+  sendEventToNanoapp(appId, CONFIGURE, enable);
+  waitForEvent(CONFIGURE, &success);
+  EXPECT_TRUE(success);
+  bool suspended;
+  waitForEvent(CHRE_EVENT_AUDIO_SAMPLING_CHANGE, &suspended);
+  EXPECT_FALSE(suspended);
+  EXPECT_TRUE(chrePalAudioIsHandle0Enabled());
+
+  EventLoopManagerSingleton::get()->getSettingManager().postSettingChange(
+      Setting::MICROPHONE, false /* enabled */);
+  waitForEvent(CHRE_EVENT_AUDIO_SAMPLING_CHANGE, &suspended);
+  EXPECT_TRUE(suspended);
+
+  enable = false;
+  sendEventToNanoapp(appId, CONFIGURE, enable);
+  waitForEvent(CONFIGURE, &success);
+  EXPECT_TRUE(success);
+
+  EventLoopManagerSingleton::get()->getSettingManager().postSettingChange(
+      Setting::MICROPHONE, true /* enabled */);
+
+  unloadNanoapp(appId);
+}
+
 }  // namespace
 }  // namespace chre

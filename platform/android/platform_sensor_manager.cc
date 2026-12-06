@@ -235,9 +235,12 @@ bool PlatformSensorManager::configureSensor(Sensor &sensor,
     if (context->enabled) {
       if (ASensorEventQueue_disableSensor(mSharedEventQueue,
                                           context->androidSensor) == 0) {
-        context->enabled = false;
         success = true;
+      } else {
+        LOGE("Failed to disable sensor via system API.");
       }
+      // Always clean up reasources whenever disableSensor succeed or failed.
+      context->enabled = false;
     } else {
       success = true;
     }
@@ -283,6 +286,14 @@ bool PlatformSensorManager::configureSensor(Sensor &sensor,
   return success;
 }
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+bool PlatformSensorManager::configureSensorAsync(
+    Sensor & /* sensor */, const SensorRequest & /* request */,
+    uint32_t * /* configureRequestId */) {
+  return false;
+}
+#endif
+
 bool PlatformSensorManager::configureBiasEvents(const Sensor & /*sensor*/,
                                                 bool /*enable*/,
                                                 uint64_t /*latencyNs*/) {
@@ -322,6 +333,10 @@ void PlatformSensorManager::releaseSensorDataEvent(void *data) {
 
 void PlatformSensorManager::releaseBiasEvent(void *data) {
   chre::memoryFree(data);
+}
+
+uint32_t PlatformSensorManager::getCapabilities() {
+  return CHRE_SENSOR_CAPABILITIES_NONE;
 }
 
 void PlatformSensorManagerBase::fillAccelerometerEvent(

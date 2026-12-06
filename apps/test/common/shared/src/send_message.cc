@@ -19,13 +19,14 @@
 #include <pb_encode.h>
 
 #include "chre/util/nanoapp/callbacks.h"
-#include "chre/util/nanoapp/log.h"
-#include "chre/util/system/napp_permissions.h"
-#include "chre_api/chre.h"
 
 #ifndef LOG_TAG
 #define LOG_TAG "[TestShared]"
 #endif
+
+#include "chre/util/nanoapp/tagged_log.h"
+#include "chre/util/system/napp_permissions.h"
+#include "chre_api/chre.h"
 
 namespace chre::test_shared {
 namespace {
@@ -53,7 +54,7 @@ chre_test_common_TestResult makeTestResultProtoMessage(bool success,
   if (!success && errMessage != nullptr) {
     testResult.errorMessage = {.funcs = {.encode = encodeErrorMessage},
                                .arg = const_cast<char *>(errMessage)};
-    LOGE("%s", errMessage);
+    TLOGE("%s", errMessage);
   }
   return testResult;
 }
@@ -64,7 +65,7 @@ void sendTestResultWithMsgToHost(uint16_t hostEndpointId, uint32_t messageType,
   // Unspecified endpoint is not allowed in chreSendMessageToHostEndpoint.
   if (hostEndpointId == CHRE_HOST_ENDPOINT_UNSPECIFIED) {
     hostEndpointId = CHRE_HOST_ENDPOINT_BROADCAST;
-    LOGE("Unspecified endpoint ID is not allowed");
+    TLOGE("Unspecified endpoint ID is not allowed");
     success = false;
   }
 
@@ -89,7 +90,7 @@ void sendEmptyMessageToHost(uint16_t hostEndpointId, uint32_t messageType) {
   // Unspecified endpoint is not allowed in chreSendMessageToHostEndpoint.
   if (hostEndpointId == CHRE_HOST_ENDPOINT_UNSPECIFIED) {
     hostEndpointId = CHRE_HOST_ENDPOINT_BROADCAST;
-    LOGE("Unspecified endpoint ID is not allowed");
+    TLOGE("Unspecified endpoint ID is not allowed");
     // TODO: Send failure message to host
     return;
   }
@@ -112,7 +113,7 @@ void sendMessageToHostWithPermissions(uint16_t hostEndpointId,
                                       chre::NanoappPermissions perms) {
   size_t size;
   if (!pb_get_encoded_size(&size, fields, message)) {
-    LOGE("Failed to get message size");
+    TLOGE("Failed to get message size");
   } else {
     pb_byte_t *bytes =
         static_cast<pb_byte_t *>(chreHeapAlloc(static_cast<uint32_t>(size)));
@@ -121,12 +122,12 @@ void sendMessageToHostWithPermissions(uint16_t hostEndpointId,
     } else {
       pb_ostream_t stream = pb_ostream_from_buffer(bytes, size);
       if (!pb_encode(&stream, fields, message)) {
-        LOGE("Failed to encode message error %s", PB_GET_ERROR(&stream));
+        TLOGE("Failed to encode message error %s", PB_GET_ERROR(&stream));
         chreHeapFree(bytes);
       } else if (!chreSendMessageWithPermissions(
                      bytes, size, messageType, hostEndpointId,
                      static_cast<uint32_t>(perms), heapFreeMessageCallback)) {
-        LOGE("Failed to send message to host");
+        TLOGE("Failed to send message to host");
       }
     }
   }

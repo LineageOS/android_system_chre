@@ -158,6 +158,7 @@ struct ServiceInfo {
 
 //! Represents information about a MessageHub
 struct MessageHubInfo {
+  static constexpr size_t kMaxNameLength = 50;
   MessageHubId id;
   const char *name;
   SharedDataCapabilities sharedDataCapabilities;

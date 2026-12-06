@@ -58,6 +58,14 @@ referenced only if their initialization function appears in the
 `kStaticNanoappList` array, which by default is empty, but can be overridden by
 the device variant makefile, as in `variant/simulator/` for example.
 
+During system startup, `loadStaticNanoapps()` (or
+`EventLoop::loadStaticNanoapps(span)`) executes each initialization function to
+construct the static `Nanoapp` instances and start them. When nanoapps are
+dynamically loaded at runtime, the platform layer decides which `EventLoop`
+instance to assign the nanoapp to (potentially evaluating the
+`requestedThreadPriority` field in `struct chreNslNanoappInfo` or
+platform-specific scheduling policies).
+
 Some boilerplate is needed to enable nanoapp to be built as a static nanoapp -
 see the code wrapped in `#ifdef CHRE_NANOAPP_INTERNAL` in
 `apps/hello_world/hello_world.cc`.

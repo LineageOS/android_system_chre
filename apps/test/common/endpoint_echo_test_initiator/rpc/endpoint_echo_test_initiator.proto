@@ -1,0 +1,22 @@
+syntax = "proto3";
+
+package chre.rpc;
+
+import "google/protobuf/empty.proto";
+
+option java_package = "dev.chre.rpc.proto";
+
+service EndpointEchoTestInitiatorService {
+  // Run the nanoapp-to-nanoapp endpoint echo test.
+  // The initiator nanoapp listens for the endpoint_echo_test nanoapp's
+  // service. Once discovered, it opens a session, sends a message,
+  // verifies the same message is echoed back, and then closes the session.
+  rpc RunNanoappToNanoappTest(google.protobuf.Empty)
+      returns (stream InitiatorReturnStatus) {}
+}
+
+// Received in response to a test pass or fail
+message InitiatorReturnStatus {
+  bool status = 1;
+  string error_message = 2;
+}

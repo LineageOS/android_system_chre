@@ -38,18 +38,18 @@ class ChreApiSensorFunctions {
 
   // These APIs are defined at
   // chre_api/include/chre_api/chre/sensor.h
-  virtual bool SensorFindDefault(uint8_t sensorType, uint32_t *handle);
+  virtual bool SensorFindDefault(uint8_t sensorType, uint32_t* handle);
   virtual bool SensorFind(uint8_t sensorType, uint8_t sensorIndex,
-                          uint32_t *handle);
-  virtual bool SensorGetInfo(uint32_t sensorHandle, SensorInfo *info);
+                          uint32_t* handle);
+  virtual bool SensorGetInfo(uint32_t sensorHandle, SensorInfo* info);
   virtual bool SensorGetSamplingStatus(uint32_t sensorHandle,
-                                       SamplingStatus *status);
+                                       SamplingStatus* status);
   virtual bool SensorConfigure(uint32_t sensorHandle, SensorConfigureMode mode,
                                uint64_t interval, uint64_t latency);
   virtual bool SensorConfigureBiasEvents(uint32_t sensorHandle, bool enable);
   virtual bool SensorGetThreeAxisBias(uint32_t sensorHandle,
-                                      ThreeAxisData *bias);
-  virtual bool SensorFlushAsync(uint32_t sensorHandle, const void *cookie);
+                                      ThreeAxisData* bias);
+  virtual bool SensorFlushAsync(uint32_t sensorHandle, const void* cookie);
 };
 
 }  // namespace lbs::contexthub

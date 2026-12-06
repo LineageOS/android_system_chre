@@ -267,6 +267,162 @@ TEST_F(RpcTest, PwRpcGetNanoappInfoByAppIdReturnsServices) {
   EXPECT_EQ(pInfo->reserved[2], 0);
 }
 
+TEST_F(RpcTest, PwRpcGetNanoappInfoPreV18CallerDoesNotWriteRpcFields) {
+  CREATE_CHRE_TEST_EVENT(QUERY_INFO, 0);
+
+  struct QueryResult {
+    bool successAppId;
+    struct chreNanoappInfo infoAppId;
+    bool successInstanceId;
+    struct chreNanoappInfo infoInstanceId;
+  };
+
+  class ServerApp : public TestNanoapp {
+   public:
+    ServerApp() : TestNanoapp(TestNanoappInfo{.id = 0x0123456789abcdef}) {}
+    bool start() override {
+      struct chreNanoappRpcService services[] = {
+          {.id = 1, .version = 2},
+      };
+      return chrePublishRpcServices(services, 1 /* numServices */);
+    }
+  };
+
+  class ClientApp : public TestNanoapp {
+   public:
+    ClientApp()
+        : TestNanoapp(
+              TestNanoappInfo{.id = 0xfedcba9876543210,
+                              .targetApiVersion = CHRE_API_VERSION_1_7}) {}
+
+    void handleEvent(uint32_t, uint16_t eventType,
+                     const void *eventData) override {
+      if (eventType == CHRE_EVENT_TEST_EVENT) {
+        auto event = static_cast<const TestEvent *>(eventData);
+        if (event->type == QUERY_INFO) {
+          auto targetId = static_cast<uint64_t *>(event->data);
+          memset(&mResult.infoAppId, 0xFF, sizeof(mResult.infoAppId));
+          memset(&mResult.infoInstanceId, 0xFF, sizeof(mResult.infoInstanceId));
+          mResult.successAppId =
+              chreGetNanoappInfoByAppId(*targetId, &mResult.infoAppId);
+          if (mResult.successAppId) {
+            mResult.successInstanceId = chreGetNanoappInfoByInstanceId(
+                mResult.infoAppId.instanceId, &mResult.infoInstanceId);
+          }
+          TestEventQueueSingleton::get()->pushEvent(QUERY_INFO, &mResult);
+        }
+      }
+    }
+
+   protected:
+    QueryResult mResult;
+  };
+
+  uint64_t serverAppId = loadNanoapp(MakeUnique<ServerApp>());
+  uint64_t clientAppId = loadNanoapp(MakeUnique<ClientApp>());
+
+  QueryResult *pResult = nullptr;
+  sendEventToNanoapp(clientAppId, QUERY_INFO, serverAppId);
+  waitForEvent(QUERY_INFO, &pResult);
+  ASSERT_TRUE(pResult != nullptr);
+  EXPECT_TRUE(pResult->successAppId);
+  EXPECT_EQ(pResult->infoAppId.appId, serverAppId);
+  EXPECT_EQ(pResult->infoAppId.rpcServiceCount, 0xFF);
+
+  EXPECT_TRUE(pResult->successInstanceId);
+  EXPECT_EQ(pResult->infoInstanceId.appId, serverAppId);
+  EXPECT_EQ(pResult->infoInstanceId.rpcServiceCount, 0xFF);
+}
+
+TEST_F(RpcTest, PwRpcGetNanoappInfoNonExistentReturnsFalse) {
+  CREATE_CHRE_TEST_EVENT(QUERY_INFO, 0);
+
+  struct QueryResult {
+    bool successAppId;
+    bool successInstanceId;
+  };
+
+  class ClientApp : public TestNanoapp {
+   public:
+    ClientApp()
+        : TestNanoapp(TestNanoappInfo{.id = 0xfedcba9876543210,
+                                      .targetApiVersion = CHRE_API_VERSION}) {}
+
+    void handleEvent(uint32_t, uint16_t eventType,
+                     const void *eventData) override {
+      if (eventType == CHRE_EVENT_TEST_EVENT) {
+        auto event = static_cast<const TestEvent *>(eventData);
+        if (event->type == QUERY_INFO) {
+          struct chreNanoappInfo info;
+          mResult.successAppId =
+              chreGetNanoappInfoByAppId(0x0123456789abcdef, &info);
+          mResult.successInstanceId =
+              chreGetNanoappInfoByInstanceId(0xffff, &info);
+          TestEventQueueSingleton::get()->pushEvent(QUERY_INFO, &mResult);
+        }
+      }
+    }
+
+   protected:
+    QueryResult mResult;
+  };
+
+  uint64_t clientAppId = loadNanoapp(MakeUnique<ClientApp>());
+
+  QueryResult *pResult = nullptr;
+  sendEventToNanoapp(clientAppId, QUERY_INFO, 0);
+  waitForEvent(QUERY_INFO, &pResult);
+  ASSERT_TRUE(pResult != nullptr);
+  EXPECT_FALSE(pResult->successAppId);
+  EXPECT_FALSE(pResult->successInstanceId);
+}
+
+TEST_F(RpcTest, PwRpcGetNanoappInfoV18CallerPreV18Target) {
+  CREATE_CHRE_TEST_EVENT(QUERY_INFO, 0);
+
+  class ServerApp : public TestNanoapp {
+   public:
+    ServerApp()
+        : TestNanoapp(
+              TestNanoappInfo{.id = 0x0123456789abcdef,
+                              .targetApiVersion = CHRE_API_VERSION_1_7}) {}
+  };
+
+  class ClientApp : public TestNanoapp {
+   public:
+    ClientApp()
+        : TestNanoapp(TestNanoappInfo{.id = 0xfedcba9876543210,
+                                      .targetApiVersion = CHRE_API_VERSION}) {}
+
+    void handleEvent(uint32_t, uint16_t eventType,
+                     const void *eventData) override {
+      if (eventType == CHRE_EVENT_TEST_EVENT) {
+        auto event = static_cast<const TestEvent *>(eventData);
+        if (event->type == QUERY_INFO) {
+          auto targetId = static_cast<uint64_t *>(event->data);
+          memset(&mInfo, 0xFF, sizeof(mInfo));
+          bool success = chreGetNanoappInfoByAppId(*targetId, &mInfo);
+          const struct chreNanoappInfo *pInfo = success ? &mInfo : nullptr;
+          TestEventQueueSingleton::get()->pushEvent(QUERY_INFO, pInfo);
+        }
+      }
+    }
+
+   protected:
+    struct chreNanoappInfo mInfo;
+  };
+
+  uint64_t serverAppId = loadNanoapp(MakeUnique<ServerApp>());
+  uint64_t clientAppId = loadNanoapp(MakeUnique<ClientApp>());
+
+  struct chreNanoappInfo *pInfo = nullptr;
+  sendEventToNanoapp(clientAppId, QUERY_INFO, serverAppId);
+  waitForEvent(QUERY_INFO, &pInfo);
+  ASSERT_TRUE(pInfo != nullptr);
+  EXPECT_EQ(pInfo->appId, serverAppId);
+  EXPECT_EQ(pInfo->rpcServiceCount, 0);
+}
+
 TEST_F(RpcTest, PwRpcClientNanoappCanRequestServerNanoapp) {
   CREATE_CHRE_TEST_EVENT(INCREMENT_REQUEST, 0);
 

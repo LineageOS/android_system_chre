@@ -26,6 +26,8 @@
 
 #include "chre_api/chre.h"
 
+#include <cinttypes>
+
 #ifndef LOG_TAG
 #define LOG_TAG "[event_between_apps_test]"
 #endif
@@ -70,6 +72,11 @@ void EventBetweenApps0::setUp(uint32_t messageSize,
 
 void EventBetweenApps0::handleEvent(uint32_t senderInstanceId,
                                     uint16_t eventType, const void *eventData) {
+  if (chreGetAppId() != kGeneralTestAppId) {
+    LOGW("Got handleEvent from wrong context, app ID 0x%" PRIx64,
+         chreGetAppId());
+    return;
+  }
   uint32_t app1InstanceId;
   const void *message = getMessageDataFromHostEvent(
       senderInstanceId, eventType, eventData, MessageType::kContinue,
@@ -107,6 +114,11 @@ void EventBetweenApps1::setUp(uint32_t messageSize,
 
 void EventBetweenApps1::handleEvent(uint32_t senderInstanceId,
                                     uint16_t eventType, const void *eventData) {
+  if (chreGetAppId() != kGeneralTest2AppId) {
+    LOGW("Got handleEvent from wrong context, app ID 0x%" PRIx64,
+         chreGetAppId());
+    return;
+  }
   if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
     const void *message = getMessageDataFromHostEvent(
         senderInstanceId, eventType, eventData, MessageType::kContinue,

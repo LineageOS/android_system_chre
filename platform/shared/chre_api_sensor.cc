@@ -105,7 +105,8 @@ DLL_EXPORT bool chreSensorConfigure(uint32_t sensorHandle,
                               Nanoseconds(interval), Nanoseconds(latency));
   return EventLoopManagerSingleton::get()
       ->getSensorRequestManager()
-      .setSensorRequest(nanoapp, sensorHandle, sensorRequest);
+      .setSensorRequest(nanoapp, sensorHandle, sensorRequest,
+                        /* isAsyncRequest= */ false);
 #else   // CHRE_SENSORS_SUPPORT_ENABLED
   UNUSED_VAR(sensorHandle);
   UNUSED_VAR(mode);
@@ -155,5 +156,36 @@ DLL_EXPORT bool chreSensorFlushAsync(uint32_t sensorHandle,
   UNUSED_VAR(sensorHandle);
   UNUSED_VAR(cookie);
   return false;
+#endif  // CHRE_SENSORS_SUPPORT_ENABLED
+}
+
+DLL_EXPORT bool chreSensorConfigureAsync(uint32_t sensorHandle,
+                                         enum chreSensorConfigureMode mode,
+                                         uint64_t interval, uint64_t latency,
+                                         const void *cookie) {
+#ifdef CHRE_SENSORS_SUPPORT_ENABLED
+  Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  GlobalApiLockGuard lock;
+  return EventLoopManagerSingleton::get()
+      ->getSensorRequestManager()
+      .configureSensorAsync(nanoapp, sensorHandle, mode, interval, latency,
+                            cookie);
+#else   // CHRE_SENSORS_SUPPORT_ENABLED
+  UNUSED_VAR(sensorHandle);
+  UNUSED_VAR(mode);
+  UNUSED_VAR(interval);
+  UNUSED_VAR(latency);
+  UNUSED_VAR(cookie);
+  return false;
+#endif  // CHRE_SENSORS_SUPPORT_ENABLED
+}
+
+DLL_EXPORT uint32_t chreSensorGetCapabilities() {
+#ifdef CHRE_SENSORS_SUPPORT_ENABLED
+  return EventLoopManagerSingleton::get()
+      ->getSensorRequestManager()
+      .getCapabilities();
+#else   // CHRE_SENSORS_SUPPORT_ENABLED
+  return CHRE_SENSOR_CAPABILITIES_NONE;
 #endif  // CHRE_SENSORS_SUPPORT_ENABLED
 }

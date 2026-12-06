@@ -25,7 +25,7 @@ namespace lbs::contexthub::helpers::internal {
 // current live functions class. It maintains the implementation of any
 // non-overwritten API.
 template <typename NewImpl>
-void ExtendHelperMethods(ChreApiEventFunctions *live) {
+void ExtendHelperMethods(ChreApiEventFunctions* live) {
   typedef ChreApiEventFunctionsImpl BaseImpl;
   if (&NewImpl::SendMessageToHost != &BaseImpl::SendMessageToHost) {
     live->SendMessageToHost = NewImpl::SendMessageToHost;

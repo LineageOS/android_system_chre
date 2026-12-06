@@ -1,0 +1,7 @@
+add_subdirectory(src/busy_startup)
+add_subdirectory(src/do_nothing)
+add_subdirectory(src/echo_message)
+add_subdirectory(src/fail_startup)
+add_subdirectory(src/general_test)
+add_subdirectory(src/shared)
+add_subdirectory(src/who_am_i)

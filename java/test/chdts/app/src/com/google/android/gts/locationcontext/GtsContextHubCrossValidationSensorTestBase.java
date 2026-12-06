@@ -16,6 +16,8 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.NanoAppBinary;
 
@@ -23,7 +25,6 @@ import com.google.android.chre.test.crossvalidator.ChreCrossValidatorSensor;
 import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Test;
 
 /**
@@ -40,17 +41,23 @@ public abstract class GtsContextHubCrossValidationSensorTestBase extends GtsCont
      */
     protected void setUpCrossValidator(int sensorType) {
         ContextHubInfo contextHubInfo = getContextHubInfo();
-        NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
-                "chre_cross_validator_sensor.napp");
-        mCrossValidator = new ChreCrossValidatorSensor(
-                getContextHubManager(), contextHubInfo, nappBinary, sensorType);
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mCrossValidator = new ChreCrossValidatorSensor(
+                    getContextHubManager(), contextHubInfo, sensorType);
+        } else {
+            NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
+                    "chre_cross_validator_sensor.napp");
+            mCrossValidator = new ChreCrossValidatorSensor(
+                    getContextHubManager(), contextHubInfo, nappBinary, sensorType);
+        }
         mCrossValidator.init();
     }
 
     @Test
     public void runTest() throws InterruptedException {
-        Assert.assertNotNull("mCrossValidator is null. Call setUpCrossValidator in @Before method.",
-                             mCrossValidator);
+        assertWithMessage("mCrossValidator is null. Call setUpCrossValidator in @Before method.")
+                .that(mCrossValidator)
+                .isNotNull();
         mCrossValidator.validate();
     }
 

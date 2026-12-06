@@ -33,13 +33,17 @@ import org.junit.runner.RunWith;
 public class GtsContextHubWifiSettingsTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubWifiSettingsTestExecutor mExecutor =
-            new ContextHubWifiSettingsTestExecutor(
-                    ContextHubHostTestUtil.createNanoAppBinary(
-                            getContextHubInfo(), "chre_settings_test.napp"));
+    private ContextHubWifiSettingsTestExecutor mExecutor;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubWifiSettingsTestExecutor();
+        } else {
+            mExecutor = new ContextHubWifiSettingsTestExecutor(
+                    ContextHubHostTestUtil.createNanoAppBinary(
+                            getContextHubInfo(), "chre_settings_test.napp"));
+        }
         mExecutor.setUp();
     }
 

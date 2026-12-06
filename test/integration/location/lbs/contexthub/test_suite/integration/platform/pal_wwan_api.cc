@@ -27,15 +27,17 @@
 
 namespace lbs::contexthub::testing {
 
-bool openWwan(const struct chrePalSystemApi * /* systemApi */,
-              const struct chrePalWwanCallbacks *callbacks) {
+bool openWwan(const struct chrePalSystemApi* /* systemApi */,
+              const struct chrePalWwanCallbacks* callbacks) {
   // we always use our own systemApi.
-  Simulator::GetInstance()->wwan_callbacks_ = callbacks;
+  auto sim = Simulator::GetInstance();
+  sim->setWwanCallbacks(callbacks);
   return true;
 }
 
 void closeWwan() {
-  Simulator::GetInstance()->wwan_callbacks_ = nullptr;
+  auto sim = Simulator::GetInstance();
+  sim->setWwanCallbacks(nullptr);
 }
 
 uint32_t getCapabilitiesWwan() {
@@ -47,7 +49,6 @@ bool requestCellInfoWwan() {
   // add the request into the queue at the current time.
   // This allows all of the master logic to be contained in one location.
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeRequestCellInfoWwan);
 
@@ -71,18 +72,18 @@ bool requestCellInfoWwan() {
   return true;
 }
 
-void releaseCellInfoResultWwan(struct chreWwanCellInfoResult *result) {
+void releaseCellInfoResultWwan(struct chreWwanCellInfoResult* result) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (result == sim->wwan_cell_info_container_.get())
     sim->wwan_cell_info_container_.reset();
 }
 
 }  // namespace lbs::contexthub::testing
 
-const struct chrePalWwanApi *chrePalWwanGetApi(uint32_t requestedApiVersion) {
+const struct chrePalWwanApi* chrePalWwanGetApi(uint32_t requestedApiVersion) {
   auto sim = lbs::contexthub::testing::Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (sim->chre_pal_wwan_api_) return sim->chre_pal_wwan_api_.get();
 
   sim->chre_pal_wwan_api_ = std::make_unique<chrePalWwanApi>(

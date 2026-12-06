@@ -39,6 +39,13 @@ namespace chre {
 bool authenticateBinary(const void *binary, size_t appBinaryLen,
                         void **realBinaryStart);
 
+/**
+ * Common authentication logic for the signature of the provided binary.
+ * Platform can call this to leverage the shared implementation.
+ */
+bool authenticateBinaryCommon(const void *binary, size_t appBinaryLen,
+                              void **realBinaryStart);
+
 }  // namespace chre
 
 #endif  // CHRE_PLATFORM_SHARED_AUTHENTICATION_H_

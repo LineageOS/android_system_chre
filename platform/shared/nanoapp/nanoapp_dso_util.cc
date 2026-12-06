@@ -38,7 +38,7 @@ bool validateAppInfo(uint64_t expectedAppId, uint32_t expectedAppVersion,
          appInfo->magic, static_cast<uint32_t>(CHRE_NSL_NANOAPP_INFO_MAGIC));
   } else if (appInfo->appId == 0) {
     LOGE("Rejecting invalid app ID 0");
-  } else if (expectedAppId != 0 && expectedAppId != appInfo->appId) {
+  } else if (expectedAppId != appInfo->appId) {
     LOGE("Expected app ID (0x%016" PRIx64
          ") doesn't match internal one (0x%016" PRIx64 ")",
          expectedAppId, appInfo->appId);

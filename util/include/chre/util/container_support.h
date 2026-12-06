@@ -58,6 +58,10 @@ inline void *memoryAlloc(size_t size) {
 template <typename T>
 inline T *memoryAlignedAllocArray([[maybe_unused]] size_t count) {
 #ifdef CHRE_STANDALONE_POSIX_ALIGNED_ALLOC
+  if (count > SIZE_MAX / sizeof(T)) {
+    return nullptr;
+  }
+
   void *ptr;
   int result = posix_memalign(&ptr, alignof(T), sizeof(T) * count);
   if (result != 0) {
@@ -122,6 +126,10 @@ inline void *memoryAlloc(size_t size) {
  */
 template <typename T>
 inline T *memoryAlignedAllocArray(size_t count) {
+  if (count > SIZE_MAX / sizeof(T)) {
+    return nullptr;
+  }
+
   void *ptr;
   int result = posix_memalign(&ptr, alignof(T), sizeof(T) * count);
   if (result != 0) {

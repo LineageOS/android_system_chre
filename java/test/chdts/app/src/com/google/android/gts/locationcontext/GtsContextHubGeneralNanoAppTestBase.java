@@ -15,13 +15,13 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubMessage;
 import android.util.Log;
 
 import com.google.android.chre.test.chqts.ContextHubTestConstants.MessageType;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
-
-import org.junit.Assert;
 
 import java.nio.charset.Charset;
 import java.util.HashMap;
@@ -134,8 +134,8 @@ public abstract class GtsContextHubGeneralNanoAppTestBase extends GtsContextHubN
                 // These are univeral failure conditions for all tests.
                 // If they have data, it's expected to be an ASCII string.
                 String errorString = new String(data, Charset.forName("US-ASCII"));
-                Assert.fail("Test " + testName + " got " + messageEnum
-                            + ": " + errorString);
+                assertWithMessage("Test " + testName + " got " + messageEnum
+                            + ": " + errorString).fail();
                 // While we should never get past fail(), we put this
                 // 'break' for clarity.
                 break;
@@ -192,8 +192,9 @@ public abstract class GtsContextHubGeneralNanoAppTestBase extends GtsContextHubN
         int nanoAppCount = testNames.length;
 
         // This indicates an error in this specific test.
-        Assert.assertFalse("Internal Error: Test provided empty getTestNames()",
-                           nanoAppCount == 0);
+        assertWithMessage("Internal Error: Test provided empty getTestNames()")
+                .that(nanoAppCount == 0)
+                .isFalse();
 
         int index = 0;
         for (TestNames testName : testNames) {
@@ -204,8 +205,9 @@ public abstract class GtsContextHubGeneralNanoAppTestBase extends GtsContextHubN
         // We shouldn't ever get this assert.  It indicates an error in this
         // framework code, failing to load a nanoapp but not immediately
         // stopping the test in failure.
-        Assert.assertEquals("Internal Error: Incorrect number of nanoapps loaded",
-                            nanoAppCount, mNanoAppHandles.size());
+        assertWithMessage("Internal Error: Incorrect number of nanoapps loaded")
+                .that(mNanoAppHandles.size())
+                .isEqualTo(nanoAppCount);
     }
 
     private void launchTest() {
@@ -248,8 +250,10 @@ public abstract class GtsContextHubGeneralNanoAppTestBase extends GtsContextHubN
                                         int messageType, byte[] data) {
         int result =
                 getContextHubManager().sendMessage(getNanoAppHandle(testName), messageType, data);
-        Assert.assertEquals("Failed to send message " + messageType
-                + " to nanoapp test " + testName, 0, result);
+        assertWithMessage("Failed to send message " + messageType
+                + " to nanoapp test " + testName)
+                .that(result)
+                .isEqualTo(0);
     }
 
     /**
@@ -266,7 +270,7 @@ public abstract class GtsContextHubGeneralNanoAppTestBase extends GtsContextHubN
                 return entry.getKey();
             }
         }
-        Assert.fail("Internal error: Could not find nanoapp handle for " + testName);
+        assertWithMessage("Internal error: Could not find nanoapp handle for " + testName).fail();
         // Never get here.
         return -1;
     }
@@ -308,8 +312,9 @@ public abstract class GtsContextHubGeneralNanoAppTestBase extends GtsContextHubN
      * @param testName  The enum name of the NanoApp.
      */
     protected void unloadSingleNanoApp(TestNames testName) {
-        Assert.assertTrue("Internal Error: Provided empty testName",
-                testName != null);
+        assertWithMessage("Internal Error: Provided empty testName")
+                .that(testName)
+                .isNotNull();
 
         unloadNanoApp(NANO_APP_NAME_BASE + testName.name(),
                 getNanoAppHandle(testName));
@@ -330,8 +335,8 @@ public abstract class GtsContextHubGeneralNanoAppTestBase extends GtsContextHubN
                                             MessageType type, byte[] data) {
         // Put this back in Message form for better logging.
         ContextHubMessage message = new ContextHubMessage(type.asInt(), 0, data);
-        Assert.fail("Unexpected message received in test " + testName
-                + ": " + GtsContextHubManagerWrapper.debugDump(message));
+        assertWithMessage("Unexpected message received in test " + testName
+                + ": " + GtsContextHubManagerWrapper.debugDump(message)).fail();
     }
 
     /**

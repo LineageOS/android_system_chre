@@ -221,10 +221,10 @@ TEST_F(RegionManagerTest, MapAndPruneOffloadConsumerRegion) {
   auto mappedConsumerRegion = mManager.mapOffloadConsumerRegion(
       std::move(*consumerRegion), consumerId, dataFlowId);
   ASSERT_EQ(mappedConsumerRegion.status(), pw::OkStatus());
-  auto *ptr = mappedConsumerRegion->allocator->New<int>();
+  auto *ptr =
+      mappedConsumerRegion->pool->New<SharedDataRegion::DataFlowSinkMetadata>();
   ASSERT_TRUE(ptr);
-  *ptr = 13;
-  mappedConsumerRegion->allocator->Delete(ptr);
+  mappedConsumerRegion->pool->Delete(ptr);
 
   mManager.pruneOffloadConsumer(consumerId);
 

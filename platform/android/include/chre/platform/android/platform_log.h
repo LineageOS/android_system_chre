@@ -17,12 +17,8 @@
 #ifndef CHRE_PLATFORM_ANDROID_PLATFORM_LOG_H_
 #define CHRE_PLATFORM_ANDROID_PLATFORM_LOG_H_
 
-#include <condition_variable>
-#include <mutex>
-#include <queue>
-#include <thread>
+#include <cstdarg>
 
-#include "chre/util/singleton.h"
 #include "chre_api/chre/re.h"
 
 namespace chre {

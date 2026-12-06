@@ -45,6 +45,7 @@ namespace android::contexthub::data_flow {
 pw::Result<std::variant<UntypedConsumer, VariableDataConsumer>>
 createRemoteConsumer(Region region, std::optional<Region> descRegion,
                      uint32_t queueOffset, uint32_t descOffset,
-                     RemoteNotifyArgs notifyArgs);
+                     RemoteNotifyArgs notifyArgs,
+                     MemoryAccess *memAccess = nullptr);
 
 }  // namespace android::contexthub::data_flow

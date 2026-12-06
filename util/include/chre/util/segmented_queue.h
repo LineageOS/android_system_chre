@@ -45,6 +45,25 @@ class SegmentedQueue : public NonCopyable {
 
  public:
   /**
+   * Function used to decide if an element in the queue matches a certain
+   * condition.
+   *
+   * @see removeMatchesFromBack and searchMatches.
+   */
+  using MatchingFunction =
+      typename std::conditional<std::is_pointer<ElementType>::value ||
+                                    std::is_fundamental<ElementType>::value,
+                                bool(ElementType, void *, void *),
+                                bool(const ElementType &, void *,
+                                     void *)>::type;
+
+  using FreeFunction =
+      typename std::conditional<std::is_pointer<ElementType>::value ||
+                                    std::is_fundamental<ElementType>::value,
+                                void(ElementType, void *),
+                                void(ElementType &, void *)>::type;
+
+  /**
    * Construct a new Segmented Queue object.
    *
    * @param maxBlockCount: The maximum number of block that this queue can hold.
@@ -171,23 +190,22 @@ class SegmentedQueue : public NonCopyable {
   bool remove(size_t index);
 
   /**
-   * Function used to decide if an element in the queue matches a certain
-   * condition.
+   * Removes elements that satisfy matchFunc and places them in outElements.
    *
-   * @see removeMatchesFromBack and searchMatches.
+   * @param matchFunc  Function used to decide if an item should be removed.
+   *                   Should return true if this item needs to be removed.
+   * @param data       The data to be passed to the matchFunc.
+   * @param outElements Optional pointer to a vector to populate with removed
+   *                    elements. If space cannot be reserved in this vector,
+   *                    the queue is left unmodified and false is returned.
+   * @return           True if elements were successfully removed or no
+   *                   elements were matched, false on out-of-memory.
    */
-  using MatchingFunction =
-      typename std::conditional<std::is_pointer<ElementType>::value ||
-                                    std::is_fundamental<ElementType>::value,
-                                bool(ElementType, void *, void *),
-                                bool(const ElementType &, void *,
-                                     void *)>::type;
+  bool removeMatched(bool (*matchFunc)(const ElementType &element, void *data),
+                     void *data,
+                     DynamicVector<ElementType> *outElements = nullptr,
+                     size_t *outMatchedCount = nullptr);
 
-  using FreeFunction =
-      typename std::conditional<std::is_pointer<ElementType>::value ||
-                                    std::is_fundamental<ElementType>::value,
-                                void(ElementType, void *),
-                                void(ElementType &, void *)>::type;
   /**
    * Removes maxNumOfElementsRemoved of elements that satisfies matchFunc.
    *

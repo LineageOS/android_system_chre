@@ -15,13 +15,17 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.NanoApp;
 import android.os.Build;
 
 import androidx.test.runner.AndroidJUnit4;
 
+import com.google.android.utils.chre.ContextHubHostTestUtil;
+
 import org.junit.After;
-import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -53,6 +57,8 @@ public class GtsContextHubLoadBadNanoAppTest {
      */
     @Before
     public void initContextHubManager() {
+        Assume.assumeFalse("Skipping dynamic load/unload tests in static mode",
+                ContextHubHostTestUtil.isStaticNanoappsMode());
         mContextHubManager = new GtsContextHubManagerWrapper(null);
     }
 
@@ -70,8 +76,9 @@ public class GtsContextHubLoadBadNanoAppTest {
         // TODO(b/467212059): We should test across all hubs when ContextHubManager is
         //     fixed up.
         int result = mContextHubManager.loadNanoApp(app);
-        Assert.assertEquals("Unexpected result of loadNanoApp()",
-                            expected, result);
+        assertWithMessage("Unexpected result of loadNanoApp()")
+                .that(result)
+                .isEqualTo(expected);
     }
 
 

@@ -87,10 +87,13 @@ class NotificationManager {
     std::weak_ptr<NotificationManager> mManager;
   };
 
+  // TODO(b/544813245): Make endpointId non-optional and update callers in
+  // VTS test and example HAL.
   static std::shared_ptr<NotificationManager> create(
-      std::unique_ptr<EpollWaiter> waiter, NotificationCallback &&cb) {
+      std::unique_ptr<EpollWaiter> waiter, NotificationCallback &&cb,
+      ::aidl::android::hardware::contexthub::EndpointId endpointId = {}) {
     auto manager = std::shared_ptr<NotificationManager>(
-        new NotificationManager(std::move(waiter), std::move(cb)));
+        new NotificationManager(std::move(waiter), std::move(cb), endpointId));
     manager->mWaiter->registerManager(manager);
     return manager;
   }
@@ -260,9 +263,13 @@ class NotificationManager {
     ::aidl::android::hardware::contexthub::DataFlowAlertFds eventFds;
   };
 
-  NotificationManager(std::unique_ptr<EpollWaiter> waiter,
-                      NotificationCallback &&cb)
-      : mWaiter(std::move(waiter)), mNotifyCb(std::move(cb)) {}
+  // TODO(b/)
+  NotificationManager(
+      std::unique_ptr<EpollWaiter> waiter, NotificationCallback &&cb,
+      ::aidl::android::hardware::contexthub::EndpointId endpointId = {})
+      : mWaiter(std::move(waiter)),
+        mNotifyCb(std::move(cb)),
+        mEndpointId(endpointId) {}
 
   /** Called by the EpollWaiter on an input or error epoll event. */
   void handleNotification(int fd, bool error) EXCLUDES(mLock);

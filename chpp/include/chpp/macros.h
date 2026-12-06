@@ -141,18 +141,21 @@ extern "C" {
 #define CHPP_PACKED_START
 #define CHPP_PACKED_END
 #define CHPP_PACKED_ATTR __attribute__((packed))
+#define CHPP_MAYBE_UNUSED __attribute__((unused))
 
 #elif defined(__ICCARM__) || defined(__CC_ARM)
 // For IAR ARM and Keil MDK-ARM compilers
 #define CHPP_PACKED_START _Pragma("pack(push, 1)")
 #define CHPP_PACKED_END _Pragma("pack(pop)")
 #define CHPP_PACKED_ATTR
+#define CHPP_MAYBE_UNUSED
 
 #elif defined(_MSC_VER)
 // For Microsoft Visual Studio
 #define CHPP_PACKED_START __pragma(pack(push, 1))
 #define CHPP_PACKED_END __pragma(pack(pop))
 #define CHPP_PACKED_ATTR
+#define CHPP_MAYBE_UNUSED
 
 #else
 // Unknown compiler
@@ -168,6 +171,12 @@ extern "C" {
 //! Cast a const pointer to a non-const. This is necessary for removing const
 //! with the -Wcast-qual compiler flag.
 #define CHPP_CONST_CAST_POINTER(p) (void *)(intptr_t)(p)
+
+#define CHPP_FREE_AND_NULLIFY_CONST(p)       \
+  do {                                       \
+    chppFree(CHPP_CONST_CAST_POINTER(p));     \
+    (p) = NULL;                              \
+  } while (0)
 
 #ifdef __cplusplus
 }

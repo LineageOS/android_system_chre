@@ -21,6 +21,7 @@
 
 #include "chre/core/event_loop.h"
 #include "chre/core/event_loop_manager.h"
+#include "chre/core/nanoapp.h"
 #include "chre/platform/assert.h"
 #include "chre/platform/memory.h"
 #include "chre/platform/system_time.h"

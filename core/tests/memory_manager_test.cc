@@ -109,3 +109,54 @@ TEST(MemoryManager, NegativeAllocationFails) {
   EXPECT_EQ(manager.getTotalAllocatedBytes(), 0u);
   EXPECT_EQ(manager.getAllocationCount(), 0u);
 }
+
+TEST(MemoryManager, FreeAllBasic) {
+  MemoryManager manager;
+  Nanoapp app(kNanoappInstanceId);
+
+  // Allocate multiple blocks of varying sizes
+  void *ptr1 = manager.nanoappAlloc(&app, 10u);
+  void *ptr2 = manager.nanoappAlloc(&app, 20u);
+  void *ptr3 = manager.nanoappAlloc(&app, 30u);
+
+  EXPECT_NE(ptr1, nullptr);
+  EXPECT_NE(ptr2, nullptr);
+  EXPECT_NE(ptr3, nullptr);
+
+  EXPECT_EQ(manager.getAllocationCount(), 3u);
+  EXPECT_EQ(manager.getTotalAllocatedBytes(), 60u);
+
+  // Free all blocks for the nanoapp and verify the count
+  uint32_t freedCount = manager.nanoappFreeAll(&app);
+
+  EXPECT_EQ(freedCount, 3u);
+  EXPECT_EQ(manager.getAllocationCount(), 0u);
+  EXPECT_EQ(manager.getTotalAllocatedBytes(), 0u);
+}
+
+TEST(MemoryManager, FreeAllIsolation) {
+  MemoryManager manager;
+  Nanoapp app1(kNanoappInstanceId);
+  Nanoapp app2(kNanoappInstanceId + 1);
+
+  // Allocate memory for two different nanoapps
+  void *ptr1 = manager.nanoappAlloc(&app1, 10u);
+  void *ptr2 = manager.nanoappAlloc(&app2, 20u);
+
+  EXPECT_NE(ptr1, nullptr);
+  EXPECT_NE(ptr2, nullptr);
+
+  EXPECT_EQ(manager.getAllocationCount(), 2u);
+  EXPECT_EQ(manager.getTotalAllocatedBytes(), 30u);
+
+  // Free all blocks for the first nanoapp
+  uint32_t freedCount = manager.nanoappFreeAll(&app1);
+
+  // Verify only the first nanoapp's memory was freed
+  EXPECT_EQ(freedCount, 1u);
+  EXPECT_EQ(manager.getAllocationCount(), 1u);
+  EXPECT_EQ(manager.getTotalAllocatedBytes(), 20u);
+
+  // Clean up the second nanoapp
+  manager.nanoappFree(&app2, ptr2);
+}

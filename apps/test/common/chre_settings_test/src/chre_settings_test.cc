@@ -19,6 +19,11 @@
 #include "chre_api/chre.h"
 #include "chre_settings_test_manager.h"
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
   chre::settings_test::ManagerSingleton::get()->handleEvent(
@@ -33,3 +38,15 @@ bool nanoappStart(void) {
 void nanoappEnd(void) {
   chre::settings_test::ManagerSingleton::deinit();
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(ChreSettingsTest, 0x476f6f6754000003, 0x00000001,
+                         chre::NanoappPermissions::CHRE_PERMS_ALL);
+#endif  // CHRE_NANOAPP_INTERNAL

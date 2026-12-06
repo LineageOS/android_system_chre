@@ -49,13 +49,11 @@ static inline bool chppConditionVariableWait(struct ChppConditionVariable *cv,
 static inline bool chppConditionVariableTimedWait(
     struct ChppConditionVariable *cv, struct ChppMutex *mutex,
     uint64_t timeoutNs) {
-  uint64_t timeoutS = timeoutNs / CHPP_NSEC_PER_SEC;
-  timeoutNs = timeoutNs % CHPP_NSEC_PER_SEC;
-
   struct timespec now;
   clock_gettime(CLOCK_REALTIME, &now);
-  now.tv_sec += timeoutS;
-  now.tv_nsec += timeoutNs;
+  uint64_t absoluteTimeNs = (uint64_t)now.tv_nsec + timeoutNs;
+  now.tv_sec += absoluteTimeNs / CHPP_NSEC_PER_SEC;
+  now.tv_nsec = absoluteTimeNs % CHPP_NSEC_PER_SEC;
   return pthread_cond_timedwait(&cv->cond, &mutex->lock, &now) == 0;
 }
 

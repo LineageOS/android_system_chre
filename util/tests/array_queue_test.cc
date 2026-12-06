@@ -22,9 +22,11 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "chre/util/dynamic_vector.h"
 
 using chre::ArrayQueue;
 using chre::ArrayQueueExt;
+using chre::DynamicVector;
 
 namespace {
 constexpr int kMaxTestCapacity = 10;
@@ -641,4 +643,79 @@ TEST(ArrayQueueTest, CopyTo) {
   q.copy_to(buf);
   EXPECT_EQ(buf[0], 2);
   EXPECT_EQ(buf[1], 3);
+}
+
+TEST(ArrayQueueTest, RemoveMatchedSubset) {
+  ArrayQueue<int, 4> q;
+  q.push(1);
+  q.push(2);
+  q.push(3);
+  q.push(4);
+
+  auto matchEven = [](const int &element, void * /*data*/) -> bool {
+    return element % 2 == 0;
+  };
+
+  DynamicVector<int> removed;
+  EXPECT_TRUE(q.removeMatched(matchEven, nullptr, &removed));
+  EXPECT_EQ(removed.size(), 2);
+  EXPECT_EQ(removed[0], 2);
+  EXPECT_EQ(removed[1], 4);
+
+  EXPECT_EQ(q.size(), 2);
+  EXPECT_EQ(q[0], 1);
+  EXPECT_EQ(q[1], 3);
+}
+
+TEST(ArrayQueueTest, RemoveMatchedWrapAround) {
+  ArrayQueue<int, 4> q;
+  q.push(1);
+  q.push(2);
+  q.push(3);
+  q.push(4);
+
+  // Cause wrap-around
+  q.pop();
+  q.pop();
+  q.push(5);
+  q.push(6);
+
+  // Queue is: [3, 4, 5, 6] (with 5, 6 wrapped to the beginning physically)
+  auto matchOdd = [](const int &element, void * /*data*/) -> bool {
+    return element % 2 != 0;
+  };
+
+  DynamicVector<int> removedOdd;
+  EXPECT_TRUE(q.removeMatched(matchOdd, nullptr, &removedOdd));
+  EXPECT_EQ(removedOdd.size(), 2);
+  EXPECT_EQ(removedOdd[0], 3);
+  EXPECT_EQ(removedOdd[1], 5);
+
+  EXPECT_EQ(q.size(), 2);
+  EXPECT_EQ(q[0], 4);
+  EXPECT_EQ(q[1], 6);
+}
+
+TEST(ArrayQueueTest, RemoveMatchedAllToEmpty) {
+  ArrayQueue<int, 4> q;
+  q.push(1);
+  q.push(2);
+
+  auto matchAll = [](const int & /*element*/, void * /*data*/) -> bool {
+    return true;
+  };
+
+  DynamicVector<int> removedAll;
+  EXPECT_TRUE(q.removeMatched(matchAll, nullptr, &removedAll));
+  EXPECT_EQ(removedAll.size(), 2);
+  EXPECT_EQ(removedAll[0], 1);
+  EXPECT_EQ(removedAll[1], 2);
+
+  EXPECT_EQ(q.size(), 0);
+  EXPECT_TRUE(q.empty());
+
+  // Test mTail correctly updated for empty queue
+  EXPECT_TRUE(q.push(7));
+  EXPECT_EQ(q.size(), 1);
+  EXPECT_EQ(q[0], 7);
 }

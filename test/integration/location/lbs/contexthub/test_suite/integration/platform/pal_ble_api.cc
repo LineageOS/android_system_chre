@@ -48,15 +48,13 @@ uint32_t scanModeToInterval(chreBleScanMode mode) {
 
 }  // namespace
 
-bool openBle(const struct chrePalSystemApi * /* systemApi */,
-             const struct chrePalBleCallbacks *callbacks) {
-  Simulator::GetInstance()->ble_callbacks_ = callbacks;
+bool openBle(const struct chrePalSystemApi* /* systemApi */,
+             const struct chrePalBleCallbacks* callbacks) {
+  Simulator::GetInstance()->setBleCallbacks(callbacks);
   return true;
 }
 
-void closeBle() {
-  Simulator::GetInstance()->ble_callbacks_ = nullptr;
-}
+void closeBle() { Simulator::GetInstance()->setBleCallbacks(nullptr); }
 
 uint32_t getCapabilitiesBle() {
   return Simulator::GetInstance()->data_source_->GetCapabilitiesBle();
@@ -67,9 +65,8 @@ uint32_t getFilterCapabilitiesBle() {
 }
 
 bool startScanBle(chreBleScanMode mode, uint32_t reportDelayMs,
-                  const struct chreBleScanFilterV1_9 *filter) {
-  Simulator *sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+                  const struct chreBleScanFilterV1_9* filter) {
+  Simulator* sim = Simulator::GetInstance();
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeStartScanBle);
 
@@ -86,7 +83,8 @@ bool startScanBle(chreBleScanMode mode, uint32_t reportDelayMs,
       .with_flush_id = 0,
   };
 
-  sim->ble_callbacks_->scanStatusChangeCallback(true, CHRE_ERROR_NONE);
+  sim->getBleCallbacks()->scanStatusChangeCallback(true, CHRE_ERROR_NONE);
+  absl::MutexLock lock(sim->guard_);
   auto copied_params = new SafeChreBleScanFilter(filter);
   sim->ble_scan_filter_.reset(copied_params);
   sim->RequestNewDataLocked(kBle,
@@ -96,8 +94,7 @@ bool startScanBle(chreBleScanMode mode, uint32_t reportDelayMs,
 }
 
 bool stopScanBle() {
-  Simulator *sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  Simulator* sim = Simulator::GetInstance();
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeStopScanBle);
 
@@ -113,20 +110,19 @@ bool stopScanBle() {
       .with_flush_id = 0,
   };
 
-  sim->ble_callbacks_->scanStatusChangeCallback(false, CHRE_ERROR_NONE);
+  sim->getBleCallbacks()->scanStatusChangeCallback(false, CHRE_ERROR_NONE);
   return true;
 }
 
-void releaseAdvertisingEventBle(struct chreBleAdvertisementEvent *event) {
-  Simulator *sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+void releaseAdvertisingEventBle(struct chreBleAdvertisementEvent* event) {
+  Simulator* sim = Simulator::GetInstance();
+  absl::MutexLock lock(sim->guard_);
   if (event == sim->ble_advertisement_event_container_.get())
     sim->ble_advertisement_event_container_.reset();
 }
 
 bool readRssi(uint16_t connectionHandle) {
-  Simulator *sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  Simulator* sim = Simulator::GetInstance();
 
   uint32_t curr_time = static_cast<uint32_t>(sim->current_time_);
 
@@ -137,8 +133,8 @@ bool readRssi(uint16_t connectionHandle) {
                                                       connectionHandle);
 
   if (result.has_value()) {
-    sim->ble_callbacks_->readRssiCallback(result->result.errorCode,
-                                          connectionHandle, result->rssi);
+    sim->getBleCallbacks()->readRssiCallback(result->result.errorCode,
+                                             connectionHandle, result->rssi);
     return true;
   }
   return false;
@@ -146,8 +142,8 @@ bool readRssi(uint16_t connectionHandle) {
 
 }  // namespace lbs::contexthub::testing
 
-const struct chrePalBleApi *absl_nullable
-chrePalBleGetApi(uint32_t requestedApiVersion) {
+const struct chrePalBleApi* absl_nullable chrePalBleGetApi(
+    uint32_t requestedApiVersion) {
   static const struct chrePalBleApi kApi = {
       .moduleVersion = requestedApiVersion,
       .open = lbs::contexthub::testing::openBle,

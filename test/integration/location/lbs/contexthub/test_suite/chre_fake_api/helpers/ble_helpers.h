@@ -31,22 +31,18 @@ namespace contexthub {
 namespace helpers {
 
 class ChreBleNoCapabilities : public ChreApiBleFunctions {
-  uint32_t GetCapabilities() override {
-    return CHRE_BLE_CAPABILITIES_NONE;
-  }
+  uint32_t GetCapabilities() override { return CHRE_BLE_CAPABILITIES_NONE; }
 
   uint32_t GetFilterCapabilities() override {
     return CHRE_BLE_FILTER_CAPABILITIES_NONE;
   }
 
   bool StartScanAsync(BleScanMode /* mode */, uint32_t /* reportDelayMs */,
-                      const BleScanFilter * /* filter */) override {
+                      const BleScanFilter* /* filter */) override {
     return false;
   }
 
-  bool StopScanAsync() override {
-    return false;
-  }
+  bool StopScanAsync() override { return false; }
 };
 
 inline void SetBleNoCapabilities() {
@@ -70,23 +66,19 @@ class ChreBleFullCapabilities : public ChreApiBleFunctions {
   }
 
   bool StartScanAsync(BleScanMode /* mode */, uint32_t /* reportDelayMs */,
-                      const BleScanFilter * /* filter */) override {
+                      const BleScanFilter* /* filter */) override {
     return true;
   }
 
-  bool StopScanAsync() override {
-    return true;
-  }
+  bool StopScanAsync() override { return true; }
 
   bool StartScanAsyncV1_9(BleScanMode /* mode */, uint32_t /* reportDelayMs */,
-                          const chreBleScanFilterV1_9 * /* filter */,
-                          const void * /* cookie */) override {
+                          const chreBleScanFilterV1_9* /* filter */,
+                          const void* /* cookie */) override {
     return true;
   }
 
-  bool StopScanAsyncV1_9(const void * /* cookie */) override {
-    return true;
-  }
+  bool StopScanAsyncV1_9(const void* /* cookie */) override { return true; }
 };
 
 inline void SetBleFullCapabilities() {

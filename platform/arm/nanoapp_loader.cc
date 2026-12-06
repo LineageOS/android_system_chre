@@ -26,14 +26,24 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
 
   switch (tag) {
     case DT_REL: {
-      if (getDynEntry(dyn, tag) == 0) {
+      ElfAddr relOffset = getDynEntry(dyn, DT_REL);
+      if (relOffset == 0) {
         LOGE("ARM Elf binaries must have DT_REL dynamic entry");
         break;
       }
+      size_t relocSize = getDynEntry(dyn, DT_RELSZ);
+
+      if (relocSize != 0) {
+        if (!mMapping.isValidVa(relOffset) ||
+            relocSize > ~static_cast<ElfAddr>(0) - relOffset ||
+            !mMapping.isValidVa(relOffset + relocSize - 1)) {
+          LOGE("DT_REL relocation table out of bounds");
+          break;
+        }
+      }
 
       ElfRel *reloc =
-          reinterpret_cast<ElfRel *>(mBinary + getDynEntry(dyn, DT_REL));
-      size_t relocSize = getDynEntry(dyn, DT_RELSZ);
+          reinterpret_cast<ElfRel *>(mMapping.getPhyAddrOf(relOffset));
       size_t nRelocs = relocSize / sizeof(ElfRel);
       LOGV("Relocation %zu entries in DT_REL table", nRelocs);
 
@@ -42,6 +52,12 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
       for (i = 0; i < nRelocs; ++i) {
         ElfRel *curr = &reloc[i];
         int relocType = ELFW_R_TYPE(curr->r_info);
+        if (!mMapping.isValidVa(curr->r_offset) ||
+            !mMapping.isValidVa(curr->r_offset + sizeof(ElfAddr) - 1)) {
+          LOGE("r_offset OOB: %zu", static_cast<size_t>(curr->r_offset));
+          resolvedAllSymbols = false;
+          continue;
+        }
         ElfAddr *addr =
             reinterpret_cast<ElfAddr *>(mMapping.getPhyAddrOf(curr->r_offset));
         switch (relocType) {
@@ -59,9 +75,13 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
             LOGV("Resolving ARM_ABS32 at offset %lx",
                  static_cast<long unsigned int>(curr->r_offset));
             size_t posInSymbolTable = ELFW_R_SYM(curr->r_info);
-            auto *dynamicSymbolTable =
-                reinterpret_cast<ElfSym *>(mDynamicSymbolTablePtr);
-            ElfSym *sym = &dynamicSymbolTable[posInSymbolTable];
+            ElfSym *sym = getDynamicSymbol(posInSymbolTable);
+            if (sym == nullptr) {
+              LOGE("Failed to resolve symbol(%zu) at offset 0x%x", i,
+                   curr->r_offset);
+              resolvedAllSymbols = false;
+              break;
+            }
             *addr = mMapping.getPhyAddrOf(sym->st_value);
             break;
           }
@@ -115,10 +135,21 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
 }
 
 bool NanoappLoader::resolveGot() {
-  ElfAddr *addr;
-  ElfRel *reloc = reinterpret_cast<ElfRel *>(
-      mMapping.getPhyAddrOf(getDynEntry(getDynamicHeader(), DT_JMPREL)));
+  ElfAddr jmprelOffset = getDynEntry(getDynamicHeader(), DT_JMPREL);
   size_t relocSize = getDynEntry(getDynamicHeader(), DT_PLTRELSZ);
+
+  if (relocSize != 0) {
+    if (jmprelOffset == 0 || !mMapping.isValidVa(jmprelOffset) ||
+        relocSize > ~static_cast<ElfAddr>(0) - jmprelOffset ||
+        !mMapping.isValidVa(jmprelOffset + relocSize - 1)) {
+      LOGE("GOT relocation table out of bounds");
+      return false;
+    }
+  }
+
+  ElfAddr *addr;
+  ElfRel *reloc =
+      reinterpret_cast<ElfRel *>(mMapping.getPhyAddrOf(jmprelOffset));
   size_t nRelocs = relocSize / sizeof(ElfRel);
   LOGV("Resolving GOT with %zu relocations", nRelocs);
 
@@ -127,6 +158,13 @@ bool NanoappLoader::resolveGot() {
   for (size_t i = 0; i < nRelocs; ++i) {
     ElfRel *curr = &reloc[i];
     int relocType = ELFW_R_TYPE(curr->r_info);
+
+    if (!mMapping.isValidVa(curr->r_offset) ||
+        !mMapping.isValidVa(curr->r_offset + sizeof(ElfAddr) - 1)) {
+      LOGE("r_offset OOB: %zu", static_cast<size_t>(curr->r_offset));
+      success = false;
+      continue;
+    }
 
     switch (relocType) {
       case R_ARM_JUMP_SLOT: {
@@ -145,10 +183,13 @@ bool NanoappLoader::resolveGot() {
         break;
       }
 
-      default:
+      default: {
+        const char *dataName =
+            getDataName(getDynamicSymbol(ELFW_R_SYM(curr->r_info)));
         LOGE("Unsupported relocation type: %u for symbol %s", relocType,
-             getDataName(getDynamicSymbol(ELFW_R_SYM(curr->r_info))));
+             (dataName == nullptr ? "null" : dataName));
         success = false;
+      }
     }
   }
   return success;

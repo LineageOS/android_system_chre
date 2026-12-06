@@ -43,6 +43,11 @@ class PlatformNanoappBase {
   bool isLoaded() const;
 
   /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
+  /**
    * Reserves buffer space for a nanoapp's binary. This method should be called
    * before copyNanoappFragment is called.
    *
@@ -118,14 +123,6 @@ class PlatformNanoappBase {
    * @return true if the app info structure passed validation.
    */
   bool verifyNanoappInfo();
-
-#if !CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
-  /**
-   * Calls through to openNanoappFromBuffer or openNanoappFromFile, depending on
-   * how this nanoapp was loaded.
-   */
-  bool openNanoapp();
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 
   /**
    * Releases the DSO handle if it was active, by calling dlclose(). This will

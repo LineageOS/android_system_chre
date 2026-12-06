@@ -16,6 +16,11 @@
 
 #include "rpc_service_manager.h"
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
   chre::rpc_service_test::RpcServiceManagerSingleton::get()->handleEvent(
@@ -31,3 +36,15 @@ void nanoappEnd(void) {
   chre::rpc_service_test::RpcServiceManagerSingleton::get()->end();
   chre::rpc_service_test::RpcServiceManagerSingleton::deinit();
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(RpcServiceTest, 0x476f6f675400000b, 0x00000001,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL

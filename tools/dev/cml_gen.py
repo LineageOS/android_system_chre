@@ -26,8 +26,7 @@ such as CLion or by CMake to generate  `compile_commands.json` for code
 completion
 and analysis.
 
-The build command must include the dry-run option (`-n`) and must not specify
-parallel execution greater than 1 (e.g., `-j2`, `-j4`).
+The build command must include the dry-run option (`-n`).
 """
 
 import argparse
@@ -35,6 +34,9 @@ import os
 import re
 import shlex
 import subprocess
+import sys
+import threading
+import time
 from shell_util import fatal_error, init_file
 
 
@@ -49,31 +51,6 @@ def _validate_build_command(command: str):
   # Check for dry-run option
   if '-n' not in tokens:
     fatal_error("The build command must include the '-n' (dry-run) option.")
-
-  # Check for parallel execution
-  for token in tokens:
-    if token.startswith('-j'):
-      if token == '-j':
-        # If -j is separate, the next token might be the number
-        try:
-          idx = tokens.index(token)
-          if idx + 1 < len(tokens):
-            jobs = int(tokens[idx + 1])
-            if jobs > 1:
-              fatal_error('Parallel execution (-j > 1) is not supported.')
-          else:
-            fatal_error('Parallel execution (unlimited jobs) is not supported.')
-        except ValueError:
-          # -j without number means unlimited
-          fatal_error('Parallel execution (unlimited jobs) is not supported.')
-      else:
-        # -jX case
-        try:
-          jobs = int(token[2:])
-          if jobs > 1:
-            fatal_error(f'Parallel execution ({token}) is not supported.')
-        except ValueError:
-          pass  # Not a number, assuming something else starts with -j
 
 
 def _write_header(output, project_name):
@@ -222,7 +199,6 @@ def _update_dir_stack(line: str, dir_stack: list[str]) -> str:
   if entering_dir_match:
     new_dir = _convert_to_abs_path(entering_dir_match.group(1), current_cwd)
     dir_stack.append(new_dir)
-    print(f'Entering directory: {new_dir}', flush=True)
     return new_dir
 
   # Track leaving directory
@@ -231,8 +207,7 @@ def _update_dir_stack(line: str, dir_stack: list[str]) -> str:
   )
   if leaving_dir_match:
     if len(dir_stack) > 1:
-      left_dir = dir_stack.pop()
-      print(f'Leaving directory: {left_dir}', flush=True)
+      dir_stack.pop()
     return dir_stack[-1] if dir_stack else os.getcwd()
 
   try:
@@ -261,16 +236,13 @@ def _update_dir_stack(line: str, dir_stack: list[str]) -> str:
       if token == '-C' or token == '--directory':
         if i + 1 < len(tokens):
           updated_cwd = _convert_to_abs_path(tokens[i + 1], updated_cwd)
-          print(f'Updated current_cwd to: {updated_cwd}', flush=True)
           i += 1
       elif token.startswith('-C'):
         updated_cwd = _convert_to_abs_path(token[2:], updated_cwd)
-        print(f'Updated current_cwd to: {updated_cwd}', flush=True)
       elif token.startswith('--directory='):
         updated_cwd = _convert_to_abs_path(
             token[len('--directory=') :], updated_cwd
         )
-        print(f'Updated current_cwd to: {updated_cwd}', flush=True)
       i += 1
 
   if updated_cwd != current_cwd:
@@ -278,17 +250,18 @@ def _update_dir_stack(line: str, dir_stack: list[str]) -> str:
   return dir_stack[-1] if dir_stack else os.getcwd()
 
 
-def _parse_compilation_output(args: argparse.Namespace, result: list[str]):
+def _parse_compilation_output(
+    args: argparse.Namespace, process: subprocess.Popen
+):
   """Parses the build command output and generates the CMakeLists.txt file.
 
-  Iterates through each line of the build output, extracting source files,
-  include paths, compiler flags, and macro definitions. It then calls the
-  appropriate writer functions to construct the final CMakeLists.txt file.
+  Iterates through each line of the build output in real time, extracting source
+  files, include paths, compiler flags, and macro definitions while displaying
+  progress. It then writes the final CMakeLists.txt file.
 
   Args:
     args: The parsed command-line arguments.
-    result: A list of strings, where each string is a line from the build
-      command's stdout.
+    process: The running subprocess executing the build command.
   """
   src_files = []
   inc_paths = set()
@@ -296,69 +269,109 @@ def _parse_compilation_output(args: argparse.Namespace, result: list[str]):
   flags = dict()
   output_file = os.path.join(args.output_path, 'CMakeLists.txt')
   dir_stack = [args.src_path]
+  spinner = ('⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏')
+  start_time = time.time()
+  is_tty = sys.stdout.isatty()
+  last_line = ''
+  done_event = threading.Event()
+
+  def _render_progress():
+    spin_idx = 0
+    while not done_event.is_set():
+      spin_idx = (spin_idx + 1) % len(spinner)
+      elapsed = int(time.time() - start_time)
+      sys.stdout.write(
+          f'\r{spinner[spin_idx]} Analyzing build graph... [Found'
+          f' {len(src_files)} source files | {len(inc_paths)} include paths]'
+          f' ({elapsed}s)'
+      )
+      sys.stdout.flush()
+      done_event.wait(0.1)
+
+  progress_thread = None
+  if is_tty:
+    progress_thread = threading.Thread(target=_render_progress, daemon=True)
+    progress_thread.start()
 
   init_file(output_file)
   with open(output_file, 'w') as output:
     _write_header(output, args.project_name)
-    for line in result:
-      current_cwd = _update_dir_stack(line, dir_stack)
+    try:
+      for raw_line in process.stdout:
+        line = raw_line.rstrip()
+        last_line = line
+        current_cwd = _update_dir_stack(line, dir_stack)
 
-      # Only parse lines that appear to be compilation commands for a source file.
-      if ' -c ' not in line or ' -o ' not in line:
-        continue
+        # Only parse lines that appear to be compilation commands for a source file.
+        if ' -c ' not in line or ' -o ' not in line:
+          continue
 
-      try:
-        tokens = shlex.split(line)
-      except ValueError:
-        continue
+        try:
+          tokens = shlex.split(line)
+        except ValueError:
+          continue
 
-      src_file_path = None
-      i = 0
-      while i < len(tokens):
-        token = tokens[i]
+        src_file_path = None
+        i = 0
+        while i < len(tokens):
+          token = tokens[i]
 
-        # Source file
-        if not token.startswith('-') and re.search(r'\.(c|cc|cpp)$', token):
-          src_file_path = token
+          # Source file
+          if not token.startswith('-') and re.search(r'\.(c|cc|cpp)$', token):
+            src_file_path = token
 
-        # include paths
-        elif token == '-I' or token == '-isystem':
-          if i + 1 < len(tokens):
+          # include paths
+          elif token == '-I' or token == '-isystem':
+            if i + 1 < len(tokens):
+              inc_paths.add(
+                  '"{}"'.format(
+                      _convert_to_abs_path(tokens[i + 1], current_cwd)
+                  )
+              )
+              i += 1
+          elif token.startswith('-I'):
             inc_paths.add(
-                '"{}"'.format(_convert_to_abs_path(tokens[i + 1], current_cwd))
+                '"{}"'.format(_convert_to_abs_path(token[2:], current_cwd))
             )
-            i += 1
-        elif token.startswith('-I'):
-          inc_paths.add(
-              '"{}"'.format(_convert_to_abs_path(token[2:], current_cwd))
-          )
-        elif token.startswith('-isystem'):
-          inc_paths.add(
-              '"{}"'.format(_convert_to_abs_path(token[8:], current_cwd))
-          )
+          elif token.startswith('-isystem'):
+            inc_paths.add(
+                '"{}"'.format(_convert_to_abs_path(token[8:], current_cwd))
+            )
 
-        # macros and flags
-        elif token.startswith('-D') or token.startswith('-W'):
-          cleaned_token = _clean_term(token)
-          idx = cleaned_token.find('=')
-          key, val = (
-              (cleaned_token[:idx], cleaned_token[idx:])
-              if idx > 0
-              else (cleaned_token, '')
-          )
-          if cleaned_token.startswith('-D'):
-            macros[key[2:]] = val
-          elif cleaned_token.startswith('-W'):
-            flags[key] = val
-        i += 1
+          # macros and flags
+          elif token.startswith('-D') or token.startswith('-W'):
+            cleaned_token = _clean_term(token)
+            idx = cleaned_token.find('=')
+            key, val = (
+                (cleaned_token[:idx], cleaned_token[idx:])
+                if idx > 0
+                else (cleaned_token, '')
+            )
+            if cleaned_token.startswith('-D'):
+              macros[key[2:]] = val
+            elif cleaned_token.startswith('-W'):
+              flags[key] = val
+          i += 1
 
-      if not src_file_path:
-        continue
-      else:
-        print('Found src file: ' + src_file_path, flush=True)
+        if not src_file_path:
+          continue
 
-      # Add source files
-      src_files.append(_convert_to_abs_path(src_file_path, current_cwd))
+        # Add source files
+        src_files.append(_convert_to_abs_path(src_file_path, current_cwd))
+    finally:
+      done_event.set()
+      if progress_thread:
+        progress_thread.join()
+      if is_tty:
+        sys.stdout.write('\r\033[K')
+        sys.stdout.flush()
+
+    retcode = process.wait()
+    if retcode != 0 or last_line.endswith('Stop.'):
+      fatal_error(f'Failed to build the project:\n{last_line}\n')
+
+    total_elapsed = time.time() - start_time
+    print(f'Build graph analyzed in {total_elapsed:.1f}s')
     header_files = _find_header_files(args.src_path)
     print(f'{len(header_files)} header files')
     _write_src_files(output, sorted(header_files))
@@ -429,19 +442,16 @@ def main():
   print('command: ' + args.command)
 
   # build path should always be the current path. Source path can be different.
-  result = subprocess.run(
+  process = subprocess.Popen(
       shlex.split(args.command),
       stdout=subprocess.PIPE,
       cwd=os.getcwd(),
       stderr=subprocess.STDOUT,
-      check=True,
       text=True,
-  ).stdout.splitlines()
+      bufsize=1,
+  )
 
-  if result[-1].endswith('Stop.'):
-    fatal_error(f'Failed to build the project:\n{result[-1]}\n')
-
-  _parse_compilation_output(args, result)
+  _parse_compilation_output(args, process)
 
   return
 

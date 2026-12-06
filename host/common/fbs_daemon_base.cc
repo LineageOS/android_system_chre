@@ -106,12 +106,12 @@ void FbsDaemonBase::onMessageReceived(const unsigned char *messageBuffer,
                                       size_t messageLen) {
   getLogger().dump(messageBuffer, messageLen);
 
-  uint16_t hostClientId;
-  fbs::ChreMessage messageType;
+  uint16_t hostClientId = ::chre::kHostClientIdUnspecified;
+  fbs::ChreMessage messageType = fbs::ChreMessage::NONE;
   if (!HostProtocolHost::extractHostClientIdAndType(
           messageBuffer, messageLen, &hostClientId, &messageType)) {
-    LOGW("Failed to extract host client ID from message - sending broadcast");
-    hostClientId = ::chre::kHostClientIdUnspecified;
+    LOGE("Failed to extract host client ID from message - dropping message");
+    return;
   }
 
   std::unique_ptr<fbs::MessageContainerT> container =

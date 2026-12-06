@@ -84,6 +84,22 @@ class PlatformSensorManager : public PlatformSensorManagerBase {
   bool configureSensor(Sensor &sensor, const SensorRequest &request);
 
   /**
+   * Asynchronously sends the sensor request to the provided sensor. The request
+   * issued through this method must be a valid request based on the properties
+   * of the given sensor.
+   *
+   * @param sensor One of the sensors provided by getSensors().
+   * @param request The new request that contains the details about how the
+   *     sensor should be configured.
+   * @return true if the sensor was successfully configured with the supplied
+   *     request.
+   */
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  bool configureSensorAsync(Sensor &sensor, const SensorRequest &request,
+                            uint32_t *configureRequestId);
+#endif
+
+  /**
    * Configures the reception of bias events for a specified sensor.
    *
    * It is recommended that the platform deliver the bias data at the same
@@ -150,6 +166,13 @@ class PlatformSensorManager : public PlatformSensorManagerBase {
   void releaseSamplingStatusUpdate(struct chreSensorSamplingStatus *status);
   void releaseSensorDataEvent(void *data);
   void releaseBiasEvent(void *biasData);
+
+  /**
+   * Returns the capabilities of the platform sensor implementation.
+   *
+   * @return The capabilities of the platform sensor implementation.
+   */
+  uint32_t getCapabilities();
 };
 
 }  // namespace chre

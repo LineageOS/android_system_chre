@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">MotionContext Test</string>
+    <string name="connect_hal_button" translatable="false">Connect to MotionContext HAL</string>
+    <string name="starting_log" translatable="false">Starting MotionContext Test...\n</string>
+    <string name="still_label" translatable="false">Still</string>
+    <string name="local_motion_label" translatable="false">Local Motion</string>
+    <string name="location_motion_label" translatable="false">Location Motion</string>
+    <string name="enable_label" translatable="false">Enable</string>
+    <string name="disable_label" translatable="false">Disable</string>
+    <string name="enabled_label" translatable="false">Enabled</string>
+    <string name="disabled_label" translatable="false">Disabled</string>
+    <string name="set_subscription_label" translatable="false">Set Subscription</string>
+    <string name="dwell_hint" translatable="false">Dwell (s)</string>
+    <string name="hal_status_disconnected" translatable="false">HAL Status: Disconnected</string>
+    <string name="hal_status_connected" translatable="false">HAL Status: Connected</string>
+    <string name="hal_status_crashed" translatable="false">HAL Status: CRASHED/DIED</string>
+    <string name="connecting" translatable="false">Connecting...</string>
+    <string name="connected" translatable="false">Connected</string>
+    <string name="clear_logs" translatable="false">Clear Logs</string>
+</resources>

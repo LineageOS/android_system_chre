@@ -37,10 +37,12 @@
 #include "chre/core/wakeup_stats_manager.h"
 #include "chre/core/wifi_request_manager.h"
 #include "chre/core/wwan_request_manager.h"
+#include "chre/platform/assert.h"
 #include "chre/platform/atomic.h"
 #include "chre/platform/fatal_error.h"
 #include "chre/platform/memory_manager.h"
 #include "chre/platform/mutex.h"
+#include "chre/platform/system_time.h"
 #include "chre/util/always_false.h"
 #include "chre/util/fixed_size_vector.h"
 #include "chre/util/lock_guard.h"
@@ -59,6 +61,21 @@ namespace chre {
 template <typename T>
 using TypedSystemEventCallbackFunction = void(SystemCallbackType type,
                                               UniquePtr<T> &&data);
+
+/**
+ * Returns the smallest number of bits needed to represent the given value.
+ *
+ * @param x The value to calculate the bit width for.
+ * @return The bit width of x.
+ */
+inline constexpr size_t bit_width(size_t x) {
+  size_t width = 0;
+  while (x > 0) {
+    width++;
+    x >>= 1;
+  }
+  return width;
+}
 
 // These Manager classes are forward declared because not every platform will
 // support their implementation. If a platform does support their
@@ -109,7 +126,8 @@ class EventLoopManager : public NonCopyable {
                    HostMessageHubManager *hostMessageHubManager,
                    SharedDataRegionManager *sharedDataRegionManager,
                    DataFlowManager *dataFlowManager)
-      : mEventLoops(checkEventLoops(eventLoops)),
+      : mInitTimeNs(SystemTime::getMonotonicTime().toRawNanoseconds()),
+        mEventLoops(checkEventLoops(eventLoops)),
         mBleSocketManager(bleSocketManager),
         mGnssManager(gnssManager),
         mWifiRequestManager(wifiRequestManager),
@@ -118,6 +136,8 @@ class EventLoopManager : public NonCopyable {
         mHostMessageHubManager(hostMessageHubManager),
         mSharedDataRegionManager(sharedDataRegionManager),
         mDataFlowManager(dataFlowManager) {
+    CHRE_ASSERT(mEventLoops.size() <=
+                NanoappInstanceId::kMaxEventLoopIndex + 1);
 #ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
     CHRE_ASSERT(mBleSocketManager != nullptr);
 #endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
@@ -640,6 +660,14 @@ class EventLoopManager : public NonCopyable {
   }
 
   /**
+   * @return The initial time at which this EventLoopManager was constructed, in
+   * nanoseconds.
+   */
+  uint64_t getInitTimeNs() const {
+    return mInitTimeNs;
+  }
+
+  /**
    * Performs second-stage initialization of things that are not necessarily
    * required at construction time but need to be completed prior to executing
    * any nanoapps.
@@ -659,21 +687,43 @@ class EventLoopManager : public NonCopyable {
    * associated with in a multi-threaded CHRE environment.
    */
   struct NanoappInstanceId {
-    //! The number of bits allocated for the nanoapp's instance ID.
-    static constexpr size_t kInstanceIdBits = 12;
-    //! The number of bits allocated for the EventLoop index.
-    static constexpr size_t kEventLoopIndexBits = 4;
-
-    union {
-      struct {
-        uint16_t instanceId : kInstanceIdBits;
-        uint16_t eventLoopIndex : kEventLoopIndexBits;
-      };
-      uint16_t instanceIdAndEventLoopIndex;
-    };
-    static constexpr uint16_t kMaxPureInstanceId = (1 << kInstanceIdBits) - 1;
+    static constexpr size_t kEventLoopIndexBits =
+        chre::bit_width(static_cast<unsigned int>(CHRE_MAX_EVENT_LOOPS - 1));
+    static constexpr size_t kInstanceIdBits = 16 - kEventLoopIndexBits;
+    static constexpr uint16_t kMaxPureInstanceId =
+        (kInstanceIdBits == 16) ? 0xFFFF : (1 << kInstanceIdBits) - 1;
     static constexpr uint16_t kMaxEventLoopIndex =
-        (1 << kEventLoopIndexBits) - 1;
+        (kEventLoopIndexBits == 0) ? 0 : (1 << kEventLoopIndexBits) - 1;
+
+    uint16_t instanceIdAndEventLoopIndex;
+
+    uint16_t getInstanceId() const {
+      return instanceIdAndEventLoopIndex & kMaxPureInstanceId;
+    }
+
+    void setInstanceId(uint16_t id) {
+      CHRE_ASSERT(id <= kMaxPureInstanceId);
+      instanceIdAndEventLoopIndex = static_cast<uint16_t>(
+          (instanceIdAndEventLoopIndex & ~kMaxPureInstanceId) |
+          (id & kMaxPureInstanceId));
+    }
+
+    uint16_t getEventLoopIndex() const {
+      if constexpr (kEventLoopIndexBits == 0) {
+        return 0;
+      } else {
+        return instanceIdAndEventLoopIndex >> kInstanceIdBits;
+      }
+    }
+
+    void setEventLoopIndex(uint16_t index) {
+      CHRE_ASSERT(index <= kMaxEventLoopIndex);
+      if constexpr (kEventLoopIndexBits > 0) {
+        instanceIdAndEventLoopIndex = static_cast<uint16_t>(
+            (instanceIdAndEventLoopIndex & kMaxPureInstanceId) |
+            (index << kInstanceIdBits));
+      }
+    }
   };
 
   /**
@@ -691,7 +741,7 @@ class EventLoopManager : public NonCopyable {
   uint32_t getBleCapabilitiesLocked();
 
   /**
-Same as chreBleGetFilterCapabilities, but must be called with the global API
+   * Same as chreBleGetFilterCapabilities, but must be called with the global API
    * mutex locked.
    *
    * @return The BLE filter capabilities.
@@ -787,6 +837,9 @@ Same as chreBleGetFilterCapabilities, but must be called with the global API
 #endif  // CHRE_MULTI_THREADING_ENABLED
     return eventLoops;
   }
+
+  //! The initial timestamp in nanoseconds when this object was constructed.
+  const uint64_t mInitTimeNs;
 
   //! The global timer pool used schedule timed events.
   //! Note: the TimerPool must be initialized first to allow any other members

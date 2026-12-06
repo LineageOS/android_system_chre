@@ -32,8 +32,6 @@ void PowerControlManager::postEventLoopProcess(size_t numPendingEvents) {
 }
 #endif  // CHRE_PLATFORM_EVENT_LOOP_ENABLED
 
-bool PowerControlManager::hostIsAwake() {
-  return true;
-}
+bool PowerControlManager::hostIsAwake() { return true; }
 
 }  // namespace chre

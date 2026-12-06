@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
+#include <gtest/gtest.h>
+
 #include <cstdint>
 #include <utility>
 #include <vector>
 
-#include <gtest/gtest.h>
-#include "absl/flags/flag.h"
 #include "chre_api/chre.h"
 #include "location/lbs/contexthub/test_suite/integration/chre_integration_lib.h"
 #include "location/lbs/contexthub/test_suite/integration/data_feed/data_feed_base.h"

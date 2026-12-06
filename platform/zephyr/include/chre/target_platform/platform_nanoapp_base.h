@@ -41,6 +41,11 @@ class PlatformNanoappBase {
    */
   bool isLoaded() const;
 
+  /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
  protected:
   /**
    * The app ID we received in the metadata alongside the nanoapp binary. This

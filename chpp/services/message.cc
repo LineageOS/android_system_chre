@@ -30,7 +30,6 @@
 #include "chpp/services.h"
 #include "chre/util/pigweed/pal_pw_allocator.h"
 #include "chre/util/system/message_common.h"
-#include "chre/util/unique_ptr.h"
 #include "pw_allocator/unique_ptr.h"
 
 /************************************************
@@ -88,6 +87,8 @@ struct ChppMsgServiceState {
   struct ChppIncomingRequestState closeSession;
   struct ChppIncomingRequestState openSessionComplete;
   struct ChppIncomingRequestState sendMessage;
+  struct ChppIncomingRequestState registerEndpoint;
+  struct ChppIncomingRequestState publishService;
 
   struct chreMsgEndpointInfo endpointInfo;
 };
@@ -109,6 +110,7 @@ class ChppMsgEndpointCallbacks : public IChppMsgEndpointCallbacks {
   void onMessageReceived(pw::UniquePtr<std::byte[]> &&data,
                          uint32_t messageType, uint32_t messagePermissions,
                          uint16_t sessionId) override;
+  void onReset() override;
 };
 
 /************************************************
@@ -137,6 +139,12 @@ static enum ChppAppErrorCode chppMsgServiceOpenSessionComplete(
     struct ChppMsgServiceState *messageServiceContext,
     struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
 static enum ChppAppErrorCode chppMsgServiceSendMessage(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
+static enum ChppAppErrorCode chppMsgServiceRegisterEndpoint(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
+static enum ChppAppErrorCode chppMsgServicePublishService(
     struct ChppMsgServiceState *messageServiceContext,
     struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len);
 
@@ -233,6 +241,22 @@ static enum ChppAppErrorCode chppDispatchMsgRequest(void *serviceContext,
       break;
     }
 
+    case CHPP_MESSAGE_REGISTER_ENDPOINT: {
+      inReqState = &messageServiceContext->registerEndpoint;
+      chppTimestampIncomingRequest(inReqState, rxHeader);
+      error = chppMsgServiceRegisterEndpoint(messageServiceContext, rxHeader,
+                                             buf, len);
+      break;
+    }
+
+    case CHPP_MESSAGE_PUBLISH_SERVICE: {
+      inReqState = &messageServiceContext->publishService;
+      chppTimestampIncomingRequest(inReqState, rxHeader);
+      error = chppMsgServicePublishService(messageServiceContext, rxHeader, buf,
+                                           len);
+      break;
+    }
+
     default: {
       CHPP_LOGW("Message service receives invalid command");
       dispatched = false;
@@ -314,11 +338,12 @@ static enum ChppAppErrorCode chppMsgServiceClose(
  *
  * @param serviceContext Maintains status for each service instance.
  */
-static void chppMsgServiceNotifyReset(void * /* serviceContext */) {
-  // TODO(b/453756093) handle firmware resets.
-  // This is called if firmware resets. In case that happens, we should
-  // probably close any opened sessions and unpublish services.
-  // Will need additional API support from the message router.
+static void chppMsgServiceNotifyReset(void *serviceContext) {
+  struct ChppMsgServiceState *messageServiceContext =
+      (struct ChppMsgServiceState *)serviceContext;
+  if (messageServiceContext->api != nullptr) {
+    messageServiceContext->api->handleEndpointReset();
+  }
 }
 
 /************************************************
@@ -357,6 +382,9 @@ static enum ChppAppErrorCode chppMsgServiceConfigureServiceReadyEvents(
   } else {
     struct ChppMsgServiceReadyParameters *parameters =
         (struct ChppMsgServiceReadyParameters *)buf;
+    // Ensure the service descriptor is null-terminated.
+    parameters->serviceDescriptor[CHRE_MSG_MAX_SERVICE_DESCRIPTOR_LEN - 1] =
+        '\0';
 
     if (!messageServiceContext->api->configureServiceReadyEvents(
             messageServiceContext->endpointInfo.endpointId, parameters->hubId,
@@ -379,6 +407,9 @@ static enum ChppAppErrorCode chppMsgServiceOpenSession(
   } else {
     struct ChppMsgOpenSessionParameters *parameters =
         (struct ChppMsgOpenSessionParameters *)buf;
+    // Ensure the service descriptor is null-terminated.
+    parameters->serviceDescriptor[CHRE_MSG_MAX_SERVICE_DESCRIPTOR_LEN - 1] =
+        '\0';
 
     if (!messageServiceContext->api->openSession(
             messageServiceContext->endpointInfo.endpointId, parameters->hubId,
@@ -437,16 +468,27 @@ static enum ChppAppErrorCode chppMsgServiceSendMessage(
   UNUSED_VAR(requestHeader);
   enum ChppAppErrorCode error = CHPP_APP_ERROR_NONE;
 
-  if (len < sizeof(struct ChppMsgDataParameters)) {
+  if (len < offsetof(struct ChppMsgDataParameters, data)) {
     error = CHPP_APP_ERROR_INVALID_ARG;
   } else {
     struct ChppMsgDataParameters *parameters =
         (struct ChppMsgDataParameters *)buf;
+    size_t maxData = len - offsetof(struct ChppMsgDataParameters, data);
+    if (parameters->size > maxData) {
+      CHPP_LOGE("msg size %" PRIu32 " > payload %" PRIuSIZE,
+                parameters->size, maxData);
+      return CHPP_APP_ERROR_INVALID_ARG;
+    }
     static ChrePalPwAllocator allocator(
         messageServiceContext->service.appContext->systemApi);
-    pw::UniquePtr<std::byte[]> messageData =
-        allocator.MakeUniqueArray<std::byte>(parameters->size);
-    memcpy(messageData.get(), parameters->data, parameters->size);
+    pw::UniquePtr<std::byte[]> messageData;
+    if (parameters->size > 0) {
+      messageData = allocator.MakeUnique<std::byte[]>(parameters->size);
+      if (messageData == nullptr) {
+        return CHPP_APP_ERROR_OOM;
+      }
+      memcpy(messageData.get(), parameters->data, parameters->size);
+    }
 
     if (!messageServiceContext->api->sendMessage(
             std::move(messageData), parameters->messageType,
@@ -456,6 +498,69 @@ static enum ChppAppErrorCode chppMsgServiceSendMessage(
     }
   }
 
+  return error;
+}
+
+static enum ChppAppErrorCode chppMsgServiceRegisterEndpoint(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len) {
+  UNUSED_VAR(buf);
+  UNUSED_VAR(len);
+  enum ChppAppErrorCode error = CHPP_APP_ERROR_NONE;
+
+  if (!messageServiceContext->api->registerEndpoint()) {
+    error = CHPP_APP_ERROR_UNSPECIFIED;
+  }
+
+  struct ChppMsgRegisterEndpointResponse *response = chppAllocResponseFixed(
+      requestHeader, struct ChppMsgRegisterEndpointResponse);
+
+  if (response == NULL) {
+    CHPP_LOG_OOM();
+    error = CHPP_APP_ERROR_OOM;
+  } else {
+    response->header.error = (uint8_t)error;
+    chppSendTimestampedResponseOrFail(messageServiceContext->service.appContext,
+                                      &messageServiceContext->registerEndpoint,
+                                      &response->header, sizeof(*response));
+  }
+  return error;
+}
+
+static enum ChppAppErrorCode chppMsgServicePublishService(
+    struct ChppMsgServiceState *messageServiceContext,
+    struct ChppAppHeader *requestHeader, uint8_t *buf, size_t len) {
+  enum ChppAppErrorCode error = CHPP_APP_ERROR_NONE;
+
+  if (len < sizeof(struct ChppMsgServiceInfo)) {
+    error = CHPP_APP_ERROR_INVALID_ARG;
+  } else {
+    struct ChppMsgServiceInfo *parameters = (struct ChppMsgServiceInfo *)buf;
+
+    struct chreMsgServiceInfo serviceInfo = {
+        .majorVersion = parameters->majorVersion,
+        .minorVersion = parameters->minorVersion,
+        .serviceDescriptor = parameters->serviceDescriptor,
+        .serviceFormat = parameters->serviceFormat,
+    };
+
+    if (!messageServiceContext->api->publishService(&serviceInfo)) {
+      error = CHPP_APP_ERROR_UNSPECIFIED;
+    }
+  }
+
+  struct ChppMsgPublishServiceResponse *response = chppAllocResponseFixed(
+      requestHeader, struct ChppMsgPublishServiceResponse);
+
+  if (response == NULL) {
+    CHPP_LOG_OOM();
+    error = CHPP_APP_ERROR_OOM;
+  } else {
+    response->header.error = (uint8_t)error;
+    chppSendTimestampedResponseOrFail(messageServiceContext->service.appContext,
+                                      &messageServiceContext->publishService,
+                                      &response->header, sizeof(*response));
+  }
   return error;
 }
 
@@ -486,9 +591,11 @@ void ChppMsgEndpointCallbacks::onEndpointReady(uint64_t hubId,
     notification->header.error = CHPP_APP_ERROR_NONE;
 
     notification->header.command = CHPP_MESSAGE_ON_ENDPOINT_READY;
+    notification->params.fromEndpointId =
+        gMsgServiceContext.endpointInfo.endpointId;
     notification->params.hubId = hubId;
     notification->params.endpointId = endpointId;
-
+    notification->params.enable = true;
     chppEnqueueTxDatagramOrFail(
         gMsgServiceContext.service.appContext->transportContext, notification,
         sizeof(*notification));
@@ -513,8 +620,11 @@ void ChppMsgEndpointCallbacks::onServiceReady(uint64_t hubId,
     notification->header.error = CHPP_APP_ERROR_NONE;
 
     notification->header.command = CHPP_MESSAGE_ON_SERVICE_READY;
+    notification->params.fromEndpointId =
+        gMsgServiceContext.endpointInfo.endpointId;
     notification->params.hubId = hubId;
     notification->params.endpointId = endpointId;
+    notification->params.enable = true;
     strncpy(notification->params.serviceDescriptor, serviceDescriptor,
             sizeof(notification->params.serviceDescriptor) - 1);
     notification->params
@@ -580,9 +690,10 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
     pw::UniquePtr<std::byte[]> &&data, uint32_t messageType,
     uint32_t messagePermissions, uint16_t sessionId) {
   CHPP_LOGI("%s: size %zu, session %" PRIu8, __func__, data.size(), sessionId);
+  size_t payloadSize = data.size() > 0 ? data.size() - 1 : 0;
   struct ChppMsgOnMessageReceivedNotification *notification =
       chppAllocServiceNotificationTypedArray(
-          struct ChppMsgOnMessageReceivedNotification, data.size() - 1,
+          struct ChppMsgOnMessageReceivedNotification, payloadSize,
           params.data);
 
   if (notification == NULL) {
@@ -594,16 +705,27 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
     notification->header.error = CHPP_APP_ERROR_NONE;
 
     notification->header.command = CHPP_MESSAGE_ON_MESSAGE_RECEIVED;
+    notification->params.fromEndpointId =
+        gMsgServiceContext.endpointInfo.endpointId;
     notification->params.messageType = messageType;
     notification->params.messagePermissions = messagePermissions;
     notification->params.sessionId = sessionId;
     notification->params.size = static_cast<uint32_t>(data.size());
-    memcpy(notification->params.data, data.get(), data.size());
+    if (data.size() > 0) {
+      memcpy(notification->params.data, data.get(), data.size());
+    }
 
     chppEnqueueTxDatagramOrFail(
         gMsgServiceContext.service.appContext->transportContext, notification,
-        sizeof(*notification) + notification->params.size - 1);
+        offsetof(struct ChppMsgOnMessageReceivedNotification, params.data) +
+            notification->params.size);
   }
+}
+
+void ChppMsgEndpointCallbacks::onReset() {
+  CHPP_LOGI("%s", __func__);
+  // Do nothing. onReset should be called automatically on the other side when
+  // this service resets by the reset handler.
 }
 
 /************************************************
@@ -613,9 +735,9 @@ void ChppMsgEndpointCallbacks::onMessageReceived(
 void chppRegisterMessageService(struct ChppAppState *appContext) {
   static ChppMsgEndpointCallbacks chppMsgEndpointCallbacks;
 
-  // registerChppMessageEndpoint will generates an endpoint ID
+  // createChppMsgEndpoint will generates an endpoint ID
   gMsgServiceContext.api =
-      registerChppMsgEndpoint(appContext, &chppMsgEndpointCallbacks);
+      createChppMsgEndpoint(appContext, &chppMsgEndpointCallbacks);
 
   if (gMsgServiceContext.api == nullptr) {
     CHPP_DEBUG_ASSERT_LOG(false,

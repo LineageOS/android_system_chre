@@ -16,13 +16,14 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import androidx.test.runner.AndroidJUnit4;
 
 import com.google.android.chre.test.stress.ContextHubStressTestExecutor;
 import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 
@@ -43,7 +44,9 @@ public class GtsContextHubStressTest extends GtsContextHubTestBase {
 
     @Test
     public void stressTest() throws InterruptedException {
-        Assert.assertTrue("Invalid stress test duration: " + mDuration, mDuration > 0);
+        assertWithMessage("Invalid stress test duration: " + mDuration)
+                .that(mDuration > 0)
+                .isTrue();
 
         mExecutor.init();
         mExecutor.runStressTest(mDuration, TimeUnit.SECONDS);

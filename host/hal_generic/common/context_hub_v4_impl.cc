@@ -181,7 +181,7 @@ ScopedAStatus HostHubInterface::requestSessionIdRange(
     int32_t size, std::array<int32_t, 2> *ids) {
   auto statusOrRange = mHub->reserveSessionIdRange(size);
   if (!statusOrRange.ok()) {
-    LOGE("Failed to reserve %" PRId32 " session ids on hub 0x%" PRIx64
+    LOGE("Failed to reserve %" PRId32 " session IDs on hub 0x%" PRIx64
          " with %" PRId32,
          size, mHub->id(), statusOrRange.status().code());
     return fromPwStatus(statusOrRange.status());
@@ -600,7 +600,7 @@ void ContextHubV4Impl::onEndpointSessionOpened(
   int64_t hubId = 0;
   uint16_t sessionId = 0;
   HostProtocolHostV4::decodeEndpointSessionOpened(msg, hubId, sessionId);
-  LOGD("New session ack for id %" PRIu16 " on hub 0x%" PRIx64, sessionId,
+  LOGD("New session ack for ID %" PRIu16 " on hub 0x%" PRIx64, sessionId,
        hubId);
   std::shared_ptr<HostHub> hub = mManager.getHostHub(hubId);
   if (!hub) {
@@ -621,7 +621,7 @@ void ContextHubV4Impl::onEndpointSessionClosed(
   Reason reason = Reason::UNSPECIFIED;
   HostProtocolHostV4::decodeEndpointSessionClosed(msg, hubId, sessionId,
                                                   reason);
-  LOGD("Closing session id %" PRIu16 " for %" PRIu8, sessionId, reason);
+  LOGD("Closing session ID %" PRIu16 " for %" PRIu8, sessionId, reason);
   std::shared_ptr<HostHub> hub = mManager.getHostHub(hubId);
   if (!hub) {
     LOGW("Unable to find host hub");
@@ -773,6 +773,12 @@ void ContextHubV4Impl::handleSessionFailure(const std::shared_ptr<HostHub> &hub,
                                                   Reason::UNSPECIFIED);
   mSendMessageFn(builder);
   hub->closeSession(session, Reason::UNSPECIFIED).IgnoreError();
+}
+
+void ContextHubV4Impl::dump(int fd) const {
+  if (mDataFlowManager != nullptr) {
+    mDataFlowManager->dump(fd);
+  }
 }
 
 }  // namespace android::hardware::contexthub::common::implementation

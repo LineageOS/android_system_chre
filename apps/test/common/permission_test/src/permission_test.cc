@@ -17,13 +17,15 @@
 #include <pb_decode.h>
 #include <cinttypes>
 
-#include "chre/util/nanoapp/log.h"
+#ifndef LOG_TAG
+#define LOG_TAG "[PermissionTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/time.h"
 #include "chre_api/chre.h"
 #include "permission_test.nanopb.h"
 #include "send_message.h"
-
-#define LOG_TAG "[PermissionTest]"
 
 /**
  * This nanoapp is compiled with the ability to refer to permission gated APIs
@@ -33,7 +35,12 @@
  * prior to accepting a nanoapp request.
  */
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
 namespace {
+#else
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
 
 constexpr chre::Nanoseconds kGnssMinInterval = chre::Seconds(1);
 
@@ -120,9 +127,9 @@ void handleMessageFromHost(uint32_t senderInstanceId,
   bool success = false;
   uint32_t messageType = hostData->messageType;
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
   } else if (messageType != permission_test_MessageType_TEST_COMMAND) {
-    LOGE("Invalid message type %" PRIu32, messageType);
+    TLOGE("Invalid message type %" PRIu32, messageType);
   } else {
     // Method will abort if any failures are encountered.
     checkPermissionGatedApis(hostData->hostEndpoint);
@@ -135,7 +142,9 @@ void handleMessageFromHost(uint32_t senderInstanceId,
       nullptr /* errMessage */);
 }
 
+#ifndef CHRE_NANOAPP_INTERNAL
 }  // anonymous namespace
+#endif  // CHRE_NANOAPP_INTERNAL
 
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
@@ -144,9 +153,9 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
         senderInstanceId,
         static_cast<const chreMessageFromHostData *>(eventData));
   } else {
-    LOGW("Got unknown event type from senderInstanceId %" PRIu32
-         " and with eventType %" PRIu16,
-         senderInstanceId, eventType);
+    TLOGW("Got unknown event type from senderInstanceId %" PRIu32
+          " and with eventType %" PRIu16,
+          senderInstanceId, eventType);
   }
 }
 
@@ -155,3 +164,20 @@ bool nanoappStart(void) {
 }
 
 void nanoappEnd(void) {}
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+/**
+ * This nanoapp is compiled without any permissions to verify permission
+ * enforcement. See the comment at the top of this file for more details about
+ * this test.
+ */
+CHRE_STATIC_NANOAPP_INIT(PermissionTest, 0x476f6f6754000009, 0x00000001,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL

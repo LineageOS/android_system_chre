@@ -33,13 +33,19 @@ import org.junit.runner.RunWith;
 public class GtsContextHubRpcServiceTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubRpcServiceTestExecutor mExecutor = new ContextHubRpcServiceTestExecutor(
-            getContextHubManager(), getContextHubInfo(),
-            ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
-                    "rpc_service_test.napp"));
+    private ContextHubRpcServiceTestExecutor mExecutor;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubRpcServiceTestExecutor(
+                    getContextHubManager(), getContextHubInfo());
+        } else {
+            mExecutor = new ContextHubRpcServiceTestExecutor(
+                    getContextHubManager(), getContextHubInfo(),
+                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
+                            "rpc_service_test.napp"));
+        }
         mExecutor.init();
     }
 

@@ -16,23 +16,59 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
+import androidx.test.runner.AndroidJUnit4;
+
+import com.google.android.chre.test.chqts.ContextHubSimpleGeneralTestExecutor;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
-public class GtsContextHubSimpleSendEventStressNanoAppTest
-        extends GtsContextHubSimpleNanoAppTestBase {
+/**
+ * Checks that the simple send event stress functionality works.
+ */
+@RunWith(AndroidJUnit4.class)
+public class GtsContextHubSimpleSendEventStressNanoAppTest extends GtsContextHubTestBase {
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private static final String TAG = "GtsContextHubSimpleSendEventStressNanoAppTest";
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+    private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
-    @Override
-    protected TestNames[] getTestNames() {
-        return new TestNames[] {TestNames.SEND_EVENT_STRESS};
+    private static final long TIMEOUT_SECONDS = 10;
+
+    public GtsContextHubSimpleSendEventStressNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    TestNames.SEND_EVENT_STRESS);
+        } else {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"),
+                    TestNames.SEND_EVENT_STRESS);
+        }
     }
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        return LONGER_TIMEOUT;
+    @Before
+    public void setUp() {
+        mExecutor.init();
+    }
+
+    @Test
+    public void testSendEventStress() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
+    }
+
+    @After
+    public void tearDown() {
+        mExecutor.deinit();
     }
 }

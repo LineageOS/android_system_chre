@@ -55,8 +55,8 @@
 #                                    prepended with the .high_power prefix so
 #                                    they can be put into a different memory
 #                                    region based on target-specific linker
-#                                    script. As of now, only cc source files
-#                                    are supported.
+#                                    script. As of now, only cc and c source
+#                                    files are supported.
 #
 ################################################################################
 
@@ -65,22 +65,21 @@ define BUILD_TEMPLATE
 
 # Target Objects ###############################################################
 
-# Remove duplicates
-COMMON_SRCS := $(sort $(COMMON_SRCS))
-
 # Source files.
-$(1)_CC_SRCS = $$(filter %.cc, $(COMMON_SRCS) $(8))
-$(1)_CPP_SRCS = $$(filter %.cpp, $(COMMON_SRCS) $(8))
-$(1)_C_SRCS = $$(filter %.c, $(COMMON_SRCS) $(8))
-$(1)_S_SRCS = $$(filter %.S, $(COMMON_SRCS) $(8))
+$(1)_CC_SRCS = $$(filter %.cc, $$(sort $(COMMON_SRCS) $(8)))
+$(1)_CPP_SRCS = $$(filter %.cpp, $$(sort $(COMMON_SRCS) $(8)))
+$(1)_C_SRCS = $$(filter %.c, $$(sort $(COMMON_SRCS) $(8)))
+$(1)_S_SRCS = $$(filter %.S, $$(sort $(COMMON_SRCS) $(8)))
 
-$(1)_HP_CC_SRCS = $$(filter %.cc, $(16))
+$(1)_HP_CC_SRCS = $$(filter %.cc, $$(sort $(16)))
+$(1)_HP_C_SRCS = $$(filter %.c, $$(sort $(16)))
 
 # If there are duplicate files in TARGET_VARIANT_HP_SRCS and COMMON_SRCS,
 # remove the duplicates from COMMON_SRCS and only include them as part of the
 # TARGET_VARIANT_HP_SRCS. This enables platforms to move common sources to high
 # power regions of memory.
 $(1)_CC_SRCS := $$(filter-out $$($(1)_HP_CC_SRCS), $$($(1)_CC_SRCS))
+$(1)_C_SRCS := $$(filter-out $$($(1)_HP_C_SRCS), $$($(1)_C_SRCS))
 
 # Object files.
 $(1)_OBJS_DIR = $(1)_objs
@@ -94,6 +93,8 @@ $(1)_S_OBJS = $$(patsubst %.S, $(OUT)/$$($(1)_OBJS_DIR)/%.o, \
                           $$($(1)_S_SRCS))
 $(1)_HP_CC_OBJS = $$(patsubst %.cc, $(OUT)/$$($(1)_OBJS_DIR)/%.o, \
                            $$($(1)_HP_CC_SRCS))
+$(1)_HP_C_OBJS = $$(patsubst %.c, $(OUT)/$$($(1)_OBJS_DIR)/%.o, \
+                           $$($(1)_HP_C_SRCS))
 
 # Automatic dependency resolution Makefiles.
 $(1)_CC_DEPS = $$(patsubst %.cc, $(OUT)/$$($(1)_OBJS_DIR)/%.d, \
@@ -106,13 +107,16 @@ $(1)_S_DEPS = $$(patsubst %.S, $(OUT)/$$($(1)_OBJS_DIR)/%.d, \
                           $$($(1)_S_SRCS))
 $(1)_HP_CC_DEPS = $$(patsubst %.cc, $(OUT)/$$($(1)_OBJS_DIR)/%.d, \
                            $$($(1)_HP_CC_SRCS))
+$(1)_HP_C_DEPS = $$(patsubst %.c, $(OUT)/$$($(1)_OBJS_DIR)/%.d, \
+                           $$($(1)_HP_C_SRCS))
 
 # Add object file directories.
 $(1)_DIRS = $$(sort $$(dir $$($(1)_CC_OBJS) \
                            $$($(1)_CPP_OBJS) \
                            $$($(1)_C_OBJS) \
                            $$($(1)_S_OBJS) \
-                           $$($(1)_HP_CC_OBJS)))
+                           $$($(1)_HP_CC_OBJS) \
+                           $$($(1)_HP_C_OBJS)))
 
 # Outputs ######################################################################
 
@@ -228,30 +232,67 @@ $$($(1)_HEADER): $$(OUT)/$(1) $$($(1)_DIRS)
 
 # Compile ######################################################################
 
-$$($(1)_CPP_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cpp $(MAKEFILE_LIST)
+# Configuration State Tracking
+#
+# The build system tracks the configuration state by creating a build_config.txt
+# file for each target. This file contains the values of all template arguments
+# (args 1-16) and any explicitly tracked variables (CHRE_TRACKED_VAR_VALUES).
+#
+# By making all object files depend on this configuration file, the build
+# system automatically triggers a rebuild if any of the configuration parameters
+# change, ensuring a correct build without requiring manual `make clean`.
+$(1)_CONFIG_STR = args:$(1)|$(2)|$(3)|$(4)|$(5)|$(6)|$(7)|$(8)|$(9)|$(10)|$(11)|$(12)|$(13)|$(14)|$(15)|$(16) vars:$$(CHRE_TRACKED_VAR_VALUES)
+$(1)_CONFIG_FILE = $(OUT)/$$($(1)_OBJS_DIR)/build_config.txt
+
+# Phony target that always runs to check if the config string has changed.
+.PHONY: $(1)_config_check
+$(1)_config_check:
+
+# Export the config string to the shell environment (target-specific)
+$$($(1)_CONFIG_FILE): export CONFIG_STR_ENV = $$($(1)_CONFIG_STR)
+
+$$($(1)_CONFIG_FILE): $(1)_config_check
+	$(V)mkdir -p $$(dir $$@)
+	$(V)printf '%s\n' "$$$$CONFIG_STR_ENV" > $$@.tmp
+	$(V)cmp -s $$@.tmp $$@ || mv $$@.tmp $$@
+	$(V)rm -f $$@.tmp
+
+$$($(1)_CPP_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cpp $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [CPP] $$<"
-	$(V)$(3) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
+	$(V)mkdir -p $$(dir $$@)
+	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
 		$$< -o $$@
 
-$$($(1)_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST)
+$$($(1)_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [CC] $$<"
-	$(V)$(3) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
+	$(V)mkdir -p $$(dir $$@)
+	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
 		$$< -o $$@
 
-$$($(1)_HP_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST)
+$$($(1)_HP_CC_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.cc $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [CC_HP] $$<"
-	$(V)$(3) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
+	$(V)mkdir -p $$(dir $$@)
+	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c \
 		$$< -o $$@
 	$(V)$(OBJCOPY) $$@ --prefix-alloc-sections .high_power
 
-$$($(1)_C_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.c $(MAKEFILE_LIST)
+$$($(1)_HP_C_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.c $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
+	@echo " [C_HP] $$<"
+	$(V)mkdir -p $$(dir $$@)
+	$(V)$(3) $(DEP_CFLAGS) $(COMMON_C_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c $$< \
+		-o $$@
+	$(V)$(OBJCOPY) $$@ --prefix-alloc-sections .high_power
+
+$$($(1)_C_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.c $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [C] $$<"
-	$(V)$(3) $(COMMON_C_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c $$< \
+	$(V)mkdir -p $$(dir $$@)
+	$(V)$(3) $(DEP_CFLAGS) $(COMMON_C_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c $$< \
 		-o $$@
 
-$$($(1)_S_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.S $(MAKEFILE_LIST)
+$$($(1)_S_OBJS): $(OUT)/$$($(1)_OBJS_DIR)/%.o: %.S $(MAKEFILE_LIST) $$($(1)_CONFIG_FILE) | $(COMMON_ORDER_ONLY_SRCS)
 	@echo " [AS] $$<"
-	$(V)$(3) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c $$< \
+	$(V)mkdir -p $$(dir $$@)
+	$(V)$(3) $(DEP_CFLAGS) -DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) -c $$< \
 		-o $$@
 
 # Archive ######################################################################
@@ -261,8 +302,9 @@ $(1)_ARFLAGS = $(COMMON_ARFLAGS) \
     $(6)
 
 $$($(1)_AR): $$($(1)_CC_OBJS) $$($(1)_CPP_OBJS) $$($(1)_C_OBJS) \
-              $$($(1)_S_OBJS) $$($(1)_HP_CC_OBJS) | $$(OUT)/$(1) $$($(1)_DIRS)
+              $$($(1)_S_OBJS) $$($(1)_HP_CC_OBJS) $$($(1)_HP_C_OBJS) | $$(OUT)/$(1) $$($(1)_DIRS)
 	@echo " [AR] $$@"
+	$(V)rm -f $$@
 	$(V)$(7) $$($(1)_ARFLAGS) $$@ $$(filter %.o, $$^)
 
 # Token Mapping ################################################################
@@ -309,22 +351,22 @@ flagging_library_$(1):
 
 # Link #########################################################################
 
-$$($(1)_SO): $$($(1)_CC_DEPS) $$($(1)_CPP_DEPS) \
-              $$($(1)_C_DEPS) $$($(1)_S_DEPS) $$($(1)_HP_CC_DEPS) \
-              $$($(1)_CC_OBJS) $$($(1)_CPP_OBJS) $$($(1)_C_OBJS) \
-              $$($(1)_S_OBJS) $$($(1)_HP_CC_OBJS) $(RUST_DEPENDENCIES) \
+$$($(1)_SO): $$($(1)_CC_OBJS) $$($(1)_CPP_OBJS) $$($(1)_C_OBJS) \
+              $$($(1)_S_OBJS) $$($(1)_HP_CC_OBJS) $$($(1)_HP_C_OBJS) $(RUST_DEPENDENCIES) \
               | $$(OUT)/$(1) $$($(1)_DIRS)
-	$(5) $(4) -o $$@ $(11) $$(filter %.o, $$^) $(12) $(15)
+	@echo " [LD] $$@"
+	$(V)rm -f $$@
+	$(V)$(5) $(4) -o $$@ $(11) $$(filter %.o, $$^) $(12) $(15)
 
-$$($(1)_BIN): $$($(1)_CC_DEPS) $$($(1)_CPP_DEPS) \
-               $$($(1)_C_DEPS) $$($(1)_S_DEPS) $$($(1)_HP_CC_DEPS) \
-               $$($(1)_CC_OBJS) $$($(1)_CPP_OBJS) $$($(1)_C_OBJS) \
-               $$($(1)_S_OBJS) $$($(1)_HP_CC_OBJS) | $$(OUT)/$(1) $$($(1)_DIRS)
+$$($(1)_BIN): $$($(1)_CC_OBJS) $$($(1)_CPP_OBJS) $$($(1)_C_OBJS) \
+               $$($(1)_S_OBJS) $$($(1)_HP_CC_OBJS) $$($(1)_HP_C_OBJS) | $$(OUT)/$(1) $$($(1)_DIRS)
+	@echo " [LD] $$@"
+	$(V)rm -f $$@
 	$(V)$(3) -o $$@ $(11) $$(filter %.o, $$^) $(12) $(10)
 
 # Output Directories ###########################################################
 
-$$($$$(1)_DIRS):
+$$($(1)_DIRS):
 	$(V)mkdir -p $$@
 
 $$(OUT)/$(1):
@@ -332,40 +374,16 @@ $$(OUT)/$(1):
 
 # Automatic Dependency Resolution ##############################################
 
-$$($(1)_CC_DEPS): $(OUT)/$$($(1)_OBJS_DIR)/%.d: %.cc
-	$(V)mkdir -p $$(dir $$@)
-	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) \
-		-DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) $$< -o $$@
-
-$$($(1)_CPP_DEPS): $(OUT)/$$($(1)_OBJS_DIR)/%.d: %.cpp
-	$(V)mkdir -p $$(dir $$@)
-	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) \
-		-DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) $$< -o $$@
-
-$$($(1)_C_DEPS): $(OUT)/$$($(1)_OBJS_DIR)/%.d: %.c
-	$(V)mkdir -p $$(dir $$@)
-	$(V)$(3) $(DEP_CFLAGS) $(COMMON_C_CFLAGS) \
-		-DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) $$< -o $$@
-
-$$($(1)_S_DEPS): $(OUT)/$$($(1)_OBJS_DIR)/%.d: %.S
-	$(V)mkdir -p $$(dir $$@)
-	$(V)$(3) $(DEP_CFLAGS) \
-		-DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) $$< -o $$@
-
-$$($(1)_HP_CC_DEPS): $(OUT)/$$($(1)_OBJS_DIR)/%.d: %.cc
-	$(V)mkdir -p $$(dir $$@)
-	$(V)$(3) $(DEP_CFLAGS) $(COMMON_CXX_CFLAGS) \
-		-DCHRE_FILENAME=\"$$(notdir $$<)\" $(2) $$< -o $$@
-
 # Include generated dependency files if they are in the requested build target.
 # This avoids dependency generation from occuring for a debug target when a
 # non-debug target is requested.
-ifneq ($(filter $(1) all, $(MAKECMDGOALS)),)
--include $$(patsubst %.o, %.d, $$($(1)_CC_DEPS))
--include $$(patsubst %.o, %.d, $$($(1)_CPP_DEPS))
--include $$(patsubst %.o, %.d, $$($(1)_C_DEPS))
--include $$(patsubst %.o, %.d, $$($(1)_S_DEPS))
--include $$(patsubst %.o, %.d, $$($(1)_HP_CC_DEPS))
+ifneq ($(filter $(1)% all, $(MAKECMDGOALS)),)
+-include $$($(1)_CC_DEPS)
+-include $$($(1)_CPP_DEPS)
+-include $$($(1)_C_DEPS)
+-include $$($(1)_S_DEPS)
+-include $$($(1)_HP_CC_DEPS)
+-include $$($(1)_HP_C_DEPS)
 endif
 
 endef

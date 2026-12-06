@@ -90,22 +90,6 @@ include $(CHRE_PREFIX)/test/test.mk
 # Linux.
 CHRE_HOST_OS := $(shell uname)
 
-ifeq ($(CHRE_PATCH_VERSION),)
-ifeq ($(CHRE_HOST_OS),Darwin)
-DATE_CMD=gdate
-else
-DATE_CMD=date
-endif
-
-# Compute the patch version as the number of hours since the start of some
-# arbitrary epoch. This will roll over 16 bits after ~7 years, but patch version
-# is scoped to the API version, so we can adjust the offset when a new API
-# version is released.
-EPOCH=$(shell $(DATE_CMD) --date='2023-01-01' +%s)
-CHRE_PATCH_VERSION = $(shell echo $$(((`$(DATE_CMD) +%s` - $(EPOCH)) / (60 * 60))))
-endif
-
-COMMON_CFLAGS += -DCHRE_PATCH_VERSION=$(CHRE_PATCH_VERSION)
 COMMON_CFLAGS += -DCHRE_USING_PURE_MAKEFILE
 
 # Makefile Includes ############################################################
@@ -117,6 +101,25 @@ include $(CHRE_PREFIX)/build/common.mk
 # CHRE Implementation includes.
 include $(CHRE_PREFIX)/apps/apps.mk
 include $(CHRE_PREFIX)/chre_api/chre_api.mk
+
+ifeq ($(CHRE_PATCH_VERSION),)
+  ifeq ($(CHRE_HOST_OS),Darwin)
+    DATE_CMD=gdate
+  else
+    DATE_CMD=date
+  endif
+
+  # Compute the patch version as the number of 4 hour ticks since the start of the
+  # API version last update year. This will roll over 16 bits after ~30 years.
+  ifeq ($(CHRE_API_VERSION_LAST_UPDATE_YEAR),)
+    CHRE_API_VERSION_LAST_UPDATE_YEAR = 2026
+  endif
+  EPOCH=$(shell $(DATE_CMD) --date='$(CHRE_API_VERSION_LAST_UPDATE_YEAR)-01-01' +%s)
+  CHRE_PATCH_VERSION = $(shell echo $$(((`$(DATE_CMD) +%s` - $(EPOCH)) / (60 * 60 * 4))))
+endif
+
+COMMON_CFLAGS += -DCHRE_PATCH_VERSION=$(CHRE_PATCH_VERSION)
+
 include $(CHRE_PREFIX)/core/core.mk
 include $(CHRE_PREFIX)/data_flow/data_flow.mk
 include $(CHRE_PREFIX)/external/external.mk
@@ -124,12 +127,14 @@ include $(CHRE_PREFIX)/pal/pal.mk
 include $(CHRE_PREFIX)/platform/platform.mk
 include $(CHRE_PREFIX)/util/util.mk
 include $(CHRE_PREFIX)/variant/variant.mk
+include $(CHRE_PREFIX)/build/nanopb.mk
 
 # Supported variants includes.
 ifneq ($(CHRE_TARGET_EXTENSION),)
 include $(CHRE_TARGET_EXTENSION)
 endif
 include $(CHRE_PREFIX)/build/variant/aosp_cm4_exynos-embos.mk
+include $(CHRE_PREFIX)/build/variant/aosp_cm55_exynos.mk
 include $(CHRE_PREFIX)/build/variant/aosp_riscv55e03_tinysys.mk
 include $(CHRE_PREFIX)/build/variant/aosp_riscv55e300_tinysys.mk
 include $(CHRE_PREFIX)/build/variant/google_arm64_android.mk

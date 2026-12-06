@@ -198,6 +198,11 @@ class DynamicVector : protected AllocatorProviderT, private DynamicVectorBase {
   bool reserve(size_type newCapacity);
 
   /**
+   * Shrinks the capacity of the vector to fit its size.
+   */
+  void shrink_to_fit();
+
+  /**
    * Resizes the vector to a new size. If the new capacity is smaller than the
    * current size, the extraneous objects at the end are destructed. If the new
    * capacity is larger than the current size, the new objects are

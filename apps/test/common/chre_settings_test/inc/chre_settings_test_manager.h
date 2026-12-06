@@ -21,6 +21,7 @@
 
 #include <cinttypes>
 
+#include "chre/util/fixed_string_builder.h"
 #include "chre/util/optional.h"
 #include "chre/util/singleton.h"
 #include "chre_api/chre.h"
@@ -131,10 +132,11 @@ class Manager {
    * @param result The async result.
    * @param expectedCookie The expected cookie value.
    *
-   * @return true if the async result matches expected values.
+   * @return An empty string builder if the async result matches expected
+   * values, otherwise an error message string builder.
    */
-  bool validateAsyncResult(const chreAsyncResult *result,
-                           const void *expectedCookie);
+  FixedStringBuilder<64> validateAsyncResult(const chreAsyncResult *result,
+                                             const void *expectedCookie);
 
   /**
    * @param result The async result provided by CHRE.
@@ -146,6 +148,14 @@ class Manager {
    * @param result The cell info result from CHRE.
    */
   void handleWwanCellInfoResult(const chreWwanCellInfoResult *result);
+
+  /**
+   * Retries a WWAN cell info request after a delay.
+   *
+   * @param delayNs The delay in nanoseconds before retrying.
+   * @return true if the retry timer was successfully set.
+   */
+  bool retryWwanCellInfoRequest(uint64_t delayNs);
 
   /**
    * @param result The WiFi scan event result.
@@ -179,9 +189,21 @@ class Manager {
    * End the current test session and sends result to host.
    *
    * @param hostEndpointId The host to send the result to.
-   * @param success True if the test succeeded.
+   * @param errMessage Error message string if the test failed, or nullptr if
+   * the test succeeded.
    */
-  void sendTestResult(uint16_t hostEndpointId, bool success);
+  void sendTestResult(uint16_t hostEndpointId,
+                      const char *errMessage = nullptr);
+
+  /**
+   * End the current test session and sends result to host.
+   *
+   * @param hostEndpointId The host to send the result to.
+   * @param errorMessage Error message string builder. If empty, the test
+   *     is considered successful.
+   */
+  void sendTestResult(uint16_t hostEndpointId,
+                      const FixedStringBuilder<64> &errorMessage);
 
   //! The current test session.
   chre::Optional<TestSession> mTestSession;

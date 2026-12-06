@@ -58,6 +58,17 @@ constexpr uint8_t kChppPreamble1 = 0x43;
  ***********************************************/
 
 /**
+ * Waits for a response packet to be sent by the local transport.
+ *
+ * This function loops, calling waitForLinkSendDone(), until a packet with
+ * a non-zero payload length is detected in the link buffer. This allows
+ * ignoring intermediate ACK-only packets.
+ *
+ * @param chppLinuxLinkContext The link state context.
+ */
+void waitForResponse(struct ChppLinuxLinkState &chppLinuxLinkContext);
+
+/**
  * Validates a ChppTestResponse. Since the error field within the
  * ChppAppHeader struct is optional (and not used for common services), this
  * function returns the error field to be checked if desired, depending on the

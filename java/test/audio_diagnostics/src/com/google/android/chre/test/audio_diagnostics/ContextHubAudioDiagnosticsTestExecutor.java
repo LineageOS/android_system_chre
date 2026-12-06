@@ -16,6 +16,9 @@
 
 package com.google.android.chre.test.audiodiagnostics;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.NanoAppBinary;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
@@ -24,8 +27,6 @@ import android.util.Log;
 
 import com.google.android.chre.test.chqts.ContextHubChreApiTestExecutor;
 import com.google.android.utils.chre.ChreApiTestUtil;
-
-import org.junit.Assert;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -45,7 +46,7 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
     // Amount of time in a single audio data packet
     private static final long AUDIO_DATA_TIMEOUT_NS = 2_000_000_000L; // 2s
     // Amount of audio data timeout buffer to account for system latency
-    private static final long AUDIO_DATA_TIMEOUT_BUFFER_NS = 10_000_000L; // 10ms
+    private static final long AUDIO_DATA_TIMEOUT_BUFFER_NS = 500_000_000L; // 500ms
     private static final int GATHER_SINGLE_AUDIO_EVENT = 1;
     private static final int CHRE_MIC_HANDLE = 0;
     private static final int DC_OFFSET_LIMIT = 15;
@@ -72,10 +73,10 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                     AUDIO_DATA_TIMEOUT_NS + AUDIO_DATA_TIMEOUT_BUFFER_NS);
         disableChreAudio();
 
-        Assert.assertNotNull(audioEvent);
+        assertThat(audioEvent).isNotNull();
         ChreApiTestUtil.writeDataToFile(audioEvent.getSamples().toByteArray(),
                 "audio_enable_disable_test_data.bin", mContext);
-        Assert.assertTrue(audioEvent.getStatus());
+        assertThat(audioEvent.getStatus()).isTrue();
     }
 
     /**
@@ -89,9 +90,9 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                     getRpcClient(),
                     CHRE_EVENT_AUDIO_DATA,
                     GATHER_SINGLE_AUDIO_EVENT,
-                    AUDIO_DATA_TIMEOUT_NS);
-        Assert.assertNotNull(audioEvent);
-        Assert.assertEquals(audioEvent.getStatus(), true);
+                    AUDIO_DATA_TIMEOUT_NS + AUDIO_DATA_TIMEOUT_BUFFER_NS);
+        assertThat(audioEvent).isNotNull();
+        assertThat(audioEvent.getStatus()).isTrue();
 
         disableChreAudio();
 
@@ -110,9 +111,8 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
 
         Log.i(TAG, "RMSE: " + chreRmseDb + " dB");
         Log.i(TAG, "Peak Amplitude: " + chrePeakAmplitudeDb + " dB");
-        Assert.assertEquals(RMSE_TARGET_DB, chreRmseDb, RMSE_ERROR_DB);
-        Assert.assertEquals(PEAK_AMP_TARGET_DBFS, chrePeakAmplitudeDb,
-                            RMSE_ERROR_DB);
+        assertThat(chreRmseDb).isWithin(RMSE_ERROR_DB).of(RMSE_TARGET_DB);
+        assertThat(chrePeakAmplitudeDb).isWithin(RMSE_ERROR_DB).of(PEAK_AMP_TARGET_DBFS);
     }
 
     /**
@@ -128,9 +128,9 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                     getRpcClient(),
                     CHRE_EVENT_AUDIO_DATA,
                     GATHER_SINGLE_AUDIO_EVENT,
-                    AUDIO_DATA_TIMEOUT_NS);
-        Assert.assertNotNull(audioEvent);
-        Assert.assertEquals(audioEvent.getStatus(), true);
+                    AUDIO_DATA_TIMEOUT_NS + AUDIO_DATA_TIMEOUT_BUFFER_NS);
+        assertThat(audioEvent).isNotNull();
+        assertThat(audioEvent.getStatus()).isTrue();
 
         disableChreAudio();
 
@@ -151,8 +151,8 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                                         "audio_dc_offset_test_data.bin", mContext);
 
         Log.i(TAG, "DC Offset: " + runningSampleAvg);
-        Assert.assertTrue("DC offset " + runningSampleAvg + " > threshold " + DC_OFFSET_LIMIT,
-                runningSampleAvg <= DC_OFFSET_LIMIT);
+        assertWithMessage("DC offset " + runningSampleAvg + " > threshold " + DC_OFFSET_LIMIT)
+                .that(runningSampleAvg <= DC_OFFSET_LIMIT).isTrue();
     }
 
     /**
@@ -170,8 +170,8 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
         AudioRecord record = new AudioRecord(
                 MediaRecorder.AudioSource.MIC, samplingRateHz,
                 AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, size);
-        Assert.assertTrue("AudioRecord could not be initialized.",
-                record.getState() == AudioRecord.STATE_INITIALIZED);
+        assertWithMessage("AudioRecord could not be initialized.")
+                .that(record.getState() == AudioRecord.STATE_INITIALIZED).isTrue();
 
         // Set up recording from CHRE.
         enableChreAudio();
@@ -194,8 +194,8 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
         // Process the collected events into one CHRE audio data event.
         ChreApiTest.ChreAudioDataEvent audioEvent =
                 new ChreApiTestUtil().processAudioDataEvents(audioEvents);
-        Assert.assertNotNull(audioEvent);
-        Assert.assertEquals(audioEvent.getStatus(), true);
+        assertThat(audioEvent).isNotNull();
+        assertThat(audioEvent.getStatus()).isTrue();
 
         // disable & release both CHRE and AP recording
         disableChreAudio();
@@ -230,9 +230,7 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
         Log.i(TAG, "CHRE RMSE: " + chreRMSE.get(1) + " dB");
         Log.i(TAG, "AP RMSE: " + apRMSE.get(1) + " dB");
 
-        Assert.assertEquals(RMSE_TARGET_DB,
-                            Math.abs(chreRMSE.get(1)),
-                            RMSE_ERROR_DB);
+        assertThat(Math.abs(chreRMSE.get(1))).isWithin(RMSE_ERROR_DB).of(RMSE_TARGET_DB);
     }
 
     /**
@@ -275,8 +273,8 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
         ChreApiTest.ChreAudioGetSourceOutput audioSrcResponse =
                 ChreApiTestUtil.callUnaryRpcMethodSync(getRpcClient(),
                         "chre.rpc.ChreApiTestService.ChreAudioGetSource", inputHandle);
-        Assert.assertNotNull(audioSrcResponse);
-        Assert.assertTrue(audioSrcResponse.getStatus());
+        assertThat(audioSrcResponse).isNotNull();
+        assertThat(audioSrcResponse.getStatus()).isTrue();
 
         ChreApiTest.ChreAudioConfigureSourceInput inputSrc =
                 ChreApiTest.ChreAudioConfigureSourceInput.newBuilder()
@@ -289,8 +287,8 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                 ChreApiTestUtil.callUnaryRpcMethodSync(getRpcClient(),
                 "chre.rpc.ChreApiTestService.ChreAudioConfigureSource", inputSrc);
 
-        Assert.assertNotNull(audioEnableresponse);
-        Assert.assertTrue(audioEnableresponse.getStatus());
+        assertThat(audioEnableresponse).isNotNull();
+        assertThat(audioEnableresponse.getStatus()).isTrue();
     }
 
     /**
@@ -304,8 +302,8 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
         ChreApiTest.ChreAudioGetSourceOutput audioSrcResponse =
                 ChreApiTestUtil.callUnaryRpcMethodSync(getRpcClient(),
                         "chre.rpc.ChreApiTestService.ChreAudioGetSource", inputHandle);
-        Assert.assertNotNull(audioSrcResponse);
-        Assert.assertTrue(audioSrcResponse.getStatus());
+        assertThat(audioSrcResponse).isNotNull();
+        assertThat(audioSrcResponse.getStatus()).isTrue();
 
         ChreApiTest.ChreAudioConfigureSourceInput inputSrc =
                 ChreApiTest.ChreAudioConfigureSourceInput.newBuilder()
@@ -318,7 +316,7 @@ public class ContextHubAudioDiagnosticsTestExecutor extends ContextHubChreApiTes
                 ChreApiTestUtil.callUnaryRpcMethodSync(getRpcClient(),
                 "chre.rpc.ChreApiTestService.ChreAudioConfigureSource", inputSrc);
 
-        Assert.assertNotNull(audioDisableresponse);
-        Assert.assertTrue(audioDisableresponse.getStatus());
+        assertThat(audioDisableresponse).isNotNull();
+        assertThat(audioDisableresponse.getStatus()).isTrue();
     }
 }

@@ -29,8 +29,6 @@ import android.os.ParcelFileDescriptor;
 
 import androidx.test.InstrumentationRegistry;
 
-import org.junit.Assert;
-
 import java.io.BufferedReader;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -63,7 +61,7 @@ public class ChreTestUtil {
         try {
             inputStream = context.getAssets().open(fileName);
         } catch (IOException e) {
-            Assert.fail("Could not find asset " + fileName + ": " + e.toString());
+            assertWithMessage("Could not find asset " + fileName + ": " + e.toString()).fail();
         }
         return inputStream;
     }
@@ -83,7 +81,8 @@ public class ChreTestUtil {
             binary = new byte[stream.available()];
             stream.read(binary);
         } catch (IOException e) {
-            Assert.fail("IOException while reading binary for " + fileName + ": " + e.getMessage());
+            assertWithMessage("IOException while reading binary for " + fileName
+                    + ": " + e.getMessage()).fail();
         }
 
         return new NanoAppBinary(binary);
@@ -104,7 +103,7 @@ public class ChreTestUtil {
         try {
             resp = txn.waitForResponse(TIMEOUT_LOAD_NANOAPP_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException | InterruptedException e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
 
         return resp != null && resp.getResult() == ContextHubTransaction.RESULT_SUCCESS;
@@ -127,14 +126,14 @@ public class ChreTestUtil {
             if (state.getNanoAppId() == nanoAppBinary.getNanoAppId()) {
                 long nanoAppId = nanoAppBinary.getNanoAppId();
                 if (!unloadNanoApp(manager, info, nanoAppId)) {
-                    Assert.fail("Failed to unload existing nanoapp with ID 0x"
-                            + Long.toHexString(nanoAppId) + " before loading a new one.");
+                    assertWithMessage("Failed to unload existing nanoapp with ID 0x"
+                            + Long.toHexString(nanoAppId) + " before loading a new one.").fail();
                 }
                 break;
             }
         }
         if (!loadNanoApp(manager, info, nanoAppBinary)) {
-            Assert.fail("Failed to load nanoapp");
+            assertWithMessage("Failed to load nanoapp").fail();
         }
     }
 
@@ -164,7 +163,7 @@ public class ChreTestUtil {
         try {
             resp = txn.waitForResponse(TIMEOUT_UNLOAD_NANOAPP_SECONDS, TimeUnit.SECONDS);
         } catch (TimeoutException | InterruptedException e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
 
         return resp != null && resp.getResult() == ContextHubTransaction.RESULT_SUCCESS;
@@ -175,7 +174,7 @@ public class ChreTestUtil {
     public static void unloadNanoAppAssertSuccess(
             ContextHubManager manager, ContextHubInfo info, long nanoAppId) {
         if (!unloadNanoApp(manager, info, nanoAppId)) {
-            Assert.fail("Failed to unload nanoapp");
+            assertWithMessage("Failed to unload nanoapp").fail();
         }
     }
 
@@ -192,7 +191,7 @@ public class ChreTestUtil {
         try (InputStream in = new FileInputStream(pfd.getFileDescriptor())) {
             return readFromInputStream(in);
         } catch (Exception e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         } finally {
             closeOrAssert(pfd);
         }
@@ -220,7 +219,7 @@ public class ChreTestUtil {
         try {
             return Integer.parseInt(input);
         } catch (NumberFormatException e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
 
         return -1;
@@ -253,11 +252,33 @@ public class ChreTestUtil {
             response = transaction.waitForResponse(QUERY_NANOAPPS_TIMEOUT_SECONDS,
                     TimeUnit.SECONDS);
         } catch (InterruptedException e) {
-            Assert.fail("InterruptedException while getting query response");
+            assertWithMessage("InterruptedException while getting query response").fail();
         } catch (TimeoutException e) {
-            Assert.fail("TimeoutException while getting query response");
+            assertWithMessage("TimeoutException while getting query response").fail();
         }
         return response.getContents();
+    }
+
+    /**
+     * Asserts that a static nanoapp with the specified ID is currently loaded.
+     *
+     * @param contextHubManager The ContextHubManager to use.
+     * @param contextHubInfo    The ContextHubInfo describing the Context Hub to query.
+     * @param nanoAppId         The ID of the nanoapp to check.
+     */
+    public static void assertNanoAppLoaded(ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo, long nanoAppId) {
+        List<NanoAppState> stateList = queryNanoAppsAssertSuccess(contextHubManager,
+                contextHubInfo);
+        boolean found = false;
+        for (NanoAppState state : stateList) {
+            if (state.getNanoAppId() == nanoAppId) {
+                found = true;
+                break;
+            }
+        }
+        assertWithMessage("Static nanoapp 0x" + Long.toHexString(nanoAppId)
+                + " not found on Context Hub").that(found).isTrue();
     }
 
     /**
@@ -278,7 +299,8 @@ public class ChreTestUtil {
             }
         }
 
-        Assert.fail("Could not query for nanoapp with ID 0x" + Long.toHexString(nanoAppId));
+        assertWithMessage("Could not query for nanoapp with ID 0x" + Long.toHexString(nanoAppId))
+                .fail();
         return -1;
     }
 
@@ -289,7 +311,7 @@ public class ChreTestUtil {
         try {
             closeable.close();
         } catch (Exception e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
     }
 
@@ -315,7 +337,7 @@ public class ChreTestUtil {
     private static void assertTransactionSuccessSync(
             ContextHubTransaction<?> transaction, long timeoutInSeconds) throws AssertionError {
         if (transaction == null) {
-            Assert.fail("ContextHubTransaction cannot be null");
+            assertWithMessage("ContextHubTransaction cannot be null").fail();
         }
 
         String type = ContextHubTransaction.typeToString(transaction.getType(),
@@ -324,13 +346,14 @@ public class ChreTestUtil {
         try {
             response = transaction.waitForResponse(timeoutInSeconds, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
-            Assert.fail("InterruptedException while waiting for " + type + " transaction");
+            assertWithMessage("InterruptedException while waiting for " + type + " transaction")
+                    .fail();
         } catch (TimeoutException e) {
-            Assert.fail("TimeoutException while waiting for " + type + " transaction");
+            assertWithMessage("TimeoutException while waiting for " + type + " transaction").fail();
         }
 
-        Assert.assertTrue(type + " transaction failed with error code " + response.getResult(),
-                response.getResult() == ContextHubTransaction.RESULT_SUCCESS);
+        assertWithMessage(type + " transaction failed with error code " + response.getResult())
+                .that(response.getResult() == ContextHubTransaction.RESULT_SUCCESS).isTrue();
     }
 
     public static void assertLatchCountedDown(CountDownLatch latch, long timeoutThreshold)

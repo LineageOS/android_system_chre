@@ -18,9 +18,10 @@
 #define LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_UNIT_TEST_H_
 
 #include <chre.h>
+#include <gtest/gtest.h>
+
 #include <thread>  // NOLINT
 
-#include <gtest/gtest.h>
 #include "absl/log/log.h"
 #include "absl/synchronization/blocking_counter.h"
 #include "chre/core/event_loop.h"
@@ -48,8 +49,8 @@ namespace contexthub {
 // Initializes nanoapp info and sets up a UniquePtr ready to be loaded
 // into the CHRE system.
 chre::UniquePtr<chre::Nanoapp> InitializeNanoapp(
-    decltype(nanoappStart) *start, decltype(nanoappHandleEvent) *handle_event,
-    decltype(nanoappEnd) *end);
+    decltype(nanoappStart)* start, decltype(nanoappHandleEvent)* handle_event,
+    decltype(nanoappEnd)* end);
 
 // Test fixture that assists in managing the CHRE life cycle.
 class ChreUnitTest : public ::testing::Test {
@@ -65,17 +66,17 @@ class ChreUnitTest : public ::testing::Test {
   void StartChre();
 
   // Load the nanoapp into the system.
-  void LoadNanoapp(chre::UniquePtr<chre::Nanoapp> &&nanoapp);
+  void LoadNanoapp(chre::UniquePtr<chre::Nanoapp>&& nanoapp);
 
   // Terminates the runtime and frees any allocated memory.
   void ShutdownChre();
 
   // Used to dectect if a CHRE API call is done.
   // Usage: EXPECT_CALL(*chre_api_fake_detector_, chreGetTime).times(1)
-  ChreApiDetector *chre_api_fake_detector_;
+  ChreApiDetector* chre_api_fake_detector_;
 
   // Used to dectect if a CHREX API call is done.
-  ChrexApiDetector *chrex_api_fake_detector_;
+  ChrexApiDetector* chrex_api_fake_detector_;
 };
 
 // The name for the to-be-generated CHRE test subclass.
@@ -103,13 +104,11 @@ class ChreUnitTest : public ::testing::Test {
 // valid context, which is why we run NanoappTest in them.
 #define NANOAPP_TEST_FUNCTIONS_(test_case_name, test_name)                    \
                                                                               \
-  bool nanoapp_start##test_name() {                                           \
-    return true;                                                              \
-  }                                                                           \
+  bool nanoapp_start##test_name() { return true; }                            \
   void nanoapp_end##test_name() {}                                            \
   void nanoapp_handle_event##test_name(uint32_t /* sender_instance_id */,     \
                                        uint16_t evt_type,                     \
-                                       const void * /* evt_data */) {         \
+                                       const void* /* evt_data */) {          \
     if (evt_type !=                                                           \
         lbs::contexthub::ChreUnitTest::kStartNanoappTestEventType) {          \
       LOG(ERROR)                                                              \
@@ -132,7 +131,7 @@ class ChreUnitTest : public ::testing::Test {
         &chre::EventLoopManagerSingleton::get()->getEventLoop());             \
     chre::EventLoopManagerSingleton::get()->getEventLoop().startNanoapp(      \
         std::move(nanoapp));                                                  \
-    chre::EventLoopManagerSingleton::get()->getEventLoop().postEventOrDie(    \
+    chre::EventLoopManagerSingleton::get()->postEventOrDie(                   \
         lbs::contexthub::ChreUnitTest::kStartNanoappTestEventType, nullptr,   \
         chre::freeEventDataCallback, 1);                                      \
     chre::EventLoopManagerSingleton::get()->getEventLoop().run();             \

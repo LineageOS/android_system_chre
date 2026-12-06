@@ -20,11 +20,13 @@
 #include <deque>
 #include <vector>
 
+#include "chre/util/dynamic_vector.h"
 #include "chre/util/enum.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre/util/non_copyable.h"
 #include "gtest/gtest.h"
 
+using ::chre::DynamicVector;
 using ::chre::NestedDataPtr;
 using ::chre::SegmentedQueue;
 using ::std::deque;
@@ -754,4 +756,53 @@ TEST(SegmentedQueue, PseudoRandomStressTest) {
                 referenceDeque[idx].getValue());
     }
   }
+}
+
+TEST(SegmentedQueue, RemoveMatchedSubset) {
+  SegmentedQueue<int, 2> q(5);
+  q.push(1);
+  q.push(2);
+  q.push(3);
+  q.push(4);
+  q.push(5);
+
+  auto matchEven = [](const int &element, void * /*data*/) -> bool {
+    return element % 2 == 0;
+  };
+
+  DynamicVector<int> removed;
+  EXPECT_TRUE(q.removeMatched(matchEven, nullptr, &removed));
+  EXPECT_EQ(removed.size(), 2);
+  EXPECT_EQ(removed[0], 2);
+  EXPECT_EQ(removed[1], 4);
+
+  EXPECT_EQ(q.size(), 3);
+  EXPECT_EQ(q[0], 1);
+  EXPECT_EQ(q[1], 3);
+  EXPECT_EQ(q[2], 5);
+}
+
+TEST(SegmentedQueue, RemoveMatchedAllToEmpty) {
+  SegmentedQueue<int, 2> q(5);
+  q.push(1);
+  q.push(2);
+  q.push(3);
+
+  auto matchAll = [](const int & /*element*/, void * /*data*/) -> bool {
+    return true;
+  };
+
+  DynamicVector<int> removedAll;
+  EXPECT_TRUE(q.removeMatched(matchAll, nullptr, &removedAll));
+  EXPECT_EQ(removedAll.size(), 3);
+  EXPECT_EQ(removedAll[0], 1);
+  EXPECT_EQ(removedAll[1], 2);
+  EXPECT_EQ(removedAll[2], 3);
+
+  EXPECT_EQ(q.size(), 0);
+  EXPECT_TRUE(q.empty());
+
+  EXPECT_TRUE(q.push(6));
+  EXPECT_EQ(q.size(), 1);
+  EXPECT_EQ(q[0], 6);
 }

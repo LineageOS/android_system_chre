@@ -21,8 +21,8 @@
 #include "chre/platform/shared/nanoapp_loader.h"
 #include "chre/util/unique_ptr.h"
 
-void *dlopenbuf(void *elfBinary, bool mapIntoTcm) {
-  return chre::NanoappLoader::create(elfBinary, mapIntoTcm);
+void *dlopenbuf(void *elfBinary, size_t elfLen, bool mapIntoTcm) {
+  return chre::NanoappLoader::create(elfBinary, elfLen, mapIntoTcm);
 }
 
 void *dlsym(void *handle, const char *symbol) {
@@ -54,6 +54,24 @@ int dlclose(void *handle) {
   }
 
   return rv;
+}
+
+int dlinit(void *handle) {
+  int rv = -1;
+  if (handle != nullptr) {
+    auto *loader = reinterpret_cast<chre::NanoappLoader *>(handle);
+    if (loader->callInitArray()) {
+      rv = 0;
+    }
+  }
+  return rv;
+}
+
+void dlclosebinary(void *handle) {
+  if (handle != nullptr) {
+    auto *loader = reinterpret_cast<chre::NanoappLoader *>(handle);
+    loader->clearBinaryPointersAndSizes();
+  }
 }
 
 const char *dlerror() {

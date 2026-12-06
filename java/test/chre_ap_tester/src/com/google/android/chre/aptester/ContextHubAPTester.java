@@ -110,8 +110,7 @@ public class ContextHubAPTester extends Activity {
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
                 this,
                 android.R.layout.simple_spinner_item,
-                nanoappFiles
-        );
+                nanoappFiles);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         mNanoappSpinner.setAdapter(adapter);
     }

@@ -160,14 +160,15 @@ chreBleSocketSend(uint64_t socketId, const void *data, uint16_t length,
     LOGE("Nanoapp 0x%" PRIx64 " does not have CHRE_PERMS_BLE permission",
          nanoapp->getAppId());
     if (freeCallback != nullptr) {
-      chre::BleSocketManager::freeSocketPacket(
-          nanoapp->getAppId(), const_cast<void *>(data), length, freeCallback);
+      chre::BleSocketManager::freeSocketPacket(nanoapp->getInstanceId(),
+                                               const_cast<void *>(data), length,
+                                               freeCallback);
     }
     return CHRE_BLE_SOCKET_SEND_STATUS_FAILURE;
   }
   return EventLoopManagerSingleton::get()
       ->getBleSocketManager()
-      .sendBleSocketPacket(nanoapp->getAppId(), socketId, data, length,
+      .sendBleSocketPacket(nanoapp->getInstanceId(), socketId, data, length,
                            freeCallback);
 #else
   UNUSED_VAR(socketId);

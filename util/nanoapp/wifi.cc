@@ -65,6 +65,7 @@ void logChreWifiResult(const chreWifiScanResult &result, bool logSsidOnly) {
     LOGI("  center frequency secondary: %" PRIu32, result.centerFreqSecondary);
     LOGI("  channel width: %" PRIu8, result.channelWidth);
     LOGI("  security mode: %" PRIx8, result.securityMode);
+    LOGI("  venue info: %" PRIx16, result.venueInfo);
   }
 }
 

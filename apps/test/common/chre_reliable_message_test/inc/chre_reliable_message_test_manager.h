@@ -19,6 +19,7 @@
 
 #include <cstdint>
 
+#include "chre/util/fixed_string_builder.h"
 #include "chre/util/singleton.h"
 #include "chre_api/chre.h"
 #include "chre_reliable_message_test.nanopb.h"
@@ -44,7 +45,8 @@ class Manager {
  private:
   // Completes the test by sending the result back to the host.
   // The msg is sent to the host as the error value.
-  void completeTest(bool success, const char *msg = "");
+  void completeTest(bool success, const char *msg = nullptr);
+  void completeTest(bool success, const FixedStringBuilder<64> &errorMessage);
 
   // Sends messages to the host.
   bool sendMessages(

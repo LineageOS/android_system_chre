@@ -32,15 +32,19 @@ namespace lbs::contexthub::testing {
 bool openSensor(const struct chrePalSystemApi* /*systemApi*/,
                 const struct chrePalSensorCallbacks* callbacks) {
   // we always use our own systemApi.
-  Simulator::GetInstance()->sensor_callbacks_ = callbacks;
+  auto sim = Simulator::GetInstance();
+  sim->setSensorCallbacks(callbacks);
+
   return true;
 }
 
-void closeSensor() { Simulator::GetInstance()->sensor_callbacks_ = nullptr; }
+void closeSensor() {
+  auto sim = Simulator::GetInstance();
+  sim->setSensorCallbacks(nullptr);
+}
 
 bool getSensors(const chreSensorInfo** sensors, uint32_t* arraySize) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeGetSensors);
 
@@ -60,7 +64,6 @@ bool configureSensor(uint32_t sensorInfoIndex,
                      enum chreSensorConfigureMode mode, uint64_t intervalNs,
                      uint64_t latencyNs) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeConfigureSensor);
 
@@ -97,7 +100,7 @@ bool configureSensor(uint32_t sensorInfoIndex,
   sim->sampling_status_container_.reset(
       sim->data_source_->GetSamplingStatusUpdate(
           sim->GetCurrentTime(), sensorInfoIndex, intervalNs, latencyNs));
-  sim->sensor_callbacks_->samplingStatusUpdateCallback(
+  sim->getSensorCallbacks()->samplingStatusUpdateCallback(
       sensorInfoIndex, sim->sampling_status_container_->GetUnsafe());
   sim->RequestNewDataLocked(
       kSensor, DataRequestParams{
@@ -110,53 +113,7 @@ bool configureSensor(uint32_t sensorInfoIndex,
 }
 
 bool flushSensor(uint32_t sensorInfoIndex, uint32_t* flushRequestId) {
-  auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
-  sim->AddNanoappPlatformRequest(sim->current_time_.load(),
-                                 kRequestTypeFlushSensor);
-
-  sim->current_flush_id_++;
-  *flushRequestId = sim->current_flush_id_;
-  auto to_return = sim->temp_sensor_container_[sensorInfoIndex].get();
-  auto curr_time = sim->current_time_.load();
-
-  // change next_expected_delivery so that the planned delivery is invalidated.
-  sim->sensor_data_to_control_[sensorInfoIndex].next_expected_delivery =
-      curr_time;
-
-  if (to_return == nullptr || to_return->header.readingCount == 0) {
-    sim->sensor_callbacks_->flushCompleteCallback(
-        sensorInfoIndex, *flushRequestId, CHRE_ERROR_NONE);
-    if (to_return != nullptr) {
-      sim->queue_.emplace(ScheduledData{
-          .delivery_time_ns = curr_time,
-          .type = kSensor,
-          .sensor_index = sensorInfoIndex,
-      });
-    }
-  } else {
-    auto so_far_time = to_return->header.baseTimestamp;
-    size_t i = 0;
-    for (; i < to_return->sample_data.size(); i++) {
-      std::visit(
-          [&so_far_time](auto const& e) { so_far_time += e.timestampDelta; },
-          to_return->sample_data[i]);
-      if (so_far_time > curr_time) break;
-    }
-
-    // data is valid up to i-1, remove data from [i, size)
-    to_return->sample_data.erase(to_return->sample_data.begin() + i,
-                                 to_return->sample_data.end());
-    to_return->header.readingCount = to_return->sample_data.size();
-    sim->queue_.emplace(ScheduledData{
-        .delivery_time_ns = curr_time,
-        .type = kSensor,
-        .sensor_index = sensorInfoIndex,
-    });
-    sim->sensor_data_to_control_[sensorInfoIndex].with_flush_id =
-        *flushRequestId;
-  }
-  return true;
+  return Simulator::GetInstance()->flushSensor(sensorInfoIndex, flushRequestId);
 }
 
 void* GetLastBiasEvent(const Simulator& sim, uint32_t idx, uint64_t t_ns) {
@@ -179,7 +136,6 @@ void* GetLastBiasEvent(const Simulator& sim, uint32_t idx, uint64_t t_ns) {
 bool configureBiasEventsSensor(uint32_t sensorInfoIndex, bool enable,
                                uint64_t /*latencyNs*/) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeConfigureBiasEventsSensor);
 
@@ -212,7 +168,7 @@ bool configureBiasEventsSensor(uint32_t sensorInfoIndex, bool enable,
   auto last_bias =
       GetLastBiasEvent(*sim, sensorInfoIndex, sim->current_time_.load());
   if (last_bias != nullptr)
-    sim->sensor_callbacks_->biasEventCallback(sensorInfoIndex, last_bias);
+    sim->getSensorCallbacks()->biasEventCallback(sensorInfoIndex, last_bias);
 
   return true;
 }
@@ -220,7 +176,6 @@ bool configureBiasEventsSensor(uint32_t sensorInfoIndex, bool enable,
 bool getThreeAxisBiasSensor(uint32_t sensorInfoIndex,
                             struct chreSensorThreeAxisData* bias) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeGetThreeAxisBiasSensor);
 
@@ -239,7 +194,7 @@ void releaseSensorDataEventSensor(void* /* data */) {
 
 void releaseSamplingStatusEventSensor(chreSensorSamplingStatus* status) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
 
   if (sim->sampling_status_container_->GetUnsafe() == status)
     sim->sampling_status_container_.reset();
@@ -252,7 +207,7 @@ void releaseBiasEventSensor(void* /* bias */) {}
 const struct chrePalSensorApi* chrePalSensorGetApi(
     uint32_t requestedApiVersion) {
   auto sim = lbs::contexthub::testing::Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (sim->chre_pal_gnss_api_) return sim->chre_pal_sensor_api_.get();
 
   sim->chre_pal_sensor_api_ =

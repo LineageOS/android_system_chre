@@ -2,6 +2,7 @@
 
 #include <inttypes.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -14,6 +15,7 @@
 #include "location/lbs/contexthub/nanoapps/nearby/proto/nearby_extension.nanopb.h"
 #include "location/lbs/contexthub/nanoapps/nearby/tracker_storage.h"
 #include "third_party/contexthub/chre/util/include/chre/util/dynamic_vector.h"
+#include "third_party/contexthub/chre/util/include/chre/util/macros.h"
 #include "third_party/contexthub/chre/util/include/chre/util/nanoapp/log.h"
 #include "third_party/nanopb/pb.h"
 #include "third_party/nanopb/pb_encode.h"
@@ -63,7 +65,12 @@ void TrackerFilter::Update(
   batch_config_.max_tracker_count = filter_config.max_tracker_count;
   batch_config_.notify_threshold_tracker_count =
       filter_config.notify_threshold_tracker_count;
-  batch_config_.max_history_count = filter_config.max_history_count;
+  // nanopb TrackerReport.historian is FT_STATIC max_count:30; clamp so that
+  // TrackerStorage never accumulates more entries than EncodeTrackerReport can
+  // serialize into the stack-local filter_result.historian[30] array.
+  batch_config_.max_history_count = std::min<uint32_t>(
+      filter_config.max_history_count,
+      ARRAY_SIZE(nearby_extension_TrackerReport{}.historian));
   batch_config_.lost_timeout_ms = filter_config.lost_timeout_ms;
   batch_config_.opportunistic_flush_threshold_time_ms =
       filter_config.opportunistic_flush_threshold_time_ms;
@@ -152,6 +159,10 @@ bool TrackerFilter::EncodeTrackerReport(TrackerReport& tracker_report,
   }
   size_t idx = 0;
   for (const auto& history : tracker_report.historian) {
+    if (idx >= ARRAY_SIZE(filter_result.historian)) {
+      LOGW("Truncating tracker historian at %zu entries", idx);
+      break;
+    }
     nearby_extension_TrackerHistory& history_proto =
         filter_result.historian[idx];
     history_proto.has_found_count = true;

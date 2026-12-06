@@ -1173,6 +1173,10 @@ int main(int argc, char *argv[]) {
       createRequestMessage(commandEnum, fbb, args);
       success = sendMessageToNanoapp(client, callbacks, fbb, getId(args),
                                      messageTypeMap[cmd]);
+      if (success && commandEnum == Command::kSensor) {
+        LOGI("Sleeping for 30 seconds to keep connection alive...");
+        std::this_thread::sleep_for(std::chrono::seconds(30));
+      }
     }
   }
 

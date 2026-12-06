@@ -147,6 +147,10 @@ typename std::remove_extent<T>::type *memoryAllocArray(size_t count) {
   static_assert(alignof(T) <= alignof(std::max_align_t),
                 "Additional alignment in memoryAllocArray isn't supported");
   using BaseType = typename std::remove_extent<T>::type;
+  if (count > SIZE_MAX / sizeof(BaseType)) {
+    return nullptr;
+  }
+
   auto *ptr = static_cast<BaseType *>(memoryAlloc(count * sizeof(BaseType)));
   if (ptr != nullptr) {
     new (ptr) BaseType[count];

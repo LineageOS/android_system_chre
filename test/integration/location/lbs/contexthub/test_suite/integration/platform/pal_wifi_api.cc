@@ -28,15 +28,17 @@
 
 namespace lbs::contexthub::testing {
 
-bool openWifi(const struct chrePalSystemApi * /* systemApi */,
-              const struct chrePalWifiCallbacks *callbacks) {
+bool openWifi(const struct chrePalSystemApi* /* systemApi */,
+              const struct chrePalWifiCallbacks* callbacks) {
   // we always use our own systemApi.
-  Simulator::GetInstance()->wifi_callbacks_ = callbacks;
+  auto sim = Simulator::GetInstance();
+  sim->setWifiCallbacks(callbacks);
   return true;
 }
 
 void closeWifi() {
-  Simulator::GetInstance()->wifi_callbacks_ = nullptr;
+  auto sim = Simulator::GetInstance();
+  sim->setWifiCallbacks(nullptr);
 }
 
 uint32_t getCapabilitiesWifi() {
@@ -67,17 +69,16 @@ bool configureScanMonitor(bool enable) {
   } else {
     sim->data_to_control_[kWifiScan].passive_enabled = enable;
   }
-  sim->wifi_callbacks_->scanMonitorStatusChangeCallback(enable,
-                                                        CHRE_ERROR_NONE);
+  sim->getWifiCallbacks()->scanMonitorStatusChangeCallback(enable,
+                                                           CHRE_ERROR_NONE);
   return true;
 }
 
-bool requestScan(const struct chreWifiScanParams *params) {
+bool requestScan(const struct chreWifiScanParams* params) {
   // instead of immediately returning the data, comply with queue structure and
   // add the request into the queue at the current time.
   // This allows all of the master logic to be contained in one location.
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeRequestScanWifi);
 
@@ -103,7 +104,7 @@ bool requestScan(const struct chreWifiScanParams *params) {
 
   auto copied_params = new SafeChreWifiScanParams(params);
   sim->wifi_scan_params_.reset(copied_params);
-  sim->wifi_callbacks_->scanResponseCallback(true, 0);
+  sim->getWifiCallbacks()->scanResponseCallback(true, 0);
 
   sim->RequestNewDataLocked(
       kWifiScan, DataRequestParams{.wifi_scan_params = copied_params});
@@ -111,19 +112,18 @@ bool requestScan(const struct chreWifiScanParams *params) {
   return true;
 }
 
-void releaseScanEvent(struct chreWifiScanEvent *event) {
+void releaseScanEvent(struct chreWifiScanEvent* event) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (event == sim->wifi_scan_event_container_.get())
     sim->wifi_scan_event_container_.reset();
 }
 
-bool requestRanging(const struct chreWifiRangingParams *params) {
+bool requestRanging(const struct chreWifiRangingParams* params) {
   // instead of immediately returning the data, comply with queue structure and
   // add the request into the queue at the current time.
   // This allows all of the master logic to be contained in one location.
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeRequestRangingWifi);
 
@@ -150,18 +150,18 @@ bool requestRanging(const struct chreWifiRangingParams *params) {
   return true;
 }
 
-void releaseRangingEvent(struct chreWifiRangingEvent *event) {
+void releaseRangingEvent(struct chreWifiRangingEvent* event) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (event == sim->wifi_ranging_event_container_.get())
     sim->wifi_ranging_event_container_.reset();
 }
 
 }  // namespace lbs::contexthub::testing
 
-const struct chrePalWifiApi *chrePalWifiGetApi(uint32_t requestedApiVersion) {
+const struct chrePalWifiApi* chrePalWifiGetApi(uint32_t requestedApiVersion) {
   auto sim = lbs::contexthub::testing::Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (sim->chre_pal_wifi_api_) return sim->chre_pal_wifi_api_.get();
 
   sim->chre_pal_wifi_api_ = std::make_unique<chrePalWifiApi>(chrePalWifiApi{

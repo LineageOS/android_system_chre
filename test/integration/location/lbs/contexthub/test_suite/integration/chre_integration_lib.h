@@ -17,10 +17,12 @@
 #ifndef LOCATION_LBS_CONTEXTHUB_TEST_SUITE_INTEGRATION_CHRE_INTEGRATION_LIB_H_
 #define LOCATION_LBS_CONTEXTHUB_TEST_SUITE_INTEGRATION_CHRE_INTEGRATION_LIB_H_
 
+#include <gtest/gtest.h>
+
 #include <string>
 
-#include <gtest/gtest.h>
 #include "absl/flags/declare.h"
+#include "absl/flags/flag.h"
 #include "location/lbs/contexthub/test_suite/integration/data_feed/data_feed_base.h"
 #include "location/lbs/contexthub/test_suite/integration/platform/simulator.h"
 

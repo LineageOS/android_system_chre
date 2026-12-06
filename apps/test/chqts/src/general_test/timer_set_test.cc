@@ -141,6 +141,7 @@ TimerSetTest::TimerSetTest()
 
 void TimerSetTest::setUp(uint32_t messageSize, const void * /* message */) {
   mInMethod = true;
+  mFinishedBitmask = 0;
 
   if (messageSize != 0) {
     EXPECT_FAIL_RETURN("TimerSet message expects 0 additional bytes, got ",

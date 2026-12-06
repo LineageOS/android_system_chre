@@ -15,6 +15,10 @@
  */
 
 #include "chre/core/event_loop_manager.h"
+#include "chre/core/wakeup_reason.h"
+#include "chre/core/wakeup_stats_manager.h"
+#include "chre/platform/context.h"
+#include "chre/platform/log.h"
 #include "chre/platform/shared/memory.h"
 #include "chre/util/macros.h"
 #include "chre_api/chre/common.h"
@@ -26,12 +30,16 @@
 #include <cstdio>
 #include <cstring>
 
+using ::chre::EventLoop;
 using ::chre::EventLoopManager;
 using ::chre::EventLoopManagerSingleton;
 using ::chre::forceDramAccess;
+using ::chre::getCurrentEventLoop;
 using ::chre::GlobalApiLockGuard;
 using ::chre::MultiThreadingApiMutex;
 using ::chre::Nanoapp;
+using ::chre::WakeupReason;
+using ::chre::WakeupStatsManager;
 
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 namespace {
@@ -125,6 +133,18 @@ DLL_EXPORT bool chreMsgPublishServices(
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
   chreMsgPreApiCall();
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  if (!nanoapp->isInNanoappStart()) {
+    LOGE("chreMsgPublishServices must be called from nanoappStart");
+    return false;
+  }
+  if (eventLoop->currentNanoappIsStopping()) {
+    LOGW("Rejecting service publish from app instance %" PRIu16
+         " because it's stopping",
+         nanoapp->getInstanceId());
+    return false;
+  }
   GlobalApiLockGuard lock;
   return EventLoopManagerSingleton::get()
       ->getChreMessageHubManager()
@@ -141,6 +161,14 @@ DLL_EXPORT bool chreMsgSessionOpenAsync(uint64_t hubId, uint64_t endpointId,
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
   chreMsgPreApiCall();
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  if (eventLoop->currentNanoappIsStopping()) {
+    LOGW("Rejecting session open from app instance %" PRIu16
+         " because it's stopping",
+         nanoapp->getInstanceId());
+    return false;
+  }
   GlobalApiLockGuard lock;
   return EventLoopManagerSingleton::get()
       ->getChreMessageHubManager()
@@ -174,19 +202,49 @@ DLL_EXPORT bool chreMsgSend(void *message, size_t messageSize,
                             chreMessageFreeFunction *freeCallback) {
 #ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
   bool success = false;
+  bool asyncFreeScheduled = false;
   chreMsgPreApiCall();
   {
     // Note that we place the GlobalApiLockGuard here to avoid holding
     // the lock when freeCallback is invoked.
     Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
-    GlobalApiLockGuard lock;
-    success =
-        EventLoopManagerSingleton::get()
-            ->getChreMessageHubManager()
-            .sendMessage(message, messageSize, messageType, sessionId,
-                         messagePermissions, freeCallback, nanoapp->getAppId());
+    EventLoop *eventLoop = getCurrentEventLoop();
+    CHRE_ASSERT(eventLoop != nullptr);
+    if (eventLoop->currentNanoappIsStopping()) {
+      LOGW("Rejecting message from app instance %" PRIu16
+           " because it's stopping",
+           nanoapp->getInstanceId());
+    } else {
+      GlobalApiLockGuard lock;
+      WakeupStatsManager &wakeupStatsManager =
+          EventLoopManagerSingleton::get()->getWakeupStatsManager();
+      bool wokeHost = false;
+
+      struct chreMsgSessionInfo sessionInfo;
+      struct chreMsgEndpointInfo endpointInfo;
+      auto &messageHubManager =
+          EventLoopManagerSingleton::get()->getChreMessageHubManager();
+      if (messageHubManager.getSessionInfo(nanoapp->getAppId(), sessionId,
+                                           sessionInfo) &&
+          messageHubManager.getEndpointInfo(
+              sessionInfo.hubId, sessionInfo.endpointId, endpointInfo)) {
+        if (endpointInfo.type == CHRE_MSG_ENDPOINT_TYPE_HOST_FRAMEWORK ||
+            endpointInfo.type == CHRE_MSG_ENDPOINT_TYPE_HOST_APP ||
+            endpointInfo.type == CHRE_MSG_ENDPOINT_TYPE_HOST_NATIVE) {
+          wokeHost = wakeupStatsManager.willWakeupHost();
+        }
+      }
+
+      success = messageHubManager.sendMessage(
+          message, messageSize, messageType, sessionId, messagePermissions,
+          freeCallback, nanoapp->getAppId(), asyncFreeScheduled);
+
+      if (success && wokeHost) {
+        wakeupStatsManager.blameWakeup(nanoapp, WakeupReason::NANOAPP_MESSAGE);
+      }
+    }
   }
-  if (!success && freeCallback != nullptr) {
+  if (!asyncFreeScheduled && freeCallback != nullptr) {
     freeCallback(message, messageSize);
   }
   return success;

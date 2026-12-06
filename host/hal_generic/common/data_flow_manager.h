@@ -21,7 +21,6 @@
 #include <functional>
 #include <map>
 #include <memory>
-#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <variant>
@@ -148,6 +147,19 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   addOffloadSink(const DataFlowSinkRegistrationParams &params) EXCLUDES(mLock);
 
   /**
+   * Updates the metadata offset for an offload sink on a data flow.
+   *
+   * @param dataFlowId The ID of the data flow.
+   * @param sink The sink endpoint of the data flow.
+   * @param metadataOffsetBytes The offset of the sink metadata in its shared data region.
+   * @return pw::OkStatus() on success, otherwise:
+   *   - pw::Status::NotFound() if the data flow or sink is not found.
+   */
+  virtual pw::Status updateOffloadSinkMetadataOffset(
+      DataFlowId dataFlowId, EndpointId sink, uint32_t metadataOffsetBytes)
+      EXCLUDES(mLock);
+
+  /**
    * Initializes the state for a host sink on a data flow.
    *
    * If the data flow hasn't previously been shared with a host endpoint,
@@ -240,6 +252,19 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   virtual pw::Result<std::vector<PrunedEndpointDataFlowEntry>> pruneEndpoint(
       EndpointId endpointId) EXCLUDES(mLock);
 
+  // Location info for a sink's metadata region and offset.
+  struct SinkMetadataLocation {
+    int32_t regionId = 0;
+    uint32_t metadataOffsetBytes = 0;
+  };
+
+  /**
+   * Dumps debug state for all active data flows to the provided file descriptor.
+   *
+   * @param fd File descriptor to write debug information into.
+   */
+  void dump(int fd) EXCLUDES(mLock);
+
  protected:
   // Data associated with a host hub.
   struct HostHubData {
@@ -251,7 +276,7 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   struct DataFlow {
     DataFlowInfo info;
     EndpointId source;
-    std::set<EndpointId> sinks;
+    std::map<EndpointId, SinkMetadataLocation> sinks;
     DataFlowId id;
     bool isHostSource;
 
@@ -345,6 +370,10 @@ class DataFlowManager : protected DataFlowEpollWaiter::Callback {
   // Looks up a data flow associated with an endpoint for callback handling.
   pw::Result<std::pair<DataFlow *, Endpoint *>> lookupDataFlowAndEndpointLocked(
       DataFlowId dataFlowId, EndpointId endpointId) REQUIRES(mLock);
+
+  // Alerts a single host endpoint for a data flow.
+  pw::Status alertHostEndpointLocked(EndpointId endpointId, DataFlowId dataFlowId,
+                                     bool isWaking) REQUIRES(mLock);
 
   // Looks up an endpoint in the map. Fatal if not found.
   EndpointMap::iterator getEndpointLocked(EndpointId endpointId)

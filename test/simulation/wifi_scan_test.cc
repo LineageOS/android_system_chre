@@ -39,6 +39,7 @@ class WifiScanTestMultiThread : public MultiThreadTestBase {};
 using namespace std::chrono_literals;
 
 CREATE_CHRE_TEST_EVENT(SCAN_REQUEST, 20);
+CREATE_CHRE_TEST_EVENT(CONFIGURE_SCAN_MONITOR_REQUEST, 21);
 
 struct WifiAsyncData {
   const uint32_t *cookie;
@@ -137,6 +138,49 @@ class WifiScanTestNanoapp : public TestNanoapp {
   static constexpr uint8_t kMaxPendingCookie = 10;
   uint32_t mCookies[kMaxPendingCookie];
   uint8_t mNextFreeCookieIndex = 0;
+};
+
+class WifiScanMonitorTestNanoapp : public TestNanoapp {
+ public:
+  explicit WifiScanMonitorTestNanoapp(TestNanoappInfo info = {})
+      : TestNanoapp(setPerms(info)) {}
+
+  void handleEvent(uint32_t, uint16_t eventType,
+                   const void *eventData) override {
+    switch (eventType) {
+      case CHRE_EVENT_WIFI_ASYNC_RESULT: {
+        auto *event = static_cast<const chreAsyncResult *>(eventData);
+        if (event->requestType ==
+            CHRE_WIFI_REQUEST_TYPE_CONFIGURE_SCAN_MONITOR) {
+          TestEventQueueSingleton::get()->pushEvent(
+              CHRE_EVENT_WIFI_ASYNC_RESULT, *event);
+        }
+        break;
+      }
+
+      case CHRE_EVENT_TEST_EVENT: {
+        auto event = static_cast<const TestEvent *>(eventData);
+        switch (event->type) {
+          case CONFIGURE_SCAN_MONITOR_REQUEST: {
+            bool enable = *static_cast<const bool *>(event->data);
+            bool success =
+                chreWifiConfigureScanMonitorAsync(enable, &mCookie);
+            TestEventQueueSingleton::get()->pushEvent(
+                CONFIGURE_SCAN_MONITOR_REQUEST, success);
+            break;
+          }
+        }
+        break;
+      }
+    }
+  }
+
+ protected:
+  static TestNanoappInfo setPerms(TestNanoappInfo info) {
+    info.perms |= NanoappPermissions::CHRE_PERMS_WIFI;
+    return info;
+  }
+  uint32_t mCookie = 123;
 };
 
 void doWifiScanBasicSettingTest(TestBase *test,
@@ -750,6 +794,45 @@ TEST_F(WifiScanRequestQueueTestMultiThread,
   doWifiScanActiveScanFromDistinctNanoappsTest(
       this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL,
       NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+TEST_F(WifiScanTestMultiThread,
+       WifiScanMonitoringDisabledOnUnloadAndCanBeReEnabled) {
+  // This test verifies that when a nanoapp that has enabled scan monitoring
+  // is unloaded, its request is properly cleaned up, and scan monitoring
+  // can be re-enabled by another nanoapp later. This covers the code path
+  // where WifiRequestManager::updateNanoappScanMonitoringList is called for
+  // an unloaded nanoapp.
+  uint64_t appId = loadNanoapp(MakeUnique<WifiScanMonitorTestNanoapp>());
+
+  // Enable scan monitoring.
+  sendEventToNanoapp(appId, CONFIGURE_SCAN_MONITOR_REQUEST, /* enable= */ true);
+
+  bool success;
+  waitForEvent(CONFIGURE_SCAN_MONITOR_REQUEST, &success);
+  EXPECT_TRUE(success);
+
+  chreAsyncResult asyncData;
+  waitForEvent(CHRE_EVENT_WIFI_ASYNC_RESULT, &asyncData);
+  EXPECT_TRUE(asyncData.success);
+  EXPECT_EQ(asyncData.errorCode, CHRE_ERROR_NONE);
+
+  // Unload the nanoapp. This should trigger disabling of scan monitoring for
+  // this nanoapp.
+  unloadNanoapp(appId);
+
+  // Load a new nanoapp and re-enable scan monitoring to ensure the state is
+  // clean.
+  uint64_t appId2 = loadNanoapp(MakeUnique<WifiScanMonitorTestNanoapp>());
+  sendEventToNanoapp(appId2, CONFIGURE_SCAN_MONITOR_REQUEST, /* enable= */ true);
+  waitForEvent(CONFIGURE_SCAN_MONITOR_REQUEST, &success);
+  EXPECT_TRUE(success);
+
+  waitForEvent(CHRE_EVENT_WIFI_ASYNC_RESULT, &asyncData);
+  EXPECT_TRUE(asyncData.success);
+  EXPECT_EQ(asyncData.errorCode, CHRE_ERROR_NONE);
+
+  unloadNanoapp(appId2);
 }
 
 }  // namespace

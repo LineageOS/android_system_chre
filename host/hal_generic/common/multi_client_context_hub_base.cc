@@ -201,7 +201,7 @@ ScopedAStatus MultiClientContextHubBase::loadNanoapp(
   if (!isValidContextHubId(contextHubId)) {
     return ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
   }
-  LOGD("Loading nanoapp 0x%" PRIx64 ", transaction id=%" PRIi32,
+  LOGD("Loading nanoapp 0x%" PRIx64 ", transaction ID=%" PRIi32,
        appBinary.nanoappId, transactionId);
   uint32_t targetApiVersion = (appBinary.targetChreApiMajorVersion << 24) |
                               (appBinary.targetChreApiMinorVersion << 16);
@@ -506,7 +506,7 @@ ScopedAStatus MultiClientContextHubBase::onHostEndpointDisconnected(
     isSuccessful = mConnection->sendMessage(builder);
   }
   if (!isSuccessful) {
-    LOGW("Unable to remove host endpoint id %" PRIu16, in_hostEndpointId);
+    LOGW("Unable to remove host endpoint ID %" PRIu16, in_hostEndpointId);
   }
   return ScopedAStatus::ok();
 }
@@ -599,20 +599,20 @@ bool MultiClientContextHubBase::enableTestModeLocked(
   }
 
   // Unload each nanoapp.
-  // mTestModeNanoapps tracks nanoapps that are actually unloaded. Removing an
-  // element from std::vector is O(n) but such a removal should rarely happen.
   LOGD("Trying to unload %" PRIu64 " nanoapps to enable test mode",
        mTestModeNanoapps->size());
-  for (auto iter = mTestModeNanoapps->begin();
-       iter != mTestModeNanoapps->end();) {
-    auto appId = static_cast<int64_t>(*iter);
+
+  uint32_t failedCount = 0;
+  std::vector<uint64_t> appsToUnload = *mTestModeNanoapps;
+  for (uint64_t appIdUint : appsToUnload) {
+    auto appId = static_cast<int64_t>(appIdUint);
 
     // Send a request to unload a nanoapp.
     if (!unloadNanoapp(kDefaultHubId, appId, kTestModeTransactionId).isOk()) {
       LOGW("Failed to request to unload nanoapp 0x%" PRIx64
            " to enable test mode",
            appId);
-      iter = mTestModeNanoapps->erase(iter);
+      failedCount++;
       continue;
     }
 
@@ -623,17 +623,17 @@ bool MultiClientContextHubBase::enableTestModeLocked(
     });
     bool success =
         mTestModeSyncUnloadResult.has_value() && *mTestModeSyncUnloadResult;
-    if (success) {
-      iter++;
-    } else {
+    if (!success) {
       LOGW("Failed to unload nanoapp 0x%" PRIx64 " to enable test mode", appId);
-      iter = mTestModeNanoapps->erase(iter);
+      failedCount++;
     }
     mEventLogger.logNanoappUnload(appId, success);
   }
 
-  LOGD("%" PRIu64 " nanoapps are unloaded to enable test mode",
-       mTestModeNanoapps->size());
+  if (failedCount > 0) {
+    LOGW("%" PRIu32 " nanoapps failed to unload while enabling test mode",
+         failedCount);
+  }
   return true;
 }
 
@@ -683,6 +683,11 @@ void MultiClientContextHubBase::handleTestModeNanoappQueryResponse(
     const ::chre::fbs::NanoappListResponseT &response) {
   {
     std::unique_lock<std::mutex> lock(mTestModeMutex);
+    if (mTestModeNanoapps.has_value() || mTestModeSystemNanoapps.has_value()) {
+      LOGW("Received unexpected test mode nanoapp list response");
+      return;
+    }
+
     mTestModeNanoapps.emplace();
     mTestModeSystemNanoapps.emplace();
 
@@ -1123,6 +1128,10 @@ binder_status_t MultiClientContextHubBase::dump(int fd,
          chreConnectionDump.size());
   }
 
+  if (mV4Impl) {
+    mV4Impl->dump(fd);
+  }
+
   if (!WriteStringToFd("\n-- End of Context Hub HAL dump --\n\n", fd)) {
     LOGW("Failed to write the end dump banner");
   }
@@ -1193,7 +1202,7 @@ void MultiClientContextHubBase::onMetricLog(
     }
   }
   // Reached here only if an error has occurred for a known metric id.
-  LOGE("Failed to parse metric data with id %" PRIu32, metricMessage.id);
+  LOGE("Failed to parse metric data with ID %" PRIu32, metricMessage.id);
 }
 
 void MultiClientContextHubBase::cleanupReliableMessageQueueLocked() {

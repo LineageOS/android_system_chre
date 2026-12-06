@@ -12,6 +12,10 @@ ifeq ($(CHRE_PREFIX),)
   endif
 endif
 
+# Makefile Includes ############################################################
+
+include rpc_service_test.mk
+
 # Nanoapp Configuration ########################################################
 
 NANOAPP_NAME = rpc_service_test
@@ -19,28 +23,14 @@ NANOAPP_ID = 0x476f6f675400000b
 NANOAPP_NAME_STRING = \"RPC\ Service\ Test\"
 NANOAPP_VERSION = 0x00000001
 
-NANOAPP_PATH = $(CHRE_PREFIX)/apps/test/common/rpc_service_test
-TEST_SHARED_PATH = $(CHRE_PREFIX)/apps/test/common/shared
-
-
-# Source Code ##################################################################
-
-COMMON_SRCS += $(NANOAPP_PATH)/src/rpc_service_manager.cc
-COMMON_SRCS += $(NANOAPP_PATH)/src/rpc_service_test.cc
-
 # Compiler Flags ###############################################################
 
 # Defines
+COMMON_CFLAGS += -DLOG_TAG=\"[RpcServiceTest]\"
 COMMON_CFLAGS += -DNANOAPP_MINIMUM_LOG_LEVEL=CHRE_LOG_LEVEL_INFO
 COMMON_CFLAGS += -DCHRE_ASSERTIONS_ENABLED
 
-# Includes
-COMMON_CFLAGS += -I$(TEST_SHARED_PATH)/inc
-COMMON_CFLAGS += -I$(NANOAPP_PATH)/inc
-
-# PW RPC protos ################################################################
-
-PW_RPC_SRCS = $(ANDROID_BUILD_TOP)/external/pigweed/pw_rpc/echo.proto
+COMMON_SRCS += $(TEST_NANOAPP_SRCS)
 
 # Makefile Includes ############################################################
 

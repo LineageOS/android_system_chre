@@ -20,8 +20,23 @@
 
 #include "chre_api/chre.h"
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
+  if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
+    auto *hostData = static_cast<const chreMessageFromHostData *>(eventData);
+    if (hostData->messageType ==
+        chre_cross_validation_wwan_MessageType_CHRE_CROSS_VALIDATION_TEARDOWN) {
+      chre::cross_validator_wwan::ManagerSingleton::deinit();
+      chre::cross_validator_wwan::ManagerSingleton::init();
+      return;
+    }
+  }
+
   chre::cross_validator_wwan::ManagerSingleton::get()->handleEvent(
       senderInstanceId, eventType, eventData);
 }
@@ -34,3 +49,15 @@ bool nanoappStart(void) {
 void nanoappEnd(void) {
   chre::cross_validator_wwan::ManagerSingleton::deinit();
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(ChreCrossValidatorWwan, 0x476f6f6754000011, 0x00000001,
+                         chre::NanoappPermissions::CHRE_PERMS_WWAN);
+#endif  // CHRE_NANOAPP_INTERNAL

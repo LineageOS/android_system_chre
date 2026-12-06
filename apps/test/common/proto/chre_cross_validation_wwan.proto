@@ -26,6 +26,10 @@ enum MessageType {
   // CHRE to Host: Nanoapp response to WWAN_CELL_INFO_REQUEST. The payload must
   // be a WwanScanResult
   WWAN_CELL_INFO_RESULTS = 5;
+
+  // Host to CHRE: Instructs the nanoapp to reset its internal state and perform
+  // cleanup. Maps to the universal 0x8000 teardown command. No payload.
+  CHRE_CROSS_VALIDATION_TEARDOWN = 32768;
 }
 
 /*

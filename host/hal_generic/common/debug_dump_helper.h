@@ -86,12 +86,15 @@ class DebugDumpHelper {
       mDebugDumpPending = true;
       if (!requestDebugDump()) {
         ALOGW("Couldn't send debug dump request");
+        mDebugDumpPending = false;
+        invalidateDebugFd();
       } else {
         mDebugDumpCond.wait_for(lock, kDebugDumpTimeout,
                                 [this]() { return !mDebugDumpPending; });
         if (mDebugDumpPending) {
           ALOGE("Timed out waiting on debug dump data");
           mDebugDumpPending = false;
+          invalidateDebugFd();
         }
       }
     }

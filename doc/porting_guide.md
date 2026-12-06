@@ -96,7 +96,8 @@ With this in mind, it is recommended to follow this general approach:
    mutexes, condition variables, atomics, time, timers, memory allocation, and
    logging
 
-4. Add initialization code to start the CHRE thread
+4. Add initialization code to start the CHRE event loop thread(s) (instantiating
+   one or more `EventLoop` instances passed as a span to `EventLoopManager`)
 
 5. Add static nanoapp initialization support (usually this is just a copy/paste
    from another platform)

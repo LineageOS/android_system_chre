@@ -16,6 +16,8 @@
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
+#include "chre/platform/context.h"
+#include "chre/platform/log.h"
 #include "chre/platform/shared/memory.h"
 #include "chre/util/macros.h"
 #include "chre_api/chre/common.h"
@@ -25,9 +27,11 @@
 #include <cstdio>
 #include <cstring>
 
+using ::chre::EventLoop;
 using ::chre::EventLoopManager;
 using ::chre::EventLoopManagerSingleton;
 using ::chre::forceDramAccess;
+using ::chre::getCurrentEventLoop;
 using ::chre::GlobalApiLockGuard;
 using ::chre::Nanoapp;
 
@@ -52,6 +56,14 @@ DLL_EXPORT uint32_t chreDataFlowCreateAsync(
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   chreDataFlowPreApiCall();
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  if (eventLoop->currentNanoappIsStopping()) {
+    LOGW("Rejecting data flow create from app instance %" PRIu16
+         " because it's stopping",
+         nanoapp->getInstanceId());
+    return CHRE_STATUS_FAILED_PRECONDITION;
+  }
   GlobalApiLockGuard lock;
   return EventLoopManagerSingleton::get()
       ->getDataFlowManager()
@@ -93,6 +105,14 @@ DLL_EXPORT uint32_t chreDataFlowSourceAddSinkAsync(
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   chreDataFlowPreApiCall();
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  if (eventLoop->currentNanoappIsStopping()) {
+    LOGW("Rejecting data flow add sink from app instance %" PRIu16
+         " because it's stopping",
+         nanoapp->getInstanceId());
+    return CHRE_STATUS_FAILED_PRECONDITION;
+  }
   GlobalApiLockGuard lock;
   return EventLoopManagerSingleton::get()
       ->getDataFlowManager()
@@ -113,8 +133,20 @@ DLL_EXPORT uint32_t chreDataFlowSourceAddSinkOverSessionAsync(
     uint32_t messagePermissions, chreMessageFreeFunction *freeCallback) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   uint32_t success = CHRE_STATUS_UNIMPLEMENTED;
+  bool asyncFreeScheduled = false;
   chreDataFlowPreApiCall();
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  if (eventLoop->currentNanoappIsStopping()) {
+    LOGW("Rejecting data flow add sink over session from app instance %" PRIu16
+         " because it's stopping",
+         nanoapp->getInstanceId());
+    if (freeCallback != nullptr) {
+      freeCallback(message, messageSize);
+    }
+    return CHRE_STATUS_FAILED_PRECONDITION;
+  }
   {
     GlobalApiLockGuard lock;
     success = EventLoopManagerSingleton::get()
@@ -122,10 +154,10 @@ DLL_EXPORT uint32_t chreDataFlowSourceAddSinkOverSessionAsync(
                   .sourceAddSinkOverSessionAsync(
                       nanoapp, hubId, endpointId, dataFlowId, sinkPolicy,
                       message, messageSize, messageType, sessionId,
-                      messagePermissions, freeCallback);
+                      messagePermissions, freeCallback, asyncFreeScheduled);
   }
 
-  if (success != CHRE_STATUS_OK && freeCallback != nullptr) {
+  if (!asyncFreeScheduled && freeCallback != nullptr) {
     freeCallback(message, messageSize);
   }
   return success;
@@ -170,6 +202,14 @@ uint32_t chreDataFlowSourceReserve(uint32_t dataFlowId, uint32_t numBytes,
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
   chreDataFlowPreApiCall();
   Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  EventLoop *eventLoop = getCurrentEventLoop();
+  CHRE_ASSERT(eventLoop != nullptr);
+  if (eventLoop->currentNanoappIsStopping()) {
+    LOGW("Rejecting data flow reserve from app instance %" PRIu16
+         " because it's stopping",
+         nanoapp->getInstanceId());
+    return CHRE_STATUS_FAILED_PRECONDITION;
+  }
   GlobalApiLockGuard lock;
   return EventLoopManagerSingleton::get()->getDataFlowManager().sourceReserve(
       nanoapp, dataFlowId, numBytes, data, reservedBytes);
@@ -213,6 +253,22 @@ DLL_EXPORT uint32_t chreDataFlowSourcePush(uint32_t dataFlowId,
   UNUSED_VAR(numBytes);
   UNUSED_VAR(allOrNothing);
   UNUSED_VAR(numberOfBytesPushed);
+  return CHRE_STATUS_UNIMPLEMENTED;
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+}
+
+DLL_EXPORT uint32_t chreDataFlowSourceTruncateCurVariableElement(
+    uint32_t dataFlowId, uint32_t size) {
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  chreDataFlowPreApiCall();
+  Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  GlobalApiLockGuard lock;
+  return EventLoopManagerSingleton::get()
+      ->getDataFlowManager()
+      .variableSourceTruncate(nanoapp, dataFlowId, size);
+#else
+  UNUSED_VAR(dataFlowId);
+  UNUSED_VAR(size);
   return CHRE_STATUS_UNIMPLEMENTED;
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
@@ -381,22 +437,6 @@ DLL_EXPORT uint32_t chreDataFlowSinkGetOffset(uint64_t hubId,
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
 }
 
-DLL_EXPORT uint32_t chreDataFlowSourceTruncateCurVariableElement(
-    uint32_t dataFlowId, uint32_t size) {
-#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
-  chreDataFlowPreApiCall();
-  Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
-  GlobalApiLockGuard lock;
-  return EventLoopManagerSingleton::get()
-      ->getDataFlowManager()
-      .variableSourceTruncate(nanoapp, dataFlowId, size);
-#else
-  UNUSED_VAR(dataFlowId);
-  UNUSED_VAR(size);
-  return CHRE_STATUS_UNIMPLEMENTED;
-#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
-}
-
 DLL_EXPORT uint32_t chreDataFlowSinkGetHeadVariableElementSize(
     uint64_t hubId, uint32_t dataFlowId, uint32_t *size) {
 #ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
@@ -405,7 +445,7 @@ DLL_EXPORT uint32_t chreDataFlowSinkGetHeadVariableElementSize(
   GlobalApiLockGuard lock;
   return EventLoopManagerSingleton::get()
       ->getDataFlowManager()
-      .variableSinkGetHeadSize(nanoapp, hubId, dataFlowId, size);
+      .variableSinkGetHeadVariableElementSize(nanoapp, hubId, dataFlowId, size);
 #else
   UNUSED_VAR(hubId);
   UNUSED_VAR(dataFlowId);

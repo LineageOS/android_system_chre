@@ -6,6 +6,7 @@ pw_add_library(chre.data_flow STATIC
     include/data_flow/internal/SharedDataRegion.h
     include/data_flow/queue.h
     include/data_flow/queue_defs.h
+    include/data_flow/data_flow_inspection_util.h
     include/data_flow/untyped_queue.h
   PUBLIC_INCLUDES
     include
@@ -24,4 +25,5 @@ pw_add_library(chre.data_flow STATIC
     pw_status
   SOURCES
     queue.cc
+    data_flow_inspection_util.cc
 )

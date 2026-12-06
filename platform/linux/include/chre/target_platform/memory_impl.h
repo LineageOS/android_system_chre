@@ -18,6 +18,7 @@
 #define CHRE_PLATFORM_LINUX_MEMORY_IMPL_H_
 
 #include <stdlib.h>
+#include <cstdint>
 #include <cstring>
 
 namespace chre {
@@ -34,6 +35,10 @@ inline T *memoryAlignedAlloc() {
 
 template <typename T>
 inline T *memoryAlignedAllocArray(size_t count) {
+  if (count > SIZE_MAX / sizeof(T)) {
+    return nullptr;
+  }
+
   void *ptr;
   int result = posix_memalign(&ptr, alignof(T), sizeof(T) * count);
   if (result != 0) {

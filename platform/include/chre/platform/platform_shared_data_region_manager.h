@@ -60,19 +60,6 @@ class PlatformSharedDataRegionManager
       uint32_t maxAverageWriteBandwidthBytesPerSecond);
 
   /**
-   * Deallocates a shared memory region allocated through this class.
-   *
-   * @param regionId The ID of the region to deallocate, obtained from
-   * SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult()
-   *
-   * @return pw::OkStatus() on success, otherwise:
-   * - pw::Status::InvalidArgument() if the region ID is invalid
-   * - pw::Status::NotFound() if the region ID is not found
-   * - pw::Status::Internal() if the deallocation request cannot be dispatched
-   */
-  pw::Status deallocateRegion(int32_t regionId);
-
-  /**
    * Increases the reference count on a region with the given ID.
    *
    * This method is only used for regions not allocated by
@@ -127,6 +114,20 @@ class PlatformSharedDataRegionManager
    * region, false otherwise.
    */
   bool sinkOnHubRequiresSeparateMetadataRegion(message::MessageHubId hubId);
+
+ protected:
+  /**
+   * Deallocates a shared memory region allocated through this class.
+   *
+   * @param regionId The ID of the region to deallocate, obtained from
+   * SharedDataRegionManager::handleAllocateDataFlowRegionAsyncResult()
+   *
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::InvalidArgument() if the region ID is invalid
+   * - pw::Status::NotFound() if the region ID is not found
+   * - pw::Status::Internal() if the deallocation request cannot be dispatched
+   */
+  pw::Status deallocateRegion(int32_t regionId);
 };
 
 }  // namespace chre

@@ -43,17 +43,17 @@ class ChreApiEventFunctions {
   // chre_api/include/chre_api/chre/event.h
   // and
   // chre_api/include/chre_api/chre/user_settings.h
-  function<bool(uint16_t, void *, chreEventCompleteFunction *, uint32_t)>
+  function<bool(uint16_t, void*, chreEventCompleteFunction*, uint32_t)>
       SendEvent;
-  function<bool(void *, uint32_t, uint32_t, MessageFreeFunction *)>
+  function<bool(void*, uint32_t, uint32_t, MessageFreeFunction*)>
       SendMessageToHost;
-  function<bool(void *, size_t, uint32_t, uint16_t, MessageFreeFunction *)>
+  function<bool(void*, size_t, uint32_t, uint16_t, MessageFreeFunction*)>
       SendMessageToHostEndpoint;
-  function<bool(void *, size_t, uint32_t, uint16_t, uint32_t,
-                MessageFreeFunction *)>
+  function<bool(void*, size_t, uint32_t, uint16_t, uint32_t,
+                MessageFreeFunction*)>
       SendMessageWithPermissions;
-  function<bool(uint64_t, NanoappInfo *)> GetNanoappInfoByAppId;
-  function<bool(uint32_t, NanoappInfo *)> GetNanoappInfoByInstanceId;
+  function<bool(uint64_t, NanoappInfo*)> GetNanoappInfoByAppId;
+  function<bool(uint32_t, NanoappInfo*)> GetNanoappInfoByInstanceId;
   function<void(bool)> ConfigureNanoappInfoEvents;
   function<void(bool)> ConfigureHostSleepStateEvents;
   function<bool()> IsHostAwake;
@@ -61,7 +61,7 @@ class ChreApiEventFunctions {
   function<int8_t(int8_t)> UserSettingGetState;
   function<void(uint8_t, bool)> UserSettingConfigureEvents;
   function<bool(uint16_t, bool)> ConfigureHostEndpointNotifications;
-  function<bool(uint16_t, HostEndpointInfo *)> GetHostEndpointInfo;
+  function<bool(uint16_t, HostEndpointInfo*)> GetHostEndpointInfo;
 };
 
 // This class is used to provide the implementation details for the above class.
@@ -69,24 +69,24 @@ class ChreApiEventFunctions {
 // implementations for the APIs.
 class ChreApiEventFunctionsImpl {
  public:
-  static bool SendEvent(uint16_t eventType, void *eventData,
-                        chreEventCompleteFunction *freeCallback,
+  static bool SendEvent(uint16_t eventType, void* eventData,
+                        chreEventCompleteFunction* freeCallback,
                         uint32_t targetInstanceId);
-  static bool SendMessageToHost(void *message, uint32_t messageSize,
+  static bool SendMessageToHost(void* message, uint32_t messageSize,
                                 uint32_t messageType,
-                                MessageFreeFunction *freeCallback);
-  static bool SendMessageToHostEndpoint(void *message, size_t messageSize,
+                                MessageFreeFunction* freeCallback);
+  static bool SendMessageToHostEndpoint(void* message, size_t messageSize,
                                         uint32_t messageType,
                                         uint16_t hostEndpoint,
-                                        MessageFreeFunction *freeCallback);
-  static bool SendMessageWithPermissions(void *message, size_t messageSize,
+                                        MessageFreeFunction* freeCallback);
+  static bool SendMessageWithPermissions(void* message, size_t messageSize,
                                          uint32_t messageType,
                                          uint16_t hostEndpoint,
                                          uint32_t messagePermissions,
-                                         chreMessageFreeFunction *freeCallback);
-  static bool GetNanoappInfoByAppId(uint64_t appId, NanoappInfo *info);
+                                         chreMessageFreeFunction* freeCallback);
+  static bool GetNanoappInfoByAppId(uint64_t appId, NanoappInfo* info);
   static bool GetNanoappInfoByInstanceId(uint32_t instanceId,
-                                         NanoappInfo *info);
+                                         NanoappInfo* info);
   static void ConfigureNanoappInfoEvents(bool enable);
   static void ConfigureHostSleepStateEvents(bool enable);
   static bool IsHostAwake();
@@ -95,7 +95,7 @@ class ChreApiEventFunctionsImpl {
   static void UserSettingConfigureEvents(uint8_t, bool);
   static bool ConfigureHostEndpointNotifications(uint16_t, bool);
   static bool GetHostEndpointInfo(uint16_t hostEndpointId,
-                                  HostEndpointInfo *info);
+                                  HostEndpointInfo* info);
 };
 
 }  // namespace lbs::contexthub

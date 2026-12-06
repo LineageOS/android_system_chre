@@ -204,6 +204,10 @@ class HostMessageHubManager : public NonCopyable {
 #endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
   };
 
+  // The ID of the internal hub used to generate hub/endpoint registration
+  // callbacks.
+  static constexpr uint64_t kInternalHubId = 0xd4a6fb6b22c4cc90;
+
   HostMessageHubManager() = default;
   ~HostMessageHubManager();
 
@@ -348,7 +352,7 @@ class HostMessageHubManager : public NonCopyable {
    * Checks if a given hub ID corresponds to a host-managed hub.
    * @return true if the hub ID is found in mHubs.
    */
-  bool isHostHub(message::MessageHubId id);
+  bool isHostHub(message::MessageHubId id) CHRE_EXCLUDES(mHubsLock);
 
  private:
   /**
@@ -420,6 +424,10 @@ class HostMessageHubManager : public NonCopyable {
       return mMessageHub;
     }
 
+    const char *getName() const {
+      return kName;
+    }
+
    private:
     friend class pw::Recyclable<Hub>;
 
@@ -471,7 +479,7 @@ class HostMessageHubManager : public NonCopyable {
 
     // Guards mEndpoints. Must be the innermost lock.
     Mutex mEndpointsLock;
-    pw::IntrusiveList<Endpoint> mEndpoints;
+    pw::IntrusiveList<Endpoint> mEndpoints CHRE_GUARDED_BY(mEndpointsLock);
 
     // True if this is an internal hub created by HostMessageHubManager. Iff
     // true, the hub must handle callbacks that are not targeted to a specific
@@ -489,6 +497,10 @@ class HostMessageHubManager : public NonCopyable {
    public:
     void *DoAllocate(Layout layout) override;
     void DoDeallocate(void *ptr) override;
+    bool DoResize([[maybe_unused]] void* ptr,
+                  [[maybe_unused]] size_t new_size) override {
+      return false;
+    }
   };
 
   // Consumes and deallocates all entries in the list. Caller must ensure
@@ -504,7 +516,7 @@ class HostMessageHubManager : public NonCopyable {
   /**
    * @return true if the maximum number of host hubs are registered.
    */
-  bool hubsAreFull();
+  bool hubsAreFull() CHRE_EXCLUDES(mHubsLock);
 
   /**
    * Adds a hub to the list of host-managed hubs.
@@ -512,7 +524,7 @@ class HostMessageHubManager : public NonCopyable {
    * @param hub The hub to add.
    * @return true if the hub was added successfully, false otherwise.
    */
-  bool addHub(pw::IntrusivePtr<Hub> hub);
+  bool addHub(pw::IntrusivePtr<Hub> hub) CHRE_EXCLUDES(mHubsLock);
 
   /**
    * Removes a hub from the list of host-managed hubs.
@@ -520,18 +532,15 @@ class HostMessageHubManager : public NonCopyable {
    * @param id The ID of the hub to remove.
    * @return true if the hub was removed successfully, false otherwise.
    */
-  bool removeHub(message::MessageHubId id);
+  bool removeHub(message::MessageHubId id) CHRE_EXCLUDES(mHubsLock);
 
   /**
    * Checks if a given hub ID corresponds to a host-managed hub.
    * @param id The ID of the hub to retrieve.
    * @return An intrusive pointer to the hub, or null if not found.
    */
-  pw::IntrusivePtr<Hub> getHub(message::MessageHubId id);
-
-  // The ID of the internal hub used to generate hub/endpoint registration
-  // callbacks.
-  static constexpr uint64_t kInternalHubId = 0xd4a6fb6b22c4cc90;
+  pw::IntrusivePtr<Hub> getHub(message::MessageHubId id)
+      CHRE_EXCLUDES(mHubsLock);
 
   HostCallback *mCb = nullptr;
   ChreAllocator mMsgAllocator;
@@ -554,7 +563,7 @@ class HostMessageHubManager : public NonCopyable {
   // TODO(b/477985342): Remove this hack once message router can accept
   // independent lifecycle callback registrations.
   pw::Vector<pw::IntrusivePtr<Hub>, CHRE_MESSAGE_ROUTER_MAX_HOST_HUBS + 1>
-      mHubs;
+      mHubs CHRE_GUARDED_BY(mHubsLock);
 
   // Serializes embedded hub and endpoint state changes being sent to the host
   // with the operations in reset().

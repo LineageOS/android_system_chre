@@ -16,6 +16,8 @@
 
 package com.android.chre.chdts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import com.android.compatibility.common.util.ApiLevelUtil;
 import com.android.compatibility.common.util.PropertyUtil;
 import com.android.tradefed.config.Option;
@@ -24,7 +26,6 @@ import com.android.tradefed.testtype.DeviceJUnit4ClassRunner;
 import com.android.tradefed.testtype.junit4.BaseHostJUnit4Test;
 import com.android.tradefed.testtype.junit4.DeviceTestRunOptions;
 
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -62,27 +63,10 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     private static final int SC = 31;  // Android 12.0
     private static final int UDC = 34; // Android 14.0
     private static final int VIC = 35; // Android 15.0
-    private static final int BAKLAVA = 36; // Android 16 (Planned)
+    private static final int BAKLAVA = 36; // Android 16
+    private static final int CINNAMON_BUN = 37; // Android 17
 
     private ITestDevice mDevice;
-    private boolean mHasServiceFeature;
-    private boolean mHasPendingIntentFeature;
-    private boolean mRunSettingsTest;
-    private boolean mRunMicDisableSettingsTest;
-    private boolean mRunCrossValidationTest;
-    private boolean mRunCrossValidationWifiTest;
-    private boolean mRunCrossValidationWwanTest;
-    private boolean mRunAudioConcurrencyTest;
-    private boolean mRunPermissionTest;
-    private boolean mRunRpcServiceTest;
-    private boolean mRunNanoAppRequirementsTest;
-    private boolean mRunBleConcurrencyTest;
-    private boolean mRunBleSettingsTest;
-    private boolean mRunHostEndpointTest;
-    private boolean mRunChreConcurrencyTest;
-    private boolean mRunReliableMessageTest;
-    private boolean mRunEndpointTests;
-    private boolean mRunStressTests;
 
     @Option(name = "externalNanoAppPath",
             description = "The path to the directory which contains test nanoapps "
@@ -103,52 +87,30 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
     public void setUp() throws Exception {
         mDevice = getDevice();
 
-        mHasServiceFeature = ApiLevelUtil.isAtLeast(mDevice, PI);
+        boolean stateChanged = false;
 
-        mHasPendingIntentFeature = ApiLevelUtil.isAtLeast(mDevice, QT);
-
-        mRunSettingsTest = ApiLevelUtil.isAtLeast(mDevice, RVC);
-
-        mRunMicDisableSettingsTest = ApiLevelUtil.isAtLeast(mDevice, SC);
-
-        mRunCrossValidationTest = ApiLevelUtil.isAtLeast(mDevice, RVC)
-                && PropertyUtil.getFirstApiLevel(mDevice) >= RVC;
-
-        mRunCrossValidationWifiTest = ApiLevelUtil.isAtLeast(mDevice, RVC)
-                && PropertyUtil.getFirstApiLevel(mDevice) >= SC;
-
-        mRunAudioConcurrencyTest = ApiLevelUtil.isAtLeast(mDevice, RVC);
-
-        mRunPermissionTest = ApiLevelUtil.isAtLeast(mDevice, SC)
-                && PropertyUtil.getFirstApiLevel(mDevice) >= SC;
-
-        boolean runUdcTests = ApiLevelUtil.isAtLeast(mDevice, UDC)
-                && PropertyUtil.getFirstApiLevel(mDevice) >= UDC
-                && PropertyUtil.getVendorApiLevel(mDevice) >= UDC;
-
-        mRunRpcServiceTest = runUdcTests;
-        mRunNanoAppRequirementsTest = runUdcTests;
-        mRunBleConcurrencyTest = runUdcTests;
-        mRunBleSettingsTest = runUdcTests;
-        mRunHostEndpointTest = runUdcTests;
-        mRunChreConcurrencyTest = runUdcTests;
-
-        boolean runVicTests = ApiLevelUtil.isAtLeast(mDevice, VIC)
-                && PropertyUtil.getFirstApiLevel(mDevice) >= VIC
-                && PropertyUtil.getVendorApiLevel(mDevice) >= VIC;
-        mRunReliableMessageTest = runVicTests;
-
-        boolean runBaklavaTests = ApiLevelUtil.isAtLeast(mDevice, BAKLAVA)
-                && PropertyUtil.getFirstApiLevel(mDevice) >= BAKLAVA
-                && PropertyUtil.getVendorApiLevel(mDevice) >= BAKLAVA;
-        mRunEndpointTests = runBaklavaTests;
-        mRunCrossValidationWwanTest = runBaklavaTests;
-
-        mRunStressTests = (mStressTestDurationSeconds != null);
-
-        // Ensure Wifi is enabled for tests requiring it
+        // Disable Airplane mode
+        String airplaneMode =
+                getDevice().executeShellCommand("settings get global airplane_mode_on").trim();
+        if (!airplaneMode.equals("0")) {
+            getDevice().executeShellV2Command("cmd connectivity airplane-mode disable");
+            stateChanged = true;
+        }
+        // Enable WiFi
         if (!getDevice().isWifiEnabled()) {
             getDevice().executeShellV2Command("svc wifi enable");
+            stateChanged = true;
+        }
+        // Enable Bluetooth
+        String bluetoothOn =
+                getDevice().executeShellCommand("settings get global bluetooth_on").trim();
+        if (!bluetoothOn.equals("1")) {
+            getDevice().executeShellV2Command("svc bluetooth enable");
+            stateChanged = true;
+        }
+        // Give CHRE and underlying hardware 3 seconds to fully initialize and sync state
+        if (stateChanged) {
+            Thread.sleep(3000);
         }
 
         // Note: APK installation is handled by Tradefed target_preparer in chdts.xml
@@ -188,17 +150,28 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
             } catch (NumberFormatException e) { }
         }
 
-        Assert.assertTrue(fullClassName + " failed.", runDeviceTests(deviceTestRunOptions));
+        assertWithMessage(fullClassName + " failed.")
+                .that(runDeviceTests(deviceTestRunOptions)).isTrue();
     }
 
     private boolean hasSensor(String sensorFeatureName) throws Exception {
         return mDevice.hasFeature(sensorFeatureName);
     }
 
+    /**
+     * Checks if the device meets the minimum API level requirements for the test.
+     */
+    private boolean meetsMinApiLevelRequirements(int minApiLevel) throws Exception {
+        return ApiLevelUtil.isAtLeast(mDevice, minApiLevel)
+                && PropertyUtil.getFirstApiLevel(mDevice) >= minApiLevel
+                && PropertyUtil.getVendorApiLevel(mDevice) >= minApiLevel;
+    }
+
     // --- Tests below ---
     @Test
     public void testContextHubEnabled() throws Exception {
-        Assert.assertTrue("ContextHub feature not found.", mDevice.hasFeature(FEATURE_CONTEXT_HUB));
+        assertWithMessage("ContextHub feature not found.")
+                .that(mDevice.hasFeature(FEATURE_CONTEXT_HUB)).isTrue();
     }
 
     @Test
@@ -398,165 +371,235 @@ public class ChdtsHostTestCases extends BaseHostJUnit4Test {
 
     @Test
     public void testContextHubLoadUnloadNanoAppTest() throws Exception {
-        if (mHasServiceFeature) runTest("GtsContextHubLoadUnloadNanoAppTest");
+        if (meetsMinApiLevelRequirements(PI)) {
+            runTest("GtsContextHubLoadUnloadNanoAppTest");
+        }
     }
 
     @Test
     public void testContextHubConcurrentLoadNanoAppTest() throws Exception {
-        if (mHasServiceFeature) runTest("GtsContextHubConcurrentLoadNanoAppTest");
+        if (meetsMinApiLevelRequirements(PI)) {
+            runTest("GtsContextHubConcurrentLoadNanoAppTest");
+        }
     }
 
     @Test
     public void testContextHubQueuedLoadUnloadNanoAppTest() throws Exception {
-        if (mHasServiceFeature) runTest("GtsContextHubQueuedLoadUnloadNanoAppTest");
+        if (meetsMinApiLevelRequirements(PI)) {
+            runTest("GtsContextHubQueuedLoadUnloadNanoAppTest");
+        }
     }
 
     @Test
     public void testContextHubClientMessageTest() throws Exception {
-        if (mHasServiceFeature) runTest("GtsContextHubClientSendMessageTest");
+        if (meetsMinApiLevelRequirements(PI)) {
+            runTest("GtsContextHubClientSendMessageTest");
+        }
     }
 
     @Test
     public void testContextHubPendingIntentTest() throws Exception {
-        if (mHasPendingIntentFeature) runTest("GtsContextHubPendingIntentTest");
+        if (meetsMinApiLevelRequirements(QT)) {
+            runTest("GtsContextHubPendingIntentTest");
+        }
     }
 
     @Test
     public void testWifiSettingsTest() throws Exception {
-        if (mRunSettingsTest) runTest("GtsContextHubWifiSettingsTest");
+        if (meetsMinApiLevelRequirements(RVC)) {
+            runTest("GtsContextHubWifiSettingsTest");
+        }
     }
 
     @Test
     public void testBleSettingsTest() throws Exception {
-        if (mRunBleSettingsTest) runTest("GtsContextHubBleSettingsTest");
+        if (meetsMinApiLevelRequirements(UDC)) {
+            runTest("GtsContextHubBleSettingsTest");
+        }
     }
 
     @Test
     public void testGnssSettingsTest() throws Exception {
-        if (mRunSettingsTest) runTest("GtsContextHubGnssSettingsTest");
+        if (meetsMinApiLevelRequirements(RVC)) {
+            runTest("GtsContextHubGnssSettingsTest");
+        }
     }
 
     @Test
     public void testWwanSettingsTest() throws Exception {
-        if (mRunSettingsTest) runTest("GtsContextHubWwanSettingsTest");
+        if (meetsMinApiLevelRequirements(RVC)) {
+            runTest("GtsContextHubWwanSettingsTest");
+        }
     }
 
     @Test
     public void testMicDisableSettingsTest() throws Exception {
-        if (mRunMicDisableSettingsTest) runTest("GtsContextHubMicDisableSettingsTest");
+        if (meetsMinApiLevelRequirements(SC)) {
+            runTest("GtsContextHubMicDisableSettingsTest");
+        }
     }
 
     @Test
     public void testContextHubCrossValidationSensorAccelerometerTest() throws Exception {
-        if (mRunCrossValidationTest && hasSensor(SENSOR_FEATURE_NAME_ACCELEROMETER)) {
+        if (meetsMinApiLevelRequirements(RVC) && hasSensor(SENSOR_FEATURE_NAME_ACCELEROMETER)) {
             runTest("GtsContextHubCrossValidationSensorAccelerometerTest");
         }
     }
 
     @Test
     public void testContextHubCrossValidationSensorGyroscopeTest() throws Exception {
-        if (mRunCrossValidationTest && hasSensor(SENSOR_FEATURE_NAME_GYROSCOPE)) {
+        if (meetsMinApiLevelRequirements(RVC) && hasSensor(SENSOR_FEATURE_NAME_GYROSCOPE)) {
             runTest("GtsContextHubCrossValidationSensorGyroscopeTest");
         }
     }
 
     @Test
     public void testContextHubCrossValidationSensorMagneticFieldTest() throws Exception {
-        if (mRunCrossValidationTest && hasSensor(SENSOR_FEATURE_NAME_MAGNETIC_FIELD)) {
+        if (meetsMinApiLevelRequirements(RVC) && hasSensor(SENSOR_FEATURE_NAME_MAGNETIC_FIELD)) {
             runTest("GtsContextHubCrossValidationSensorMagneticFieldTest");
         }
     }
 
     @Test
     public void testContextHubCrossValidationSensorPressureTest() throws Exception {
-        if (mRunCrossValidationTest && hasSensor(SENSOR_FEATURE_NAME_PRESSURE)) {
+        if (meetsMinApiLevelRequirements(RVC) && hasSensor(SENSOR_FEATURE_NAME_PRESSURE)) {
             runTest("GtsContextHubCrossValidationSensorPressureTest");
         }
     }
 
     @Test
     public void testContextHubCrossValidationSensorLightTest() throws Exception {
-        if (mRunCrossValidationTest && hasSensor(SENSOR_FEATURE_NAME_LIGHT)) {
+        if (meetsMinApiLevelRequirements(RVC) && hasSensor(SENSOR_FEATURE_NAME_LIGHT)) {
             runTest("GtsContextHubCrossValidationSensorLightTest");
         }
     }
 
     @Test
     public void testContextHubCrossValidationSensorProximityTest() throws Exception {
-        if (mRunCrossValidationTest && hasSensor(SENSOR_FEATURE_NAME_PROXIMITY)) {
+        if (meetsMinApiLevelRequirements(RVC) && hasSensor(SENSOR_FEATURE_NAME_PROXIMITY)) {
             runTest("GtsContextHubCrossValidationSensorProximityTest");
         }
     }
 
     @Test
     public void testContextHubCrossValidationSensorStepCounterTest() throws Exception {
-        if (mRunCrossValidationTest && hasSensor(SENSOR_FEATURE_NAME_STEP_COUNTER)) {
+        if (meetsMinApiLevelRequirements(RVC) && hasSensor(SENSOR_FEATURE_NAME_STEP_COUNTER)) {
             runTest("GtsContextHubCrossValidationSensorStepCounterTest");
         }
     }
 
     @Test
     public void testAudioConcurrencyTest() throws Exception {
-        if (mRunAudioConcurrencyTest) runTest("GtsContextHubAudioConcurrencyTest");
+        if (meetsMinApiLevelRequirements(RVC)) {
+            runTest("GtsContextHubAudioConcurrencyTest");
+        }
     }
 
     @Test
     public void testBleConcurrencyTest() throws Exception {
-        if (mRunBleConcurrencyTest) runTest("GtsContextHubBleConcurrencyTest");
+        if (meetsMinApiLevelRequirements(UDC)) {
+            runTest("GtsContextHubBleConcurrencyTest");
+        }
     }
 
     @Test
     public void testChreConcurrencyTest() throws Exception {
-        if (mRunChreConcurrencyTest) runTest("GtsContextHubChreConcurrencyTest");
+        if (meetsMinApiLevelRequirements(UDC)) {
+            runTest("GtsContextHubChreConcurrencyTest");
+        }
     }
 
     @Test
     public void testContextHubCrossValidationWifiTest() throws Exception {
-        if (mRunCrossValidationWifiTest) runTest("GtsContextHubCrossValidationWifiTest");
+        if (meetsMinApiLevelRequirements(UDC)) {
+            runTest("GtsContextHubCrossValidationWifiTest");
+        }
     }
 
     @Test
     public void testContextHubCrossValidationWwanTest() throws Exception {
-        if (mRunCrossValidationWwanTest) runTest("GtsContextHubCrossValidationWwanTest");
+        if (meetsMinApiLevelRequirements(BAKLAVA)) {
+            runTest("GtsContextHubCrossValidationWwanTest");
+        }
     }
 
     @Test
     public void testContextHubFrameworkPermissionsTest() throws Exception {
-        if (mRunPermissionTest) runTest("GtsContextHubFrameworkPermissionsTest");
+        if (meetsMinApiLevelRequirements(SC)) {
+            runTest("GtsContextHubFrameworkPermissionsTest");
+        }
     }
 
     @Test
     public void testPermissionsGatedApiTest() throws Exception {
-        if (mRunPermissionTest) runTest("GtsContextHubChrePermissionsTest");
+        if (meetsMinApiLevelRequirements(SC)) {
+            runTest("GtsContextHubChrePermissionsTest");
+        }
     }
 
     @Test
     public void testRpcServiceTest() throws Exception {
-        if (mRunRpcServiceTest) runTest("GtsContextHubRpcServiceTest");
+        if (meetsMinApiLevelRequirements(UDC)) {
+            runTest("GtsContextHubRpcServiceTest");
+        }
     }
 
     @Test
     public void testNanoAppRequirementsTest() throws Exception {
-        if (mRunNanoAppRequirementsTest) runTest("GtsContextHubNanoAppRequirementsTest");
+        if (meetsMinApiLevelRequirements(UDC)) {
+            runTest("GtsContextHubNanoAppRequirementsTest");
+        }
     }
 
     @Test
     public void testHostEndpointTest() throws Exception {
-        if (mRunHostEndpointTest) runTest("GtsContextHubHostEndpointTest");
+        if (meetsMinApiLevelRequirements(UDC)) {
+            runTest("GtsContextHubHostEndpointTest");
+        }
     }
 
     @Test
     public void testContextHubReliableMessage() throws Exception {
-        if (mRunReliableMessageTest) runTest("GtsContextHubReliableMessageNanoAppTest");
+        if (meetsMinApiLevelRequirements(VIC)) {
+            runTest("GtsContextHubReliableMessageNanoAppTest");
+        }
     }
 
     @Test
     public void testContextHubEndpointEcho() throws Exception {
-        if (mRunEndpointTests) runTest("GtsContextHubEndpointEchoTest");
+        if (meetsMinApiLevelRequirements(BAKLAVA)) {
+            runTest("GtsContextHubEndpointEchoTest");
+        }
+    }
+
+    @Test
+    public void testContextHubEndpointDataFlow() throws Exception {
+        if (meetsMinApiLevelRequirements(CINNAMON_BUN)) {
+            runTest("GtsContextHubEndpointDataFlowTest");
+        }
+    }
+
+    @Test
+    public void testContextHubCrossValidationWifiActiveScanTest() throws Exception {
+        if (meetsMinApiLevelRequirements(CINNAMON_BUN)) {
+            runTest("GtsContextHubCrossValidationWifiActiveScanTest");
+        }
+    }
+
+    // TODO(b/526651672): Add support to test other sensor types (gyroscope, geomagnetic, pressure,
+    // light, proximity, etc.)
+    @Test
+    public void testContextHubSensorConfigureAsyncTest() throws Exception {
+        if (meetsMinApiLevelRequirements(CINNAMON_BUN)
+                && hasSensor(SENSOR_FEATURE_NAME_ACCELEROMETER)) {
+            runTest("GtsContextHubSensorConfigureAsyncTest");
+        }
     }
 
     @Test
     public void testContextHubStress() throws Exception {
-        if (mRunStressTests) runTest("GtsContextHubStressTest");
+        if (mStressTestDurationSeconds != null) {
+            runTest("GtsContextHubStressTest");
+        }
     }
 }

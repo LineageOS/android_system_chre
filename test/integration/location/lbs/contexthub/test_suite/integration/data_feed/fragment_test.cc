@@ -17,6 +17,7 @@
 #include "location/lbs/contexthub/test_suite/integration/data_feed/fragment.h"
 
 #include <gtest/gtest.h>
+
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>

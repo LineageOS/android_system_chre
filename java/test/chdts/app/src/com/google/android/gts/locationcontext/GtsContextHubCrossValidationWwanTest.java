@@ -16,6 +16,8 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.NanoAppBinary;
 
@@ -25,7 +27,6 @@ import com.google.android.chre.test.crossvalidator.ChreCrossValidatorWwan;
 import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -41,18 +42,26 @@ public class GtsContextHubCrossValidationWwanTest extends GtsContextHubTestBase 
     @Before
     public void setUp() {
         ContextHubInfo contextHubInfo = getContextHubInfo();
-        NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
-                "chre_cross_validator_wwan.napp");
-        mCrossValidator = new ChreCrossValidatorWwan(
-                getContextHubManager(), contextHubInfo, nappBinary);
+
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mCrossValidator = new ChreCrossValidatorWwan(
+                    getContextHubManager(), contextHubInfo);
+        } else {
+            NanoAppBinary nappBinary = ContextHubHostTestUtil.createNanoAppBinary(contextHubInfo,
+                    "chre_cross_validator_wwan.napp");
+            mCrossValidator = new ChreCrossValidatorWwan(
+                    getContextHubManager(), contextHubInfo, nappBinary);
+        }
+
         mCrossValidator.init();
     }
 
     @GmsTest(requirement = "GMS-6.17-001")
     @Test
     public void runTest() throws InterruptedException {
-        Assert.assertNotNull("mCrossValidator is null. setUp() method must not have been called.",
-                             mCrossValidator);
+        assertWithMessage("mCrossValidator is null. setUp() method must not have been called.")
+                .that(mCrossValidator)
+                .isNotNull();
         mCrossValidator.validate();
     }
 

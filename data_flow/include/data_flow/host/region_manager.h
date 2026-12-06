@@ -28,8 +28,10 @@
 #include <android-base/thread_annotations.h>
 
 #include "android/binder_auto_utils.h"
+#include "data_flow/data_flow_allocator.h"
 #include "data_flow/queue_defs.h"
-#include "pw_allocator/dl_allocator.h"
+#include "pw_allocator/allocator_as_pool.h"
+#include "pw_allocator/libc_allocator.h"
 #include "pw_allocator/synchronized_allocator.h"
 #include "pw_result/result.h"
 #include "pw_status/status.h"
@@ -135,7 +137,7 @@ class RegionManager {
    * pw::Status::FailedPrecondition() if the data flow is not known.
    * pw::Status::Internal() if it is not possible to map the region.
    */
-  pw::Result<AllocatorRegion> mapOffloadConsumerRegion(
+  pw::Result<PoolRegion> mapOffloadConsumerRegion(
       const ::aidl::android::hardware::contexthub::SharedDataRegion &region,
       const ::aidl::android::hardware::contexthub::EndpointId &consumer,
       int dataFlow) EXCLUDES(mLock);
@@ -151,7 +153,7 @@ class RegionManager {
    * pw::Status::FailedPrecondition() if the data flow is not known.
    * pw::Status::Internal() if it is not possible to map the region.
    */
-  pw::Result<AllocatorRegion> mapOffloadConsumerRegion(
+  pw::Result<PoolRegion> mapOffloadConsumerRegion(
       RegionToMap &&region,
       const ::aidl::android::hardware::contexthub::EndpointId &consumer,
       int dataFlow) EXCLUDES(mLock);
@@ -221,9 +223,13 @@ class RegionManager {
 
  private:
   /** Represents a host producer region. */
+  // TODO(b/544766638): For a sink metadata region, use a
+  // TypedInlineNonIntrusivePool. Will need SynchronizedPool in Pigweed or our
+  // allocators.
   struct HostAllocatorRegion : public Region {
-    pw::allocator::DlAllocator<> allocator;
+    DataFlowAllocator allocator;
     pw::allocator::SynchronizedAllocator<std::mutex> syncAllocator;
+    std::optional<pw::allocator::AllocatorAsPool> poolAdapter;
     std::unordered_set<int> dataFlows;
     // Set only if used to allocate descriptors for an offload consumer.
     std::optional<std::set<::aidl::android::hardware::contexthub::EndpointId>>
@@ -232,11 +238,13 @@ class RegionManager {
 
     HostAllocatorRegion(int id, uintptr_t base, uint32_t size, bool isConsumer)
         : Region(base, size),
-          allocator(pw::ByteSpan(reinterpret_cast<std::byte *>(base), size)),
+          allocator(pw::ByteSpan(reinterpret_cast<std::byte *>(base), size),
+                    &pw::allocator::GetLibCAllocator()),
           syncAllocator(allocator),
           id(id) {
       if (isConsumer) {
         consumers.emplace();
+        poolAdapter.emplace(syncAllocator, getSinkMetadataLayout());
       }
     }
 
@@ -244,6 +252,13 @@ class RegionManager {
       return AllocatorRegion{
           {.base = base, .size = size},
           .allocator = &syncAllocator,
+      };
+    }
+
+    operator PoolRegion() {
+      return PoolRegion{
+          {.base = base, .size = size},
+          .pool = poolAdapter.has_value() ? &*poolAdapter : nullptr,
       };
     }
   };

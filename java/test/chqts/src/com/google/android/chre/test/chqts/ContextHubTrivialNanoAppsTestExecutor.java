@@ -15,13 +15,13 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
 
 import com.google.android.utils.chre.ChreTestUtil;
-
-import org.junit.Assert;
 
 /**
  * Tests of the absolutely most basic valid nanoapps.
@@ -50,6 +50,6 @@ public class ContextHubTrivialNanoAppsTestExecutor {
                     binary.getNanoAppId());
         }
 
-        Assert.assertEquals("Unexpected load result", expectLoadSuccess, success);
+        assertWithMessage("Unexpected load result").that(success).isEqualTo(expectLoadSuccess);
     }
 }

@@ -30,12 +30,19 @@ public class ContextHubBusyStartupTestExecutor extends ContextHubGeneralTestExec
 
     public ContextHubBusyStartupTestExecutor(ContextHubManager manager, ContextHubInfo info,
             NanoAppBinary binary) {
-        // busy_startup nanoapp does not require a start message, since it does all the work during
-        // nanoappStart().
         super(manager, info,
                 new GeneralTestNanoApp(binary, ContextHubTestConstants.TestNames.INVALID_TEST,
                         true /* loadAtInit */,
-                        false /* sendStartMessage */));
+                        false /* sendStartMessage */,
+                        false /* sendQueryResultMessage */));
+    }
+    public ContextHubBusyStartupTestExecutor(ContextHubManager manager, ContextHubInfo info,
+            Long nanoAppId) {
+        super(manager, info,
+                new GeneralTestNanoApp(nanoAppId, ContextHubTestConstants.TestNames.INVALID_TEST,
+                        false /* loadAtInit */,
+                        false /* sendStartMessage */,
+                        true /* sendQueryResultMessage */));
     }
 
     @Override

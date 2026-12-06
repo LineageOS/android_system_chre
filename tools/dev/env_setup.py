@@ -106,9 +106,24 @@ def _check_single_value(value, v_type):
           f"Invalid value '{_expanded_value}'. Only dash and characters in"
           " [a-zA-Z0-9_] are allowed"
       )
+  elif v_type == "key_value":
+    if not re.match(r"^[\w\-]+=\S+$", _expanded_value, flags=re.ASCII):
+      raise ValueError(
+          f"Invalid key_value '{_expanded_value}'. Must be in format KEY=VALUE"
+      )
   else:
     raise ValueError(f"Unknown value type '{v_type}' for value '{value}'")
   return _expanded_value
+
+
+def _validate_env_value(value, v_type):
+  matched_list_type = re.match(r"^list\[(.*)]$", v_type)
+  if matched_list_type:
+    items = value if isinstance(value, list) else str(value).split()
+    for v in items:
+      _check_single_value(v, matched_list_type.group(1))
+  else:
+    _check_single_value(value, v_type)
 
 
 def _assert_and_expand_env_variable(env_name, env_type: str, env_value: str):
@@ -129,9 +144,12 @@ def _assert_and_expand_env_variable(env_name, env_type: str, env_value: str):
   """
   matched_list_type = re.match(r"^list\[(.*)]$", env_type)
   if matched_list_type:
-    expanded_value = ":".join(
-        _check_single_value(v, matched_list_type.group(1))
-        for v in env_value.split()
+    separator = " " if matched_list_type.group(1) == "key_value" else ":"
+    items = (
+        env_value if isinstance(env_value, list) else str(env_value).split()
+    )
+    expanded_value = separator.join(
+        _check_single_value(v, matched_list_type.group(1)) for v in items
     )
   else:
     expanded_value = _check_single_value(env_value, env_type)
@@ -287,8 +305,13 @@ def _parse_env_variable_fields(env_vars, predefined_envs, interactive: bool):
       default_action = env_var.get("default_action", [])
       prompt = f"{env_name}"
       if default_value is not None:
+        prompt_default = (
+            " ".join(str(v) for v in default_value)
+            if isinstance(default_value, list)
+            else default_value
+        )
         prompt = "{} ({})".format(
-            env_name, default_value if default_value else "EMPTY"
+            env_name, prompt_default if prompt_default else "EMPTY"
         )
 
       if interactive or default_value is None:
@@ -299,14 +322,14 @@ def _parse_env_variable_fields(env_vars, predefined_envs, interactive: bool):
             user_entered_value = default_value
             break
           try:
-            _check_single_value(user_entered_value, env_var["type"])
+            _validate_env_value(user_entered_value, env_var["type"])
             break
           except ValueError as e:
             log_w(f"{e.args[0]}. Try again.")
       else:
         # Take default action if the default value is not valid
         try:
-          _check_single_value(default_value, env_var["type"])
+          _validate_env_value(default_value, env_var["type"])
         except ValueError:
           if default_action:
             _run_action(default_action)

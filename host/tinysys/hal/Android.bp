@@ -27,7 +27,6 @@ package {
 //   vintf_fragments: ["android.hardware.contexthub-service.tinysys.xml"],
 cc_binary {
     name: "android.hardware.contexthub-service.tinysys",
-    cpp_std: "c++20",
     defaults: [
         "contexthub_hal_defaults",
         "hidl_defaults",

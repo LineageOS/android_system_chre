@@ -16,6 +16,8 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.app.IntentService;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -30,8 +32,6 @@ import android.os.RemoteException;
 import android.util.Log;
 
 import com.google.android.chre.test.chqts.ContextHubTestConstants;
-
-import org.junit.Assert;
 
 /**
  * A service that will create a PendingIntent-based ContextHubClient when started, and sends
@@ -107,7 +107,9 @@ public class GtsContextHubPendingIntentService extends IntentService {
     public void onHandleIntent(Intent intent) {
         mContextHubManager = (ContextHubManager) getSystemService(Context.CONTEXTHUB_SERVICE);
 
-        Assert.assertNotNull("Context Hub Manager not found", mContextHubManager);
+        assertWithMessage("Context Hub Manager not found")
+                .that(mContextHubManager)
+                .isNotNull();
 
         ContextHubInfo contextHubInfo = intent.getParcelableExtra(EXTRA_CONTEXT_HUB_INFO);
         if (contextHubInfo == null) {

@@ -207,6 +207,8 @@ void chppRegisterClient(struct ChppAppState *appContext, void *clientContext,
   clientState->index = appContext->registeredClientCount;
   clientState->context = clientContext;
   clientState->nextTimerTimeoutNs = CHPP_TIME_MAX;
+  chppMutexInit(&clientState->syncInit.mutex);
+  chppConditionVariableInit(&clientState->syncInit.condVar);
   appContext->registeredClientStates[appContext->registeredClientCount] =
       clientState;
 
@@ -254,10 +256,15 @@ void chppClientInit(struct ChppEndpointState *clientState, uint8_t handle) {
     clientState->handle = handle;
     chppMutexInit(&clientState->syncResponse.mutex);
     chppConditionVariableInit(&clientState->syncResponse.condVar);
+    chppMutexInit(&clientState->syncInit.mutex);
+    chppConditionVariableInit(&clientState->syncInit.condVar);
     clientState->everInitialized = true;
   }
 
+  chppMutexLock(&clientState->syncInit.mutex);
   clientState->initialized = true;
+  chppConditionVariableSignal(&clientState->syncInit.condVar);
+  chppMutexUnlock(&clientState->syncInit.mutex);
 }
 
 void chppClientDeinit(struct ChppEndpointState *clientState) {
@@ -266,7 +273,38 @@ void chppClientDeinit(struct ChppEndpointState *clientState) {
                   "Client H#%" PRIu8 " already deinitialized",
                   clientState->handle);
 
+  chppMutexLock(&clientState->syncInit.mutex);
   clientState->initialized = false;
+  chppMutexUnlock(&clientState->syncInit.mutex);
+}
+
+bool chppWaitForClientInit(struct ChppEndpointState *clientState,
+                           uint64_t timeoutMs) {
+  CHPP_NOT_NULL(clientState);
+
+  bool success = true;
+
+  if (!clientState->everInitialized) {
+    chppMutexInit(&clientState->syncInit.mutex);
+    chppConditionVariableInit(&clientState->syncInit.condVar);
+  }
+
+  chppMutexLock(&clientState->syncInit.mutex);
+  if (timeoutMs > 0) {
+    while (success && !clientState->initialized) {
+      success = chppConditionVariableTimedWait(&clientState->syncInit.condVar,
+                                               &clientState->syncInit.mutex,
+                                               timeoutMs * CHPP_NSEC_PER_MSEC);
+    }
+  }
+  success = clientState->initialized;
+  chppMutexUnlock(&clientState->syncInit.mutex);
+
+  if (!success) {
+    CHPP_LOGE("Client H#%" PRIu8 " init incomplete after %" PRIu64 " ms",
+              clientState->handle, timeoutMs);
+  }
+  return success;
 }
 
 void chppDeinitBasicClients(struct ChppAppState *context) {

@@ -17,7 +17,9 @@
 #include "gtest/gtest.h"
 
 #include "chre/util/fixed_size_vector.h"
+#include "test_util.h"
 
+using chre::CopyOnlyMemoryTrackingType;
 using chre::FixedSizeVector;
 
 namespace {
@@ -322,4 +324,18 @@ TEST(FixedSizeVector, IteratorAndResize) {
   while (index < 2) {
     EXPECT_EQ(vector[index++], *it_b++);
   }
+}
+
+TEST(FixedSizeVector, SwapDoesNotLeakWithCopyOnly) {
+  CopyOnlyMemoryTrackingType::sActiveAllocations = 0;
+  {
+    chre::FixedSizeVector<CopyOnlyMemoryTrackingType, 2> vec;
+    vec.push_back(CopyOnlyMemoryTrackingType());
+    vec.push_back(CopyOnlyMemoryTrackingType());
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 2);
+
+    vec.swap(0, 1);
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 2);
+  }
+  EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
 }

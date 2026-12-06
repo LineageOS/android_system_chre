@@ -52,11 +52,11 @@ constexpr Nanoseconds kWifiScanInterval = Nanoseconds(Seconds(10));
 //! A handle for the cyclic timer to request periodic on-demand wifi-scans.
 uint32_t gWifiScanTimerHandle;
 
-//! A global instance of wifi capabilities to use when reqeuesting wifi
+//! A global instance of wifi capabilities to use when requesting wifi
 //! functionality. This is populated at startup.
 uint32_t gWifiCapabilities;
 
-//! The last time in nanoseconds a wifi scan request was sucessfully made.
+//! The last time in nanoseconds a wifi scan request was successfully made.
 uint64_t gLastRequestTimeNs = 0;
 
 //! True if CHRE_WIFI_REQUEST_TYPE_REQUEST_SCAN mode is requested.
@@ -368,6 +368,8 @@ bool nanoappStart() {
     }
   }
 
+  chreConfigureHostSleepStateEvents(true);
+
   requestDelayedWifiScan();
   return true;
 }
@@ -389,6 +391,12 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
       break;
     case CHRE_EVENT_TIMER:
       handleTimerEvent(eventData);
+      break;
+    case CHRE_EVENT_HOST_AWAKE:
+      LOGI("Received host awake event");
+      break;
+    case CHRE_EVENT_HOST_ASLEEP:
+      LOGI("Received host asleep event");
       break;
     default:
       LOGW("Unhandled event type %" PRIu16, eventType);

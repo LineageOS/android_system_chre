@@ -15,6 +15,9 @@
  */
 package com.google.android.chre.test.setting;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.Context;
 import android.hardware.location.ContextHubClient;
 import android.hardware.location.ContextHubClientCallback;
@@ -31,8 +34,6 @@ import com.google.android.chre.nanoapp.proto.ChreSettingsTest;
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.protobuf.InvalidProtocolBufferException;
 
-import org.junit.Assert;
-
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -47,9 +48,13 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
 
     private static final long TEST_TIMEOUT_SECONDS = 30;
 
+    private static final long CHRE_SETTINGS_TEST_NANOAPP_ID = 0x476f6f6754000003L;
+
     private final NanoAppBinary mNanoAppBinary;
 
     private final long mNanoAppId;
+
+    private final boolean mIsStatic;
 
     private final ContextHubClient mContextHubClient;
 
@@ -69,15 +74,29 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
     private final AtomicBoolean mTestSetupComplete = new AtomicBoolean(false);
 
     public ContextHubSettingsTestExecutor(NanoAppBinary binary) {
-        mNanoAppBinary = binary;
-        mNanoAppId = mNanoAppBinary.getNanoAppId();
+        this(binary /* nanoAppBinary */,
+                binary.getNanoAppId() /* nanoAppId */,
+                false /* isStatic */);
+    }
+
+    public ContextHubSettingsTestExecutor() {
+        this(null /* nanoAppBinary */,
+                CHRE_SETTINGS_TEST_NANOAPP_ID /* nanoAppId */,
+                true /* isStatic */);
+    }
+
+    private ContextHubSettingsTestExecutor(
+                NanoAppBinary nanoAppBinary, long nanoAppId, boolean isStatic) {
+        mNanoAppBinary = nanoAppBinary;
+        mNanoAppId = nanoAppId;
+        mIsStatic = isStatic;
+
         Context context = InstrumentationRegistry.getTargetContext();
-        mContextHubManager =
-            (ContextHubManager) context.getSystemService(Context.CONTEXTHUB_SERVICE);
-        Assert.assertTrue(mContextHubManager != null);
+        mContextHubManager = context.getSystemService(ContextHubManager.class);
+        assertThat(mContextHubManager).isNotNull();
 
         List<ContextHubInfo> info = mContextHubManager.getContextHubs();
-        Assert.assertTrue(info.size() > 0);
+        assertThat(info.size() > 0).isTrue();
         mContextHubInfo = info.get(0);
 
         mContextHubClient = mContextHubManager.createClient(mContextHubInfo, this);
@@ -127,8 +146,15 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
      * Should be invoked before run() is invoked to set up the test, e.g. in a @Before method.
      */
     public void init() {
-        Assert.assertFalse("init() must not be invoked when already initialized", mInitialized);
-        ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        assertWithMessage("init() must not be invoked when already initialized")
+                .that(mInitialized).isFalse();
+        if (!mIsStatic) {
+            ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
 
         mInitialized = true;
     }
@@ -153,13 +179,13 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
                 testCommand.toByteArray());
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
-            Assert.fail("Failed to send message: result = " + result);
+            assertWithMessage("Failed to send message: result = " + result).fail();
         }
 
         boolean success = mCountDownLatch.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for signal: test setup", success);
-        Assert.assertTrue(
-                "Failed to set up test", mTestSetupComplete.get() || mTestResult.get() != null);
+        assertWithMessage("Timeout waiting for signal: test setup").that(success).isTrue();
+        assertWithMessage("Failed to set up test")
+                .that(mTestSetupComplete.get() || mTestResult.get() != null).isTrue();
     }
 
     /**
@@ -182,17 +208,23 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
                 testCommand.toByteArray());
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
-            Assert.fail("Failed to send message: result = " + result);
+            assertWithMessage("Failed to send message: result = " + result).fail();
         }
 
         boolean success = mCountDownLatch.await(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for signal: wait for test", success);
+        assertWithMessage("Timeout waiting for signal: wait for test").that(success).isTrue();
 
         if (mTestResult.get() == null) {
-            Assert.fail("No test result received");
+            assertWithMessage("No test result received").fail();
         } else {
-            Assert.assertEquals(
-                    ChreSettingsTest.TestResult.Code.PASSED, mTestResult.get().getCode());
+            if (mTestResult.get().hasErrorMessage()) {
+                assertWithMessage(mTestResult.get().getErrorMessage().toStringUtf8())
+                        .that(mTestResult.get().getCode())
+                        .isEqualTo(ChreSettingsTest.TestResult.Code.PASSED);
+            } else {
+                assertThat(mTestResult.get().getCode())
+                        .isEqualTo(ChreSettingsTest.TestResult.Code.PASSED);
+            }
         }
     }
 
@@ -201,9 +233,11 @@ public class ContextHubSettingsTestExecutor extends ContextHubClientCallback {
      */
     public void deinit() {
         if (mChreReset.get()) {
-            Assert.fail("CHRE reset during the test");
+            assertWithMessage("CHRE reset during the test").fail();
         }
-        ChreTestUtil.unloadNanoApp(mContextHubManager, mContextHubInfo, mNanoAppId);
+        if (!mIsStatic) {
+            ChreTestUtil.unloadNanoApp(mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
         mContextHubClient.close();
 
         mInitialized = false;

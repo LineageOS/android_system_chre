@@ -1233,8 +1233,9 @@ uint64_t *getNextRequestTimeoutNs(struct ChppAppState *appState,
                                       : &appState->nextServiceRequestTimeoutNs;
 }
 
-void chppCloseOpenRequests(struct ChppEndpointState *endpointState,
-                           enum ChppEndpointType type, bool clearOnly) {
+void chppCloseOpenRequestsWithError(struct ChppEndpointState *endpointState,
+                                    enum ChppEndpointType type, bool clearOnly,
+                                    uint8_t error) {
   CHPP_DEBUG_NOT_NULL(endpointState);
 
   bool recalcNeeded = false;
@@ -1249,7 +1250,7 @@ void chppCloseOpenRequests(struct ChppEndpointState *endpointState,
         CHPP_REQUEST_STATE_REQUEST_SENT) {
       recalcNeeded = true;
 
-      CHPP_LOGE("Closing open req #%" PRIu16 " clear %d", cmdIdx, clearOnly);
+      CHPP_LOGE("Closing open req #%" PRIu16 " clear %d error %" PRIu8, cmdIdx, clearOnly, error);
 
       if (clearOnly) {
         endpointState->outReqStates[cmdIdx].requestState =
@@ -1260,14 +1261,14 @@ void chppCloseOpenRequests(struct ChppEndpointState *endpointState,
         if (response == NULL) {
           CHPP_LOG_OOM();
         } else {
-          // Simulate receiving a timeout response.
+          // Simulate receiving a response with the given error.
           response->handle = endpointState->handle;
           response->type = type == CHPP_ENDPOINT_CLIENT
                                ? CHPP_MESSAGE_TYPE_SERVICE_RESPONSE
                                : CHPP_MESSAGE_TYPE_CLIENT_RESPONSE;
           response->transaction =
               endpointState->outReqStates[cmdIdx].transaction;
-          response->error = CHPP_APP_ERROR_TIMEOUT;
+          response->error = error;
           response->command = cmdIdx;
 
           chppAppProcessRxDatagram(appState, (uint8_t *)response,
@@ -1279,6 +1280,12 @@ void chppCloseOpenRequests(struct ChppEndpointState *endpointState,
   if (recalcNeeded) {
     chppRecalculateNextTimeout(appState, type);
   }
+}
+
+void chppCloseOpenRequests(struct ChppEndpointState *endpointState,
+                           enum ChppEndpointType type, bool clearOnly) {
+  chppCloseOpenRequestsWithError(endpointState, type, clearOnly,
+                                 CHPP_APP_ERROR_TIMEOUT);
 }
 
 bool chppAppRequestTimerTimeout(struct ChppEndpointState *endpointState,

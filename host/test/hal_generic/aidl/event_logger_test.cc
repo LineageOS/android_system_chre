@@ -24,6 +24,7 @@
 namespace aidl::android::hardware::contexthub {
 namespace {
 
+using ::testing::ContainsRegex;
 using ::testing::IsEmpty;
 using ::testing::Not;
 
@@ -156,5 +157,20 @@ TEST(EventLogger, dumpTheEventsAsString) {
   EXPECT_THAT(log.dump(), Not(IsEmpty()));
 }
 
+TEST(EventLogger, formatLocalTimeHandlesSubSecondsCorrectly) {
+  // 1714953600000 is 2024-05-06 00:00:00 UTC.
+  // Note: The specific HH:MM:SS will vary by the host machine's timezone,
+  // so we use regex to match the date and the padded milliseconds.
+
+  const std::string kExpectedTimeRegexPrefix =
+      "05-0[56] [0-2][0-9]:[0-5][0-9]:[0-5][0-9]\\.";
+
+  TestEventLogger log;
+  log.setNowMs(1714953600003LL);  // +3 milliseconds
+  log.logContextHubRestart();
+
+  std::string dumpOutput = log.dump();
+  EXPECT_THAT(dumpOutput, ContainsRegex(kExpectedTimeRegexPrefix + "003\n"));
+}
 }  // namespace
 }  // namespace aidl::android::hardware::contexthub

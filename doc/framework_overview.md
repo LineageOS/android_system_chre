@@ -14,13 +14,23 @@ See also:
 The CHRE reference implementation (hereafter referred to just as "CHRE" or "the
 CHRE framework") is developed primarily in C++17 using a modular object-oriented
 approach that separates common code from platform-specific code. CHRE is an
-event-based system, so CHRE is built around an event loop which executes nanoapp
-code as well as CHRE system callbacks. Per the CHRE API, nanoapps can’t execute
-in more than one thread at a time, so CHRE is structured around a single thread
-that executes the event loop, although there may be other threads in the system
-that support CHRE. The EventLoopManager is a Singleton object which owns the
-main state of the CHRE framework, including EventLoop and \*Manager classes for
-the various subsystems supported by CHRE.
+event-based system built around event loops (`EventLoop`), which execute nanoapp
+code as well as CHRE system callbacks.
+
+Per the CHRE API, an individual nanoapp instance cannot execute concurrently
+across multiple threads. However, the CHRE framework supports multi-threading
+by managing multiple `EventLoop` instances, each running on its own dedicated
+OS thread. The `EventLoopManager` is a Singleton object which owns the
+top-level state of the CHRE framework, managing a collection
+(`pw::span<EventLoop>`) of event loops and `*Manager` classes for the various
+subsystems supported by CHRE. When loading a nanoapp (such as during dynamic
+loading), the platform implementation determines which `EventLoop` instance
+will manage the nanoapp (which may take into account the
+`requestedThreadPriority` metadata field in `struct chreNslNanoappInfo` from
+`chre/platform/shared/nanoapp_support_lib_dso.h` or platform placement
+policies). This allows different nanoapps to run concurrently on separate
+threads while preserving single-threaded execution for each individual
+nanoapp.
 
 To get a better understanding of code structure and how it weaves between common
 and platform-specific components, it is helpful to trace the flow through a few
@@ -43,11 +53,11 @@ loading a nanoapp that has been passed in via the Context Hub HAL's
    link the code.
 
 2. Once the nanoapp code is loaded, the platform code calls
-   `EventLoopManager::deferCallback()` to switch context to the main CHRE thread
-   (if needed), so it can complete loading and starting the nanoapp.
-   `deferCallback()` effectively posts an event to the main event loop which
+   `EventLoopManager::deferCallback()` to switch context to the target CHRE event
+   loop thread (if needed), so it can complete loading and starting the nanoapp.
+   `deferCallback()` effectively posts an event to the target event loop which
    does not get delivered to any nanoapps. Instead, the purpose is to invoke the
-   supplied callback from the CHRE thread once the event is popped off the
+   supplied callback from the event loop thread once the event is popped off the
    queue.
 
 3. The (platform-specific) callback finalizes the newly constructed `Nanoapp`
@@ -57,8 +67,8 @@ loading a nanoapp that has been passed in via the Context Hub HAL's
 4. `EventLoop` takes ownership of the `Nanoapp` object (which is a composite of
    common and platform-specific data and functions, as described in the Platform
    Abstractions section), includes it in the collection of loaded nanoapps to
-   execute in the main event loop, updates `mCurrentNanoapp` to reference the
-   nanoapp it's about to execute, and calls into `PlatformNanoapp::start()`.
+   execute in that event loop, updates `mCurrentNanoapp` on that loop to reference
+   the nanoapp it's about to execute, and calls into `PlatformNanoapp::start()`.
 
 5. Since the mechanism of supporting dynamic linkage and position independent
    code can vary by platform, transferring control from the framework to a
@@ -82,11 +92,11 @@ Let's assume the nanoapp we've loaded in the previous section calls the
 
 3. `EventLoopManager::validateChreApiCall()` is invoked to confirm that this
    function is being called from the context of a nanoapp being executed within
-   the event loop (since associating the API call with a specific nanoapp is a
-   requirement of this API and many others, and the majority of the CHRE
-   framework code is only safe to execute from within the main CHRE thread), and
-   fetch a pointer to the current `Nanoapp` (i.e. it retrieves `mCurrentNanoapp`
-   set previosly by `EventLoop`).
+   its assigned event loop (since associating the API call with a specific nanoapp is a
+   requirement of this API and many others, and framework state operations must
+   be executed within the appropriate event loop thread), and fetch a pointer to
+   the current `Nanoapp` (i.e., it retrieves `mCurrentNanoapp` set previously by
+   that `EventLoop`).
 
 4. `SensorManager::setSensorRequest()` (via
    `EventLoopManager::getSensorRequestManager()`) is called to process the
@@ -111,7 +121,7 @@ sample has been generated and is delivered to the nanoapp for processing.
 
 1. Starting in platform-specific code, likely in a different thread, the
    accelerometer sample is received from the underlying sensor framework - this
-   typically happens in a different thread than the main CHRE thread, and within
+   typically happens in a separate driver/platform thread, and within
    the fully platform-specific `PlatformSensorManagerBase` class.
 
 2. As needed, memory is allocated to store the sample while it is being
@@ -121,21 +131,24 @@ sample has been generated and is delivered to the nanoapp for processing.
 3. `SensorRequestManager::handleSensorDataEvent()` is invoked (common code) to
    distribute the data to nanoapps.
 
-4. `SensorRequestManager` calls into `EventLoop` to post an event containing the
-   sensor data to all nanoapps registered for the broadcast event type
-   associated with accelerometer data, and sets `sensorDataEventFree()` as the
-   callback invoked after the system is done processing the event.
+4. `SensorRequestManager` calls into `EventLoopManager` / `EventLoop` to post
+   an event containing the sensor data to all nanoapps registered for the
+   broadcast event type associated with accelerometer data, and sets
+   `sensorDataEventFree()` as the callback invoked after the system is done
+   processing the event across all loops.
 
-5. `EventLoop` adds this event to its event queue and signals the CHRE thread.
+5. `EventLoopManager` posts the event to the event queue of each `EventLoop`
+   that manages registered nanoapps, signaling their respective OS threads.
 
-6. Now, within the context of the CHRE thread, once the event loop pops this
-   event off of its queue in `EventLoop::run()`, the `nanoappHandleEvent()`
-   function is invoked (via `PlatformNanoapp`, as with `nanoappStart`) for each
-   nanoapp that should receive the event.
+6. Now, within the context of each relevant `EventLoop` thread, once the event
+   loop pops this event off of its queue in `EventLoop::run()`, the
+   `nanoappHandleEvent()` function is invoked (via `PlatformNanoapp`, as with
+   `nanoappStart`) for each nanoapp managed by that event loop that should
+   receive the event.
 
-7. Once the event has been processed by each nanoapp, the free callback
-   (`sensorDataEventFree()`), is called to release any memory or do other
-   necessary cleanup actions now that the event is complete.
+7. Once the event has been processed by all target nanoapps across all event
+   loops, the free callback (`sensorDataEventFree()`) is called to release any
+   memory or do other necessary cleanup actions.
 
 ## Platform Abstractions
 

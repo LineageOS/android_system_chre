@@ -16,6 +16,8 @@
 
 package com.google.android.gts.locationcontext;
 
+import android.hardware.location.ContextHubInfo;
+import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
 
 import androidx.test.runner.AndroidJUnit4;
@@ -36,11 +38,22 @@ import org.junit.runner.RunWith;
 public class GtsContextHubAudioConcurrencyTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final NanoAppBinary mNanoAppBinary = ContextHubHostTestUtil.createNanoAppBinary(
-                            getContextHubInfo(), "chre_audio_concurrency_test.napp");
-    private final ContextHubAudioConcurrencyTestExecutor mExecutor =
-            new ContextHubAudioConcurrencyTestExecutor(
-                    getContextHubManager(), getContextHubInfo(), mNanoAppBinary);
+    private final ContextHubAudioConcurrencyTestExecutor mExecutor;
+
+    public GtsContextHubAudioConcurrencyTest() {
+        ContextHubManager manager = getContextHubManager();
+        ContextHubInfo info = getContextHubInfo();
+
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubAudioConcurrencyTestExecutor(
+                    manager, info);
+        } else {
+            NanoAppBinary binary = ContextHubHostTestUtil.createNanoAppBinary(
+                    info, "chre_audio_concurrency_test.napp");
+            mExecutor = new ContextHubAudioConcurrencyTestExecutor(
+                    manager, info, binary);
+        }
+    }
 
     @Before
     public void setUp() {

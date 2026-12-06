@@ -44,6 +44,17 @@ class Buffer : private BufferBase {
   static_assert(std::is_trivially_destructible<ElementType>::value,
                 "ElementType must be trivially destructible");
 
+  Buffer() = default;
+
+  Buffer(Buffer &&other) : BufferBase() {
+    mBuffer = other.mBuffer;
+    mSize = other.mSize;
+    mBufferRequiresFree = other.mBufferRequiresFree;
+    other.mBuffer = nullptr;
+    other.mSize = 0;
+    other.mBufferRequiresFree = false;
+  }
+
   /**
    * @return the data buffered here.
    */

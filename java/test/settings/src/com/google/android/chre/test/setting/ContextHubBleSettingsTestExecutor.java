@@ -18,7 +18,6 @@ package com.google.android.chre.test.setting;
 
 import static androidx.test.espresso.intent.matcher.IntentMatchers.hasExtra;
 
-import static com.google.common.truth.Truth.assertThat;
 import static com.google.common.truth.Truth.assertWithMessage;
 
 import static org.mockito.Mockito.any;
@@ -26,7 +25,7 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.timeout;
 import static org.mockito.Mockito.verify;
 
-import android.app.Instrumentation;
+import android.Manifest;
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
 import android.content.BroadcastReceiver;
@@ -35,6 +34,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.location.NanoAppBinary;
 import android.util.Log;
+
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.google.android.chre.nanoapp.proto.ChreSettingsTest;
@@ -42,7 +42,10 @@ import com.google.android.utils.chre.SettingsUtil;
 
 import org.hamcrest.Matcher;
 import org.hamcrest.core.AllOf;
+import org.hamcrest.core.AnyOf;
 import org.mockito.hamcrest.MockitoHamcrest;
+
+import java.util.Optional;
 
 /** A test to check for behavior when Bluetooth settings are changed. */
 public class ContextHubBleSettingsTestExecutor {
@@ -51,24 +54,43 @@ public class ContextHubBleSettingsTestExecutor {
     private final Context mContext =
             InstrumentationRegistry.getInstrumentation().getTargetContext();
 
-    private final BluetoothAdapter mAdapter;
+    private BluetoothAdapter mAdapter;
 
-    private final ContextHubSettingsTestExecutor mExecutor;
+    private ContextHubSettingsTestExecutor mExecutor;
 
-    private final SettingsUtil mSettingsUtil;
+    private SettingsUtil mSettingsUtil;
 
     private boolean mInitialBluetoothEnabled;
     private boolean mInitialScanningEnabled;
     private boolean mInitialAirplaneMode;
 
     public ContextHubBleSettingsTestExecutor(NanoAppBinary binary) {
+        initialize(Optional.ofNullable(binary));
+    }
+
+    public ContextHubBleSettingsTestExecutor() {
+        initialize(Optional.empty());
+    }
+
+    private void initialize(Optional<NanoAppBinary> binaryOpt) {
         mAdapter = mContext.getSystemService(BluetoothManager.class).getAdapter();
-        mExecutor = new ContextHubSettingsTestExecutor(binary);
         mSettingsUtil = new SettingsUtil(mContext);
+
+        if (binaryOpt.isPresent()) {
+            mExecutor = new ContextHubSettingsTestExecutor(binaryOpt.get());
+        } else {
+            mExecutor = new ContextHubSettingsTestExecutor();
+        }
     }
 
     /** Should be called in a @Before method. */
     public void setUp() throws InterruptedException {
+        InstrumentationRegistry.getInstrumentation()
+                .getUiAutomation()
+                .adoptShellPermissionIdentity(
+                        Manifest.permission.BLUETOOTH_CONNECT,
+                        Manifest.permission.BLUETOOTH_SCAN,
+                        Manifest.permission.BLUETOOTH_PRIVILEGED);
         mInitialBluetoothEnabled = mSettingsUtil.isBluetoothEnabled();
         mInitialScanningEnabled = mSettingsUtil.isBluetoothScanningAlwaysEnabled();
         mInitialAirplaneMode = mSettingsUtil.isAirplaneModeOn();
@@ -79,6 +101,13 @@ public class ContextHubBleSettingsTestExecutor {
                         + (" isAirplaneModeOn=" + mInitialAirplaneMode));
         mSettingsUtil.setAirplaneMode(false /* enable */);
         mExecutor.init();
+
+        // Wait for the initial setting sync to complete before test modifies settings.
+        try {
+            Thread.sleep(2000);
+        } catch (InterruptedException e) {
+            assertWithMessage(e.getMessage()).fail();
+        }
     }
 
     public void runBleScanningTest() throws InterruptedException {
@@ -95,6 +124,9 @@ public class ContextHubBleSettingsTestExecutor {
         mSettingsUtil.setBluetooth(mInitialBluetoothEnabled);
         mSettingsUtil.setBluetoothScanningSettings(mInitialScanningEnabled);
         mSettingsUtil.setAirplaneMode(mInitialAirplaneMode);
+        InstrumentationRegistry.getInstrumentation()
+                .getUiAutomation()
+                .dropShellPermissionIdentity();
     }
 
     @SafeVarargs
@@ -114,7 +146,7 @@ public class ContextHubBleSettingsTestExecutor {
     }
 
     /** return true if a state change occurred */
-    private void setBluetoothMode(int wantedState) {
+    private void setBluetoothMode(int wantedState) throws InterruptedException {
         BroadcastReceiver receiver = mock(BroadcastReceiver.class);
         mContext.registerReceiver(
                 receiver, new IntentFilter(BluetoothAdapter.ACTION_BLE_STATE_CHANGED));
@@ -129,19 +161,25 @@ public class ContextHubBleSettingsTestExecutor {
                     mSettingsUtil.setBluetooth(true);
                 }
                 case BluetoothAdapter.STATE_BLE_ON -> {
-                    if (!mAdapter.isBleScanAlwaysAvailable()) {
-                        try {
-                            // Wait to ensure settings is propagated to Bluetooth
-                            Thread.sleep(1000);
-                        } catch (InterruptedException e) {
-                            assertWithMessage(e.getMessage()).fail();
-                        }
+                    int maxRetries = 40;
+                    int retryDelayMs = 50;
+                    int retries = 0;
+                    while (!mAdapter.isBleScanAlwaysAvailable() && retries < maxRetries) {
+                        // Wait to ensure the settings change is propagated to Bluetooth
+                        Thread.sleep(retryDelayMs);
+                        retries++;
                     }
                     // staying in BLE_ON is not possible without the scan setting
-                    assertThat(mAdapter.isBleScanAlwaysAvailable()).isTrue();
+                    assertWithMessage(
+                                    "Bluetooth scanning setting change failed to propagate to"
+                                            + " BluetoothAdapter after waiting "
+                                            + (maxRetries * retryDelayMs)
+                                            + "ms")
+                            .that(mAdapter.isBleScanAlwaysAvailable())
+                            .isTrue();
                     // When Bluetooth is ON, calling enableBLE will not do anything on its own. We
                     // also need to disable the classic Bluetooth
-                    assertThat(mAdapter.enableBLE()).isTrue();
+                    assertWithMessage("Failed to enable BLE").that(mAdapter.enableBLE()).isTrue();
                     mSettingsUtil.setBluetooth(false);
                 }
                 case BluetoothAdapter.STATE_OFF -> {
@@ -149,7 +187,18 @@ public class ContextHubBleSettingsTestExecutor {
                 }
             }
 
-            verifyIntentReceived(receiver, hasExtra(BluetoothAdapter.EXTRA_STATE, wantedState));
+            // Some devices will directly transition to STATE_BLE_ON skipping STATE_OFF.
+            if (wantedState == BluetoothAdapter.STATE_OFF) {
+                verifyIntentReceived(
+                        receiver,
+                        AnyOf.anyOf(
+                                hasExtra(BluetoothAdapter.EXTRA_STATE,
+                                         BluetoothAdapter.STATE_OFF),
+                                hasExtra(BluetoothAdapter.EXTRA_STATE,
+                                         BluetoothAdapter.STATE_BLE_ON)));
+            } else {
+                verifyIntentReceived(receiver, hasExtra(BluetoothAdapter.EXTRA_STATE, wantedState));
+            }
         } finally {
             mContext.unregisterReceiver(receiver);
         }
@@ -187,13 +236,27 @@ public class ContextHubBleSettingsTestExecutor {
 
         try {
             // Wait to ensure settings are propagated to CHRE path
-            Thread.sleep(2000);
+            Thread.sleep(3000);
         } catch (InterruptedException e) {
             assertWithMessage(e.getMessage()).fail();
         }
 
-        assertThat(mSettingsUtil.isBluetoothEnabled()).isEqualTo(enableBluetooth);
-        assertThat(mSettingsUtil.isBluetoothScanningAlwaysEnabled()).isEqualTo(enableScanning);
+        assertWithMessage(
+                "Bluetooth could not be %s (runTest parameters: enableBluetooth=%s, "
+                        + "enableScanning=%s)",
+                enableBluetooth ? "enabled" : "disabled",
+                enableBluetooth,
+                enableScanning)
+                .that(mSettingsUtil.isBluetoothEnabled())
+                .isEqualTo(enableBluetooth);
+        assertWithMessage(
+                "Bluetooth scanning could not be %s (runTest parameters: enableBluetooth=%s, "
+                        + "enableScanning=%s)",
+                enableScanning ? "enabled" : "disabled",
+                enableBluetooth,
+                enableScanning)
+                .that(mSettingsUtil.isBluetoothScanningAlwaysEnabled())
+                .isEqualTo(enableScanning);
 
         boolean enableFeature = enableBluetooth || enableScanning;
         ChreSettingsTest.TestCommand.State state =

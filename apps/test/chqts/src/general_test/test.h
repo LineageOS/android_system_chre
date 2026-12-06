@@ -24,6 +24,9 @@
 
 namespace general_test {
 
+constexpr uint64_t kGeneralTestAppId = 0x476f6f6754000000;
+constexpr uint64_t kGeneralTest2AppId = 0x476f6f6754000001;
+
 /**
  * Abstract base for all test cases.
  */

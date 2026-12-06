@@ -288,7 +288,7 @@ ScopedAStatus HalClient::connectEndpoint(
   if (isEndpointConnected(endpointId)) {
     // Connecting the endpoint again even though it is already connected to let
     // HAL and/or CHRE be the single place to control the behavior.
-    LOGW("Endpoint id %" PRIu16 " of %s is already connected", endpointId,
+    LOGW("Endpoint ID %" PRIu16 " of %s is already connected", endpointId,
          mClientName.c_str());
   }
   ScopedAStatus result = callIfConnected(
@@ -298,7 +298,7 @@ ScopedAStatus HalClient::connectEndpoint(
   if (result.isOk()) {
     insertConnectedEndpoint(hostEndpointInfo);
   } else {
-    LOGE("Failed to connect endpoint id %" PRIu16 " of %s",
+    LOGE("Failed to connect endpoint ID %" PRIu16 " of %s",
          hostEndpointInfo.hostEndpointId, mClientName.c_str());
   }
   return result;
@@ -308,7 +308,7 @@ ScopedAStatus HalClient::disconnectEndpoint(HostEndpointId hostEndpointId) {
   if (!isEndpointConnected(hostEndpointId)) {
     // Disconnecting the endpoint again even though it is already disconnected
     // to let HAL and/or CHRE be the single place to control the behavior.
-    LOGW("Endpoint id %" PRIu16 " of %s is already disconnected",
+    LOGW("Endpoint ID %" PRIu16 " of %s is already disconnected",
          hostEndpointId, mClientName.c_str());
   }
   ScopedAStatus result = callIfConnected(
@@ -318,7 +318,7 @@ ScopedAStatus HalClient::disconnectEndpoint(HostEndpointId hostEndpointId) {
   if (result.isOk()) {
     removeConnectedEndpoint(hostEndpointId);
   } else {
-    LOGE("Failed to disconnect the endpoint id %" PRIu16 " of %s",
+    LOGE("Failed to disconnect the endpoint ID %" PRIu16 " of %s",
          hostEndpointId, mClientName.c_str());
   }
   return result;
@@ -328,7 +328,7 @@ ScopedAStatus HalClient::sendMessage(const ContextHubMessage &message) {
   uint16_t hostEndpointId = message.hostEndPoint;
   if (!isEndpointConnected(hostEndpointId)) {
     // This is still allowed now but in the future an error will be returned.
-    LOGW("Endpoint id %" PRIu16
+    LOGW("Endpoint ID %" PRIu16
          " of %s is unknown or disconnected. Message sending will be skipped "
          "in the future",
          hostEndpointId, mClientName.c_str());

@@ -25,6 +25,24 @@
 namespace chre {
 
 /**
+ * The unused storage for memory pools maintains the list of free slots. As
+ * such, a union is used to allow storage of both the Element and the index of
+ * the next free block in the same space.
+ */
+template <typename ElementType>
+union MemoryPoolBlock {
+  //! Intentionally not destructing any leaked blocks, will consider doing
+  //! this differently later if required.
+  ~MemoryPoolBlock() = delete;
+
+  //! The element stored in the slot.
+  ElementType mElement;
+
+  //! The index of the next free block in the unused storage.
+  size_t mNextFreeBlockIndex;
+};
+
+/**
  * A memory pool (slab allocator) used for very efficient allocation and
  * deallocation of objects with a uniform size. The goal is to avoid costly
  * malloc/free calls.
@@ -48,6 +66,8 @@ namespace chre {
 template <typename ElementType, size_t kSize>
 class MemoryPool : public NonCopyable {
  public:
+  using MemoryPoolBlock = chre::MemoryPoolBlock<ElementType>;
+
   /**
    * Function used to decide if an element in the pool matches a certain
    * condition.
@@ -133,24 +153,6 @@ class MemoryPool : public NonCopyable {
   bool empty() {
     return mFreeBlockCount == kSize;
   }
-
- private:
-  /**
-   * The unused storage for this MemoryPool maintains the list of free slots.
-   * As such, a union is used to allow storage of both the Element and the index
-   * of the next free block in the same space.
-   */
-  union MemoryPoolBlock {
-    //! Intentionally not destructing any leaked blocks, will consider doing
-    //! this differently later if required.
-    ~MemoryPoolBlock() = delete;
-
-    //! The element stored in the slot.
-    ElementType mElement;
-
-    //! The index of the next free block in the unused storage.
-    size_t mNextFreeBlockIndex;
-  };
 
   //! The number of bits in a uint32_t.
   static constexpr size_t kBitSizeOfUInt32 = sizeof(uint32_t) * 8;

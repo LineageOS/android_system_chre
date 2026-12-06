@@ -44,6 +44,9 @@ class PlatformSensorManagerBase {
   static void biasEventCallback(uint32_t sensorHandle, void *biasData);
   static void flushCompleteCallback(uint32_t sensorHandle,
                                     uint32_t flushRequestId, uint8_t errorCode);
+  static void configureSensorAsyncCallback(uint32_t sensorHandle,
+                                           uint32_t configureRequestId,
+                                           uint8_t errorCode);
 };
 
 }  // namespace chre

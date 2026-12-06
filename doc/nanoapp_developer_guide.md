@@ -132,36 +132,154 @@ implementation. This includes:
 
 ## Interacting with the Host
 
-Nanoapps can interact with one or more clients on the host (applications
-processor) through a flexible binary message-passing interface. For simple
-interactions in cases where the lowest memory footprint is desired, using only
-the built-in message type field with no additional payload, or passing
-hand-rolled packed C-style structures (e.g. using Java’s ByteBuffer on the
-client side) can work, though this approach can be error-prone. Using a
+Nanoapps interact with clients on the host (applications processor) or other
+offload components through a flexible binary message-passing interface. For
+simple interactions where lowest memory footprint is desired, using only the
+built-in message type field with no additional payload, or passing packed
+C-style structures can work, though this approach is error-prone. Using a
 well-defined serialization format, such as Protocol Buffers (see the Using
-NanoPB section below) or FlatBuffers, is usually a better choice.
+Nanopb section below) or FlatBuffers, is strongly recommended.
 
-There are a few common tips to keep in mind when interacting with the host:
+### Session-Based Messaging (Recommended)
 
-1. Nanoapp binaries are usually updated independently from client code - watch
-out for compatibility issues arising from changes to the messaging protocol, and
-use a serialization format like Protocol Buffers if possible.
+Starting in CHRE API v1.11, **session-based messaging** (`chre/msg.h`) provides
+a unified interface for communicating with arbitrary endpoints (host frameworks,
+privileged Android applications, native daemon processes, or other nanoapps).
+Communication is structured around **Endpoints**, **Messages**, and **Sessions**
+(optionally scoped to a published **Service** descriptor).
 
-2. Nanoapp messages to the host always wake it up if it’s asleep. If this is not
-required, nanoapps are encouraged to batch their messages and opportunistically
-send when the host wakes up for another reason (see
-`chreConfigureHostSleepStateEvents()`).
+#### Client Flow (Initiating a Session)
 
-3. After calling `chreSendMessageToHostEndpoint()`, ownership of the memory
-associated with the message payload is assigned to the framework. Do not modify
-it until the free callback is invoked.
+1. **Configure Notifications**: In `nanoappStart()`, register for endpoint
+   readiness events via `chreMsgConfigureServiceReadyEvents(...)` or
+   `chreMsgConfigureEndpointReadyEvents(...)`.
+2. **Open Session**: When `CHRE_EVENT_MSG_SERVICE_READY` or
+   `CHRE_EVENT_MSG_ENDPOINT_READY` is received in `nanoappHandleEvent()`, call
+   `chreMsgSessionOpenAsync(...)` to initiate connection.
+3. **Handle Session Status**: CHRE delivers `CHRE_EVENT_MSG_SESSION_OPENED`
+   (containing `struct chreMsgSessionInfo`) upon success. Save `sessionId` to
+   transmit subsequent messages. If rejected or failed,
+   `CHRE_EVENT_MSG_SESSION_CLOSED` is delivered instead.
+4. **Send & Receive**: Transmit datagrams over the active session ID using
+   `chreMsgSend(...)`. Incoming messages arrive via
+   `CHRE_EVENT_MSG_FROM_ENDPOINT` (`struct chreMsgMessageFromEndpointData`).
+5. **Teardown**: Close active sessions via `chreMsgSessionCloseAsync(...)` when
+   communication is no longer required.
 
-4. Nanoapp messaging should be unicast, unless broadcast messaging is strictly
-necessary. Design the messaging protocol such that the client initiates
-communication, and save the host endpoint ID in the nanoapp to use when sending
-replies.
+#### Server Flow (Responding to a Session)
+
+1. **Publish Services**: In `nanoappStart()`, publish supported service
+   descriptors via `chreMsgPublishServices(...)`.
+2. **Handle Incoming Sessions**: When `CHRE_EVENT_MSG_SESSION_OPENED` arrives,
+   inspect initiator metadata. To accept, save the `sessionId`. To reject, call
+   `chreMsgSessionCloseAsync(...)`.
+
+#### Example Code
+
+```cpp
+#include <chre.h>
+#include <chre/msg.h>
+
+constexpr char kServiceDescriptor[] = "com.example.proto.MyService";
+uint16_t gSessionId = CHRE_MSG_SESSION_ID_INVALID;
+
+void freeCallback(void* msg, size_t size) {
+  // Free heap allocation or return static buffer to pool
+}
+
+bool nanoappStart() {
+  return chreMsgConfigureServiceReadyEvents(
+      CHRE_MSG_HUB_ID_ANY, kServiceDescriptor, /* enable= */ true);
+}
+
+void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
+                        const void* eventData) {
+  switch (eventType) {
+    case CHRE_EVENT_MSG_SERVICE_READY: {
+      auto* event = static_cast<const chreMsgServiceReadyEvent*>(eventData);
+      chreMsgSessionOpenAsync(event->hubId, event->endpointId,
+                              kServiceDescriptor);
+      break;
+    }
+    case CHRE_EVENT_MSG_SESSION_OPENED: {
+      auto* info = static_cast<const chreMsgSessionInfo*>(eventData);
+      gSessionId = info->sessionId;
+      break;
+    }
+    case CHRE_EVENT_MSG_FROM_ENDPOINT: {
+      auto* msg = static_cast<const chreMsgMessageFromEndpointData*>(eventData);
+      // Process msg->message and send response
+      if (gSessionId != CHRE_MSG_SESSION_ID_INVALID) {
+        char* reply = static_cast<char*>(chreHeapAlloc(10));
+        chreMsgSend(reply, 10, /* messageType= */ 1, gSessionId,
+                    /* messagePermissions= */ 0, freeCallback);
+      }
+      break;
+    }
+    case CHRE_EVENT_MSG_SESSION_CLOSED: {
+      gSessionId = CHRE_MSG_SESSION_ID_INVALID;
+      break;
+    }
+  }
+}
+
+void nanoappEnd() {}
+```
+
+### Legacy Stateless Messaging
+
+Prior to CHRE API v1.11, communication with host applications relied on
+stateless messaging APIs like `chreSendMessageToHostEndpoint()`. While still
+supported for legacy compatibility, new nanoapps should use session-based
+messaging.
+
+### Host Communication Best Practices
+
+There are a few important tips to keep in mind for host communication:
+
+1. **Protocol Compatibility**: Nanoapp binaries are updated independently from
+   client code. Guard against protocol mismatches by using versioned schema
+   formats like Protocol Buffers.
+2. **Power Efficiency**: Messaging the host wakes up the application processor
+   if asleep. Opportunistically batch non-urgent messages to send when the host
+   wakes up for another reason (see `chreConfigureHostSleepStateEvents()`).
+3. **Memory Ownership**: After calling `chreMsgSend()` or legacy send APIs,
+   ownership of message memory transfers to framework. Do not modify or free
+   the buffer until the completion callback is triggered.
+4. **Targeted Routing**: Always direct messages to specific session or endpoint
+   IDs. Avoid broadcast messaging unless strictly necessary.
 
 ## Interacting with Other Nanoapps
+
+While most nanoapps primarily interact with clients on the host, nanoapps can
+also provide services to or consume functionality from other nanoapps within
+CHRE.
+
+### Session-Based Messaging (Recommended)
+
+Starting in CHRE API v1.11, **session-based messaging** (`chre/msg.h`) serves as
+the unified mechanism for both host-to-nanoapp and nanoapp-to-nanoapp
+communication. Because endpoints in session-based messaging can be other
+nanoapps (`CHRE_MSG_ENDPOINT_TYPE_NANOAPP`), interacting with peer nanoapps
+follows the exact same client and server workflows described in the Interacting
+with the Host section:
+
+1. **Service Discovery**: A server nanoapp publishes its supported service
+   descriptors via `chreMsgPublishServices(...)`. A client nanoapp configures
+   readiness notifications via `chreMsgConfigureServiceReadyEvents(...)`.
+2. **Session Initiation**: When `CHRE_EVENT_MSG_SERVICE_READY` arrives, the
+   client initiates connection via `chreMsgSessionOpenAsync(...)`.
+3. **Bidirectional Messaging**: Once established
+   (`CHRE_EVENT_MSG_SESSION_OPENED`), both nanoapps exchange datagrams over the
+   session ID via `chreMsgSend(...)` and process incoming data via
+   `CHRE_EVENT_MSG_FROM_ENDPOINT`.
+
+For a comprehensive reference implementation of nanoapp-to-nanoapp session
+messaging and Pigweed RPC integration, refer to
+`apps/test/common/endpoint_echo_test_initiator/src/endpoint_echo_test_initiator_manager.cc`
+under `system/chre`.
+
+### Legacy Event Passing
 
 While most nanoapps are only concerned with providing functionality for a single
 client on the host, it is possible for a nanoapp to provide services to other
@@ -268,7 +386,11 @@ following standard library features are not meant to be used by nanoapps:
 
 * C++ exceptions and run-time type information (RTTI)
 * Standard library multi-threading support, including C++ library headers
-` <thread>`, `<mutex>`, `<atomic>`, `<future>`, etc.
+  `<thread>`, `<mutex>`, `<atomic>`, `<future>`, etc. (Note: While CHRE supports
+  running multiple `EventLoop` instances concurrently on separate threads,
+  each individual nanoapp instance is assigned to a single `EventLoop` by the
+  platform (e.g., during dynamic loading) and executes sequentially without
+  internal concurrency)
 * C and C++ Standard Input/Output libraries
 * C++ Standard Template Library (STL)
 * C++ Standard Regular Expressions library

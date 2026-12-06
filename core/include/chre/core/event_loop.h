@@ -149,9 +149,24 @@ class EventLoop : public NonCopyable {
    * @param message Pointer to the message data
    * @param messageSize Size of the message
    */
-  void invokeMessageFreeFunction(uint64_t appId,
-                                 chreMessageFreeFunction *freeFunction,
-                                 void *message, size_t messageSize);
+  void invokeMessageFreeCbByAppId(uint64_t appId,
+                                  chreMessageFreeFunction *freeFunction,
+                                  void *message, size_t messageSize);
+
+  /**
+   * Invokes a message to host free callback supplied by the given nanoapp
+   * (identified by instance ID). Ensures that the calling context is updated
+   * appropriately.
+   *
+   * @param instanceId Identifies the nanoapp that sent this message and
+   * supplied the free callback
+   * @param freeFunction The non-null message free callback given by the nanoapp
+   * @param message Pointer to the message data
+   * @param messageSize Size of the message
+   */
+  void invokeMessageFreeCbByInstanceId(uint16_t instanceId,
+                                       chreMessageFreeFunction *freeFunction,
+                                       void *message, size_t messageSize);
 
   /**
    * Invokes the Nanoapp's start callback, and if successful, adds it to the
@@ -232,86 +247,6 @@ class EventLoop : public NonCopyable {
       CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   /**
-   * Posts an event to a nanoapp that is currently running (or all nanoapps if
-   * the target instance ID is kBroadcastInstanceId). A senderInstanceId cannot
-   * be provided to this method because it must only be used to post events
-   * sent by the system. If the event fails to post and the event loop thread is
-   * running, this is considered a fatal error. If the thread is not running
-   * (e.g. CHRE is shutting down), the event is silently dropped and the free
-   * callback is invoked prior to returning (if not null).
-   *
-   * Safe to call from any thread.
-   *
-   * @param eventType Event type identifier, which implies the type of eventData
-   * @param eventData The data being posted
-   * @param freeCallback Function to invoke to when the event has been processed
-   *        by all recipients; this must be safe to call immediately, to handle
-   *        the case where CHRE is shutting down
-   * @param targetInstanceId The instance ID of the destination of this event
-   * @param targetGroupMask Mask used to limit the recipients that are
-   *        registered to receive this event
-   *
-   * @see postLowPriorityEventOrFree
-   */
-  void postEventOrDie(uint16_t eventType, void *eventData,
-                      chreEventCompleteFunction *freeCallback,
-                      uint16_t targetInstanceId = kBroadcastInstanceId,
-                      uint16_t targetGroupMask = kDefaultTargetGroupMask);
-
-  /**
-   * Posts an event to a nanoapp that is currently running (or all nanoapps if
-   * the target instance ID is kBroadcastInstanceId). If the event fails to
-   * post, freeCallback is invoked prior to returning (if not null).
-   *
-   * Safe to call from any thread.
-   *
-   * @param eventType Event type identifier, which implies the type of eventData
-   * @param eventData The data being posted
-   * @param freeCallback Function to invoke to when the event has been processed
-   *        by all recipients; this must be safe to call immediately, to handle
-   *        the case where CHRE is shutting down
-   * @param senderInstanceId The instance ID of the sender of this event
-   * @param targetInstanceId The instance ID of the destination of this event
-   * @param targetGroupMask Mask used to limit the recipients that are
-   *        registered to receive this event
-   *
-   * @return true if the event was successfully added to the queue.
-   *
-   * @see chreSendEvent
-   */
-  bool postLowPriorityEventOrFree(
-      uint16_t eventType, void *eventData,
-      chreEventCompleteFunction *freeCallback,
-      uint16_t senderInstanceId = kSystemInstanceId,
-      uint16_t targetInstanceId = kBroadcastInstanceId,
-      uint16_t targetGroupMask = kDefaultTargetGroupMask);
-
-  /**
-   * Posts an event for processing by the system from within the context of the
-   * CHRE thread. Uses the same underlying event queue as is used for nanoapp
-   * events, but gives the ability to provide an additional data pointer. If the
-   * event loop is running and the system event can't be posted (i.e. queue is
-   * full), then a fatal error is raised.
-   *
-   * Safe to call from any thread.
-   *
-   * @param eventType Event type identifier, which is forwarded to the callback
-   * @param eventData Arbitrary data to pass to the callback
-   * @param callback Function to invoke from the context of the CHRE thread
-   * @param extraData Additional arbitrary data to provide to the callback
-   *
-   * @return true if successfully posted; false ONLY IF the CHRE event loop is
-   *         shutting down and not accepting any new events - in this case,
-   *         the callback will not be invoked and any allocated memory must be
-   *         cleaned up
-   *
-   * @see postEventOrDie
-   * @see EventLoopManager::deferCallback
-   */
-  bool postSystemEvent(uint16_t eventType, void *eventData,
-                       SystemEventCallbackFunction *callback, void *extraData);
-
-  /**
    * Posts a pre-allocated Event to the event loop.
    *
    * @param event A pre-allocated Event pointer, or null if allocation failed,
@@ -377,7 +312,7 @@ class EventLoop : public NonCopyable {
    *
    * @see chreGetNanoappInfoByAppId
    */
-  bool populateNanoappInfoForAppId(uint64_t appId,
+  bool populateNanoappInfoForAppId(uint64_t appId, uint32_t targetApiVersion,
                                    struct chreNanoappInfo *info) const;
 
   /**
@@ -387,6 +322,7 @@ class EventLoop : public NonCopyable {
    * @see chreGetNanoappInfoByInstanceId
    */
   bool populateNanoappInfoForInstanceId(uint16_t instanceId,
+                                        uint32_t targetApiVersion,
                                         struct chreNanoappInfo *info) const;
 
   /**
@@ -401,8 +337,11 @@ class EventLoop : public NonCopyable {
    *
    * @param debugDump The debug dump wrapper where a string can be printed
    *     into one of the buffers.
+   * @param logFrameworkWakeStats True if should log framework triggered host
+   *     wakeup stats.
    */
-  void logStateToBuffer(DebugDumpWrapper &debugDump) const;
+  void logStateToBuffer(DebugDumpWrapper &debugDump,
+                        bool logFrameworkWakeStats) const;
 
   /**
    * Executes function for each nanoapp in the event loop. If function
@@ -452,6 +391,10 @@ class EventLoop : public NonCopyable {
 
   inline uint32_t getNumEventsDropped() const {
     return mNumDroppedLowPriEvents;
+  }
+
+  inline uint16_t getMaxQueueDelayMs() const {
+    return mMaxQueueDelayMs;
   }
 
   /**
@@ -538,11 +481,14 @@ class EventLoop : public NonCopyable {
   //! The number of events dropped due to capacity limits
   uint32_t mNumDroppedLowPriEvents = 0;
 
+  //! The maximum delay experienced by an event in the queue
+  uint16_t mMaxQueueDelayMs = 0;
+
   //! The timer used to cycle nanoapp wakeup buckets.
   TimerHandle mCycleWakeupBucketsHandle = CHRE_TIMER_INVALID;
 
   //! The instance ID generated by getNextInstanceId().
-  uint32_t mNextInstanceId{kSystemInstanceId + 1};
+  uint32_t mNextInstanceId{kSystemInstanceId};
 
   //! A stack-based list of events that are being freed. This list may
   //! contain multiple elements if multiple events are being freed
@@ -576,9 +522,24 @@ class EventLoop : public NonCopyable {
   bool hasNoSpaceForHighPriorityEvent();
 
   /**
+   * Calculates the time elapsed since the event was created in milliseconds.
+   *
+   * @param event The event to inspect.
+   * @return The latency in milliseconds, corrected for 16-bit timer rollover.
+   */
+  uint16_t getEventLatencyMs(const Event *event) const;
+
+  /**
    * Delivers the next event pending to the Nanoapp.
    */
   void deliverNextEvent(const UniquePtr<Nanoapp> &app, Event *event);
+
+  /**
+   * Internal helper to set mCurrentApp context and invoke the free callback.
+   */
+  void invokeMessageFreeFunction(Nanoapp *nanoapp,
+                                 chreMessageFreeFunction *freeFunction,
+                                 void *message, size_t messageSize);
 
 #if !CHRE_PLATFORM_EVENT_LOOP_ENABLED
   /**
@@ -600,15 +561,6 @@ class EventLoop : public NonCopyable {
    * @return True if the event was delivered to any nanoapps, otherwise false
    */
   bool distributeEventCommon(Event *event);
-
-  /**
-   * Distribute all events pending in the inbound event queue. Note that this
-   * function only guarantees that any events in the inbound queue at the time
-   * it is called will be distributed to Nanoapp event queues - new events may
-   * still be posted during or after this function call from other threads as
-   * long as postEvent() will accept them.
-   */
-  void flushInboundEventQueue();
 
   /**
    * Invokes an event which contains a nanoapp's chreEventCompleteFunction
@@ -697,13 +649,22 @@ class EventLoop : public NonCopyable {
   /*
    * Pushes new wakeup buckets that need to be pushed to nanoapps.
    */
-  void handleNanoappWakeupBuckets();
+  void handleWakeupBuckets();
 
   /*
-   * Set up the timer used for calling handleNanoappWakeupBuckets() to cycle
+   * Set up the timer used for calling handleWakeupBuckets() to cycle
    * wakeup buckets once the wakeup bucket interval has been surpassed.
    */
   void setCycleWakeupBucketsTimer();
+
+  /**
+   * Checks if the given pure instance ID is currently in use by any nanoapp
+   * in this event loop.
+   *
+   * @param pureInstanceId The pure instance ID to check (without loop index).
+   * @return true if the ID is in use, false otherwise.
+   */
+  bool isInstanceIdInUse(uint16_t pureInstanceId) const;
 
   /**
    * @return true if the current thread is running this event loop.

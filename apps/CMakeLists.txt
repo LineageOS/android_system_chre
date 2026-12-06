@@ -1,4 +1,5 @@
 add_subdirectory(gnss_world)
+add_subdirectory(test)
 add_subdirectory(power_test)
 
 include($ENV{PW_ROOT}/pw_build/pigweed.cmake)

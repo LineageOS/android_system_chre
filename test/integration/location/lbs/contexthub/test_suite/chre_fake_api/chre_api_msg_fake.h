@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-#ifndef LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_MSG_FAKE_H_
-#define LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_MSG_FAKE_H_
+#ifndef THIRD_PARTY_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_MSG_FAKE_H_
+#define THIRD_PARTY_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_MSG_FAKE_H_
 
 #include <cstddef>
 #include <cstdint>
@@ -35,12 +35,9 @@ class ChreApiMsgFunctions {
 
   // These APIs are defined at
   // chre_api/include/chre_api/chre/msg.h
-  std::function<bool(uint64_t, uint64_t, chreMsgEndpointInfo*)>
-      GetEndpointInfo;
-  std::function<bool(uint64_t, uint64_t, bool)>
-      ConfigureEndpointReadyEvents;
-  std::function<bool(uint64_t, const char*, bool)>
-      ConfigureServiceReadyEvents;
+  std::function<bool(uint64_t, uint64_t, chreMsgEndpointInfo*)> GetEndpointInfo;
+  std::function<bool(uint64_t, uint64_t, bool)> ConfigureEndpointReadyEvents;
+  std::function<bool(uint64_t, const char*, bool)> ConfigureServiceReadyEvents;
   std::function<bool(uint16_t, chreMsgSessionInfo*)> SessionGetInfo;
   std::function<bool(const chreMsgServiceInfo*, size_t)> PublishServices;
   std::function<bool(uint64_t, uint64_t, const char*)> SessionOpenAsync;
@@ -56,18 +53,17 @@ class ChreApiMsgFunctions {
 class ChreApiMsgFunctionsImpl {
  public:
   static bool GetEndpointInfo(uint64_t hubId, uint64_t endpointId,
-                                chreMsgEndpointInfo* info);
-  static bool ConfigureEndpointReadyEvents(uint64_t hubId,
-                                             uint64_t endpointId, bool enable);
+                              chreMsgEndpointInfo* info);
+  static bool ConfigureEndpointReadyEvents(uint64_t hubId, uint64_t endpointId,
+                                           bool enable);
   static bool ConfigureServiceReadyEvents(uint64_t hubId,
                                           const char* serviceDescriptor,
                                           bool enable);
-  static bool SessionGetInfo(uint16_t sessionId,
-                               chreMsgSessionInfo* info);
+  static bool SessionGetInfo(uint16_t sessionId, chreMsgSessionInfo* info);
   static bool PublishServices(const chreMsgServiceInfo* services,
-                                size_t numServices);
+                              size_t numServices);
   static bool SessionOpenAsync(uint64_t hubId, uint64_t endpointId,
-                                 const char* serviceDescriptor);
+                               const char* serviceDescriptor);
   static bool SessionCloseAsync(uint16_t sessionId);
   static bool Send(void* message, size_t messageSize, uint32_t messageType,
                    uint16_t sessionId, uint32_t messagePermissions,
@@ -76,4 +72,4 @@ class ChreApiMsgFunctionsImpl {
 
 }  // namespace lbs::contexthub
 
-#endif  // LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_MSG_FAKE_H_
+#endif  // THIRD_PARTY_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_MSG_FAKE_H_

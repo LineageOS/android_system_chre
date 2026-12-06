@@ -16,8 +16,11 @@
 
 #include "location/lbs/contexthub/nanoapps/nearby/presence_service_data.h"
 
-#include "third_party/contexthub/chre/util/include/chre/util/nanoapp/assert.h"
+#include <cstdint>
+#include <cstring>
+
 #include "third_party/contexthub/chre/util/include/chre/util/nanoapp/log.h"
+#include "third_party/contexthub/chre/util/include/chre/util/optional.h"
 
 #define LOG_TAG "[NEARBY][SERVICE_DATA]"
 
@@ -25,6 +28,9 @@ namespace nearby {
 
 chre::Optional<PresenceServiceData> PresenceServiceData::Parse(
     const uint8_t data[], const uint16_t size) {
+  if (size == 0) {
+    return chre::Optional<PresenceServiceData>();
+  }
   const uint8_t service_header = data[0];
   if (((service_header & 0b11100000) >> 5) != 0) {
     LOGD("Presence advertisement version is not 0.");
@@ -33,20 +39,45 @@ chre::Optional<PresenceServiceData> PresenceServiceData::Parse(
   uint8_t num_fields = (service_header & 0b00011110) >> 1;
   LOGD("Decode a FILTERS message with size %d", num_fields);
 
-  PresenceServiceData presence_service_data;
+  PresenceServiceData presence_service_data{};
   // pointer to scan data, starting from 1.
   uint16_t p = 1;
   while (num_fields > 0) {
-    PresenceFieldHeader header(data[p], data[p + 1]);
+    if (p >= size) {
+      LOGE("Parsed past end of data buffer");
+      return chre::Optional<PresenceServiceData>();
+    }
+    bool is_extension = (data[p] & 0x0F) == PresenceFieldHeader::kExtensionType;
+    uint8_t header_byte = data[p];
+    uint8_t extension_byte = 0;
+    if (is_extension) {
+      if (p + 1 >= size) {
+        LOGE("Missing extension byte in field header");
+        return chre::Optional<PresenceServiceData>();
+      }
+      extension_byte = data[p + 1];
+    }
+    PresenceFieldHeader header(header_byte, extension_byte);
+    uint16_t value_index = is_extension ? p + 2 : p + 1;
+    if (value_index + header.length > size) {
+      LOGE("Field length %d exceeds remaining data size %d", header.length,
+           size - value_index);
+      return chre::Optional<PresenceServiceData>();
+    }
+
     switch (header.type) {
       case PresenceFieldHeader::kIntentType:
-        presence_service_data.first_intent = data[p + 1];
-        presence_service_data.second_intent = data[p + 2];
+        if (header.length >= 1) {
+          presence_service_data.first_intent = data[value_index];
+        }
+        if (header.length >= 2) {
+          presence_service_data.second_intent = data[value_index + 1];
+        }
         break;
       case PresenceFieldHeader::kFpModelIdType:
         if (header.length == kFpModelIdLength) {
           presence_service_data.has_fp_model_id = true;
-          memcpy(presence_service_data.fp_model_id, &data[p + 1],
+          memcpy(presence_service_data.fp_model_id, &data[value_index],
                  kFpModelIdLength);
         } else {
           LOGE("Fast Pair model ID length %d not equal to %d", header.length,
@@ -56,10 +87,10 @@ chre::Optional<PresenceServiceData> PresenceServiceData::Parse(
       case PresenceFieldHeader::kFpAccountKeyDataType:
         if (header.length == kFpAccountKeyDataLength) {
           presence_service_data.has_fp_account_key_data = true;
-          presence_service_data.fp_account_key_salt[0] = data[p + 1];
-          presence_service_data.fp_account_key_salt[1] = data[p + 2];
-          memcpy(presence_service_data.fp_account_key_filter, &data[p + 3],
-                 kFpAccountKeyFilterLength);
+          presence_service_data.fp_account_key_salt[0] = data[value_index];
+          presence_service_data.fp_account_key_salt[1] = data[value_index + 1];
+          memcpy(presence_service_data.fp_account_key_filter,
+                 &data[value_index + 2], kFpAccountKeyFilterLength);
         } else {
           LOGE("Fast account key filter length %d not equal to %d",
                header.length, kFpAccountKeyDataLength);
@@ -68,7 +99,7 @@ chre::Optional<PresenceServiceData> PresenceServiceData::Parse(
       case PresenceFieldHeader::kBatteryStatusType:
         if (header.length == kFpBatteryStatusLength) {
           presence_service_data.has_battery_status = true;
-          memcpy(presence_service_data.fp_battery_status, &data[p + 1],
+          memcpy(presence_service_data.fp_battery_status, &data[value_index],
                  kFpBatteryStatusLength);
         } else {
           LOGE("Battery status length %d not equal to %d", header.length,
@@ -80,10 +111,7 @@ chre::Optional<PresenceServiceData> PresenceServiceData::Parse(
         break;
     }
     num_fields--;
-    // Moves p to the field value
-    p = header.type == PresenceFieldHeader::kExtensionType ? p + 2 : p + 1;
-    // Further moves p to the next field header
-    p += header.length;
+    p = value_index + header.length;
   }
   // p should be moved to size for a valid encode. Otherwise, returns an empty
   // value.

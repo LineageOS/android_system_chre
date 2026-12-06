@@ -67,6 +67,7 @@ void BasicBleTest::setUp(uint32_t messageSize, const void * /* message */) {
                        &messageSize);
   }
 
+  mLastScanStatus = std::nullopt;
   mSupportsBatching =
       isCapabilitySet(CHRE_BLE_CAPABILITIES_SCAN_RESULT_BATCHING);
   mSupportsFiltering =
@@ -142,13 +143,12 @@ void BasicBleTest::handleAdvertisementEvent(
 }
 
 bool BasicBleTest::isScanStatusChangeExpected(const chreBleScanStatus *status) {
-  static std::optional<chreBleScanStatus> lastScanStatus = std::nullopt;
   const bool isStatusChangeExpected =
-      lastScanStatus == std::nullopt ||
-      status->enabled != lastScanStatus->enabled ||
-      status->reportDelayMs != lastScanStatus->reportDelayMs;
+      mLastScanStatus == std::nullopt ||
+      status->enabled != mLastScanStatus->enabled ||
+      status->reportDelayMs != mLastScanStatus->reportDelayMs;
   if (isStatusChangeExpected) {
-    lastScanStatus = *status;
+    mLastScanStatus = *status;
   }
   return isStatusChangeExpected;
 }

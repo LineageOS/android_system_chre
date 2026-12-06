@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "examples/codelab/echo/echo_static_nanoapp.h"
+#include "location/lbs/contexthub/test_suite/integration/examples/codelab/echo/echo_static_nanoapp.h"
 
 #include <cstddef>
 

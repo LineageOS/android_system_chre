@@ -93,6 +93,7 @@ static bool chppEnqueueTxDatagramLocked(struct ChppTransportState *context,
 static enum ChppLinkErrorCode chppSendPendingPacket(
     struct ChppTransportState *context);
 
+static void chppPurgeDatagrams(struct ChppTransportState *context);
 static void chppResetTransportContext(struct ChppTransportState *context);
 static void chppReset(struct ChppTransportState *context,
                       enum ChppTransportPacketAttributes resetType,
@@ -101,6 +102,8 @@ struct ChppAppHeader *chppTransportGetRequestTimeoutResponse(
     struct ChppTransportState *context, enum ChppEndpointType type);
 static const char *chppGetRxStatusLabel(enum ChppRxState state);
 static void chppWorkHandleTimeout(struct ChppTransportState *context);
+static bool chppTransportSetEnabled(struct ChppTransportState *transportContext,
+                                    bool enable);
 
 void chppCheckRxPacketTimeout(struct ChppTransportState *context, uint64_t now);
 
@@ -246,6 +249,7 @@ static size_t chppConsumeHeader(struct ChppTransportState *context,
 
       if (tempPayload == NULL) {
         CHPP_LOG_OOM();
+        chppAbortRxPacket(context);
         chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_OOM);
         chppSetRxState(context, CHPP_STATE_PREAMBLE);
       } else {
@@ -331,23 +335,27 @@ static size_t chppConsumeFooter(struct ChppTransportState *context,
                 context->rxHeader.flags);
     }
 
-    if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
-        CHPP_TRANSPORT_ATTR_LOOPBACK_REQUEST) {
+    if (!chppRxChecksumIsOk(context)) {
+      CHPP_LOGE("Bad checksum seq=%" PRIu8 " len=%" PRIu16,
+                context->rxHeader.seq, context->rxHeader.length);
+      chppAbortRxPacket(context);
+      chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_CHECKSUM);  // NACK
+
+    } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
+               CHPP_TRANSPORT_ATTR_LOOPBACK_REQUEST) {
 #ifdef CHPP_SERVICE_ENABLED_TRANSPORT_LOOPBACK
       chppProcessTransportLoopbackRequest(context);
+#else
+      chppAbortRxPacket(context);
 #endif
 
     } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
                CHPP_TRANSPORT_ATTR_LOOPBACK_RESPONSE) {
 #ifdef CHPP_CLIENT_ENABLED_TRANSPORT_LOOPBACK
       chppProcessTransportLoopbackResponse(context);
-#endif
-
-    } else if (!chppRxChecksumIsOk(context)) {
-      CHPP_LOGE("Bad checksum seq=%" PRIu8 " len=%" PRIu16,
-                context->rxHeader.seq, context->rxHeader.length);
+#else
       chppAbortRxPacket(context);
-      chppEnqueueTxPacket(context, CHPP_TRANSPORT_ERROR_CHECKSUM);  // NACK
+#endif
 
     } else if (CHPP_TRANSPORT_GET_ATTR(context->rxHeader.packetCode) ==
                CHPP_TRANSPORT_ATTR_RESET) {
@@ -563,6 +571,18 @@ static void chppProcessResetAck(struct ChppTransportState *context) {
     chppDatagramProcessDoneCb(context, context->rxDatagram.payload);
     chppClearRxDatagram(context);
 
+    // In a very tight reset race, it is possible that this sequence number
+    // correction will not work. The lagging end will repeatedly resend the
+    // reset-ack until it is acked, which will never happen. In that case, we
+    // need to force a new reset. By doing so early on the receiving end we
+    // should avoid a second race.
+    if (context->unexpectedResetAckCount++ >=
+        CHPP_TRANSPORT_MAX_UNEXPECTED_RESET_ACK) {
+      chppMutexUnlock(&context->mutex);
+      chppReset(context, CHPP_TRANSPORT_ATTR_RESET,
+                CHPP_TRANSPORT_ERROR_MAX_RETRIES);
+      chppMutexLock(&context->mutex);
+    }
     return;
   }
 
@@ -675,18 +695,25 @@ static void chppProcessRxPayload(struct ChppTransportState *context) {
     // Send the payload to the App Layer
     // Note that it is up to the app layer to free the buffer using
     // chppDatagramProcessDoneCb() after is is done.
+
+    // Because the mutex is released prior to app layer processing, there is a
+    // small window where a reset could trigger, leading to a double free of the
+    // current RX datagram. Save the payload pointer locally and clear the RX
+    // datagram state before unlocking the mutex to avoid this.
+    uint8_t *payload = context->rxDatagram.payload;
+    size_t length = context->rxDatagram.length;
+    chppClearRxDatagram(context);
+
     chppMutexUnlock(&context->mutex);
-    chppAppProcessRxDatagram(context->appContext, context->rxDatagram.payload,
-                             context->rxDatagram.length);
+    chppAppProcessRxDatagram(context->appContext, payload, length);
     chppMutexLock(&context->mutex);
 
     CHPP_LOGD("App layer processed datagram with len=%" PRIuSIZE
               ", ending packet seq=%" PRIu8 ", len=%" PRIu16
               ". Sending ACK=%" PRIu8 " (previously sent=%" PRIu8 ")",
-              context->rxDatagram.length, context->rxHeader.seq,
+              length, context->rxHeader.seq,
               context->rxHeader.length, context->rxStatus.expectedSeq,
               context->txStatus.sentAckSeq);
-    chppClearRxDatagram(context);
   }
 
   // Send ACK because we had RX a payload-bearing packet
@@ -1049,6 +1076,11 @@ static void chppClearTxDatagramQueue(struct ChppTransportState *context) {
  */
 static void chppTransportDoWork(struct ChppTransportState *context,
                                 bool resendPayload) {
+  if (context->disabled) {
+    CHPP_LOGD("Transport disabled, skipping DoWork");
+    return;
+  }
+
   bool havePacketForLinkLayer = false;
   struct ChppTransportHeader *txHeader;
 
@@ -1285,6 +1317,34 @@ static enum ChppLinkErrorCode chppSendPendingPacket(
 }
 
 /**
+ * Frees any ongoing Rx datagrams and pending Tx datagrams in the queue,
+ * and resets their lengths.
+ *
+ * @param context State of the transport layer.
+ */
+static void chppPurgeDatagrams(struct ChppTransportState *context) {
+  if (context->rxDatagram.length > 0) {
+    context->rxDatagram.length = 0;
+    CHPP_FREE_AND_NULLIFY(context->rxDatagram.payload);
+  }
+
+  if (context->transportLoopbackData.length > 0) {
+    context->transportLoopbackData.length = 0;
+    CHPP_FREE_AND_NULLIFY(context->transportLoopbackData.payload);
+  }
+
+  for (size_t i = 0; i < CHPP_TX_DATAGRAM_QUEUE_LEN; i++) {
+    if (context->txDatagramQueue.datagram[i].length > 0) {
+      CHPP_FREE_AND_NULLIFY(context->txDatagramQueue.datagram[i].payload);
+      context->txDatagramQueue.datagram[i].length = 0;
+    }
+  }
+  context->txDatagramQueue.pending = 0;
+  context->txDatagramQueue.front = 0;
+  context->txDatagramQueue.loc = 0;
+}
+
+/**
  * Resets the transport state, maintaining the link layer parameters.
  *
  * @param context State of the transport layer.
@@ -1298,6 +1358,7 @@ static void chppResetTransportContext(struct ChppTransportState *context) {
 
   context->txStatus.sentSeq =
       UINT8_MAX;  // So that the seq # of the first TX packet is 0
+  context->unexpectedResetAckCount = 0;
   context->resetState = CHPP_RESET_STATE_RESETTING;
 }
 
@@ -1319,6 +1380,11 @@ static void chppResetTransportContext(struct ChppTransportState *context) {
 static void chppReset(struct ChppTransportState *transportContext,
                       enum ChppTransportPacketAttributes resetType,
                       enum ChppTransportErrorCode error) {
+  if (transportContext->disabled) {
+    CHPP_LOGI("Transport disabled, ignoring reset");
+    return;
+  }
+
   // TODO: Configure transport layer based on (optional?) received config before
   // datagram is wiped
 
@@ -1330,22 +1396,13 @@ static void chppReset(struct ChppTransportState *transportContext,
   if (transportContext->txStatus.linkBusy == true) {
     // TODO: Give time for link layer to finish before resorting to a reset
 
+    chppMutexUnlock(&transportContext->mutex);
     transportContext->linkApi->reset(transportContext->linkContext);
+    chppMutexLock(&transportContext->mutex);
   }
 
-  // Free memory allocated for any ongoing rx datagrams
-  if (transportContext->rxDatagram.length > 0) {
-    transportContext->rxDatagram.length = 0;
-    CHPP_FREE_AND_NULLIFY(transportContext->rxDatagram.payload);
-  }
-
-  // Free memory allocated for any ongoing tx datagrams
-  for (size_t i = 0; i < CHPP_TX_DATAGRAM_QUEUE_LEN; i++) {
-    if (transportContext->txDatagramQueue.datagram[i].length > 0) {
-      CHPP_FREE_AND_NULLIFY(
-          transportContext->txDatagramQueue.datagram[i].payload);
-    }
-  }
+  // Free memory allocated for any ongoing Rx and Tx datagrams
+  chppPurgeDatagrams(transportContext);
 
   // Reset Transport Layer but restore Rx sequence number and packet code
   // (context->rxHeader is not wiped in reset)
@@ -1450,6 +1507,15 @@ struct ChppAppHeader *chppTransportGetRequestTimeoutResponse(
 void chppTransportInit(struct ChppTransportState *transportContext,
                        struct ChppAppState *appContext, void *linkContext,
                        const struct ChppLinkApi *linkApi) {
+  chppTransportInitWithConfig(transportContext, appContext, linkContext, linkApi,
+                              /* config= */ NULL);
+}
+
+void chppTransportInitWithConfig(struct ChppTransportState *transportContext,
+                                 struct ChppAppState *appContext,
+                                 void *linkContext,
+                                 const struct ChppLinkApi *linkApi,
+                                 const struct ChppTransportConfig *config) {
   CHPP_NOT_NULL(transportContext);
   CHPP_NOT_NULL(appContext);
 
@@ -1461,6 +1527,8 @@ void chppTransportInit(struct ChppTransportState *transportContext,
   chppMutexInit(&transportContext->mutex);
   chppNotifierInit(&transportContext->notifier);
   chppConditionVariableInit(&transportContext->resetCondVar);
+  chppConditionVariableInit(&transportContext->disableCondVar);
+
 #ifdef CHPP_ENABLE_WORK_MONITOR
   chppWorkMonitorInit(&transportContext->workMonitor);
 #endif
@@ -1479,8 +1547,14 @@ void chppTransportInit(struct ChppTransportState *transportContext,
   transportContext->linkApi = linkApi;
 
   CHPP_NOT_NULL(linkContext);
-  linkApi->init(linkContext, transportContext);
   transportContext->linkContext = linkContext;
+
+  transportContext->disabled = (config != NULL) ? config->startDisabled : false;
+  transportContext->transitionInProgress = false;
+
+  if (!transportContext->disabled) {
+    linkApi->init(linkContext, transportContext);
+  }
 
 #ifdef CHPP_DEBUG_ASSERT_ENABLED
   const struct ChppLinkConfiguration linkConfig =
@@ -1499,11 +1573,14 @@ void chppTransportDeinit(struct ChppTransportState *transportContext) {
   CHPP_ASSERT_LOG(transportContext->initialized,
                   "CHPP transport already deinitialized");
 
-  transportContext->linkApi->deinit(transportContext->linkContext);
+  if (!transportContext->disabled) {
+    transportContext->linkApi->deinit(transportContext->linkContext);
+  }
 #ifdef CHPP_ENABLE_WORK_MONITOR
   chppWorkMonitorDeinit(&transportContext->workMonitor);
 #endif
   chppConditionVariableDeinit(&transportContext->resetCondVar);
+  chppConditionVariableDeinit(&transportContext->disableCondVar);
   chppNotifierDeinit(&transportContext->notifier);
   chppMutexDeinit(&transportContext->mutex);
 
@@ -1512,6 +1589,135 @@ void chppTransportDeinit(struct ChppTransportState *transportContext) {
   CHPP_FREE_AND_NULLIFY(transportContext->rxDatagram.payload);
 
   transportContext->initialized = false;
+}
+
+static void chppTransportDoDisable(struct ChppTransportState *transportContext) {
+  CHPP_NOT_NULL(transportContext);
+  CHPP_LOGI("Disabling CHPP transport");
+
+  chppMutexLock(&transportContext->mutex);
+  if (transportContext->disabled) {
+    chppMutexUnlock(&transportContext->mutex);
+    return;
+  }
+
+  transportContext->disabled = true;
+  chppMutexUnlock(&transportContext->mutex);
+
+  // De-initialize the link layer
+  if (transportContext->initialized && transportContext->linkApi != NULL) {
+    transportContext->linkApi->deinit(transportContext->linkContext);
+  }
+
+  // Close all open requests on all clients & services
+  struct ChppAppState *appContext = transportContext->appContext;
+  if (appContext != NULL) {
+    for (uint8_t i = 0; i < appContext->registeredClientCount; i++) {
+      appContext->registeredClientStates[i]->openState = CHPP_OPEN_STATE_CLOSED;
+      chppCloseOpenRequestsWithError(appContext->registeredClientStates[i],
+                                     CHPP_ENDPOINT_CLIENT, /*clearOnly=*/false,
+                                     CHPP_APP_ERROR_DISABLED);
+    }
+    for (uint8_t i = 0; i < appContext->registeredServiceCount; i++) {
+      appContext->registeredServiceStates[i]->openState = CHPP_OPEN_STATE_CLOSED;
+      chppCloseOpenRequestsWithError(appContext->registeredServiceStates[i],
+                                     CHPP_ENDPOINT_SERVICE, /*clearOnly=*/false,
+                                     CHPP_APP_ERROR_DISABLED);
+    }
+  }
+
+  // Purge queues, reset transport state, and notify waiting caller thread
+  chppMutexLock(&transportContext->mutex);
+  chppPurgeDatagrams(transportContext);
+  chppResetTransportContext(transportContext);
+  transportContext->resetState = CHPP_RESET_STATE_NONE;
+  transportContext->transitionInProgress = false;
+  chppMutexUnlock(&transportContext->mutex);
+
+  chppConditionVariableSignal(&transportContext->disableCondVar);
+}
+
+static void chppTransportDoEnable(struct ChppTransportState *transportContext) {
+  CHPP_NOT_NULL(transportContext);
+  CHPP_LOGI("Enabling CHPP transport");
+
+  chppMutexLock(&transportContext->mutex);
+  if (!transportContext->disabled) {
+    chppMutexUnlock(&transportContext->mutex);
+    return;
+  }
+
+  transportContext->disabled = false;
+  chppMutexUnlock(&transportContext->mutex);
+
+  // Initialize link layer without holding transport mutex
+  if (transportContext->initialized && transportContext->linkApi != NULL) {
+    transportContext->linkApi->init(transportContext->linkContext,
+                                    transportContext);
+  }
+
+  // Complete transition and notify waiting caller thread
+  chppMutexLock(&transportContext->mutex);
+  transportContext->transitionInProgress = false;
+  chppMutexUnlock(&transportContext->mutex);
+
+  chppConditionVariableSignal(&transportContext->disableCondVar);
+
+  // Trigger a standard reset to initiate connection re-establishment
+  // (chppReset acquires transportContext->mutex internally)
+  chppReset(transportContext, CHPP_TRANSPORT_ATTR_RESET,
+            CHPP_TRANSPORT_ERROR_NONE);
+}
+
+static bool chppTransportSetEnabled(struct ChppTransportState *transportContext,
+                                    bool enable) {
+  CHPP_NOT_NULL(transportContext);
+
+  bool success = true;
+  chppMutexLock(&transportContext->mutex);
+
+  // Reject if another task is already transitioning the transport
+  if (transportContext->transitionInProgress) {
+    CHPP_LOGW(
+        "Transport transition already in progress, rejecting request to %s",
+        enable ? "enable" : "disable");
+    chppMutexUnlock(&transportContext->mutex);
+    return false;
+  }
+
+  // Return immediately if already in the target state
+  if (transportContext->disabled == !enable) {
+    chppMutexUnlock(&transportContext->mutex);
+    return true;
+  }
+
+  // Initiate the requested state transition
+  transportContext->transitionInProgress = true;
+  chppNotifierSignal(&transportContext->notifier,
+                     enable ? CHPP_TRANSPORT_SIGNAL_ENABLE
+                            : CHPP_TRANSPORT_SIGNAL_DISABLE);
+
+  while (success && transportContext->transitionInProgress) {
+    success = chppConditionVariableTimedWait(
+        &transportContext->disableCondVar, &transportContext->mutex,
+        CHPP_TRANSPORT_RESET_TIMEOUT_NS);
+  }
+
+  if (!success) {
+    CHPP_LOGE("Timed out waiting for CHPP transport to %s",
+              enable ? "enable" : "disable");
+  }
+
+  chppMutexUnlock(&transportContext->mutex);
+  return success;
+}
+
+bool chppTransportDisable(struct ChppTransportState *transportContext) {
+  return chppTransportSetEnabled(transportContext, /*enable=*/false);
+}
+
+bool chppTransportEnable(struct ChppTransportState *transportContext) {
+  return chppTransportSetEnabled(transportContext, /*enable=*/true);
 }
 
 bool chppTransportWaitForResetComplete(
@@ -1532,6 +1738,11 @@ bool chppRxDataCb(struct ChppTransportState *context, const uint8_t *buf,
   CHPP_NOT_NULL(buf);
   CHPP_NOT_NULL(context);
 
+  if (context->disabled) {
+    CHPP_LOGD("Transport disabled, discarding %" PRIuSIZE " RX bytes", len);
+    return false;
+  }
+
   chppCheckRxPacketTimeout(context, chppGetCurrentTimeNs());
 
   CHPP_LOGD("RX %" PRIuSIZE " bytes: state=%s", len,
@@ -1547,6 +1758,12 @@ bool chppRxDataCb(struct ChppTransportState *context, const uint8_t *buf,
   size_t consumed = 0;
   while (consumed < len) {
     chppMutexLock(&context->mutex);
+    if (context->disabled) {
+      chppMutexUnlock(&context->mutex);
+      CHPP_LOGD("Transport disabled mid-stream, discarding remaining RX bytes");
+      return false;
+    }
+
     // TODO: Investigate fine-grained locking, e.g. separating variables that
     // are only relevant to a particular path.
     // Also consider removing some of the finer-grained locks altogether for
@@ -1605,6 +1822,12 @@ bool chppEnqueueTxDatagramOrFail(struct ChppTransportState *context, void *buf,
   if (len == 0) {
     CHPP_DEBUG_ASSERT_LOG(false, "Enqueue datagram len=0!");
 
+  } else if (context->disabled) {
+    uint8_t *handle = buf;
+    CHPP_LOGE("Disabled. Discarding %" PRIuSIZE " bytes for H#%" PRIu8,
+              len, *handle);
+    CHPP_FREE_AND_NULLIFY(buf);
+
   } else if (resetting || !chppEnqueueTxDatagramLocked(
                               context, CHPP_TRANSPORT_ERROR_NONE, buf, len)) {
     uint8_t *handle = buf;
@@ -1626,7 +1849,9 @@ void chppEnqueueTxErrorDatagram(struct ChppTransportState *context,
                                 enum ChppTransportErrorCode errorCode) {
   chppMutexLock(&context->mutex);
   bool resetting = (context->resetState == CHPP_RESET_STATE_RESETTING);
-  if (resetting) {
+  if (context->disabled) {
+    CHPP_LOGE("Discarding app error 0x%" PRIx8 " (disabled)", errorCode);
+  } else if (resetting) {
     CHPP_LOGE("Discarding app error 0x%" PRIx8 " (resetting)", errorCode);
   } else {
     switch (errorCode) {
@@ -1651,12 +1876,19 @@ void chppEnqueueTxErrorDatagram(struct ChppTransportState *context,
 }
 
 void chppTransportForceReset(struct ChppTransportState *context) {
+  if (context->disabled) {
+    CHPP_LOGI("Ignoring transport force-reset since it is disabled");
+    return;
+  }
   CHPP_LOGW("Forcing transport reset");
   chppNotifierSignal(&context->notifier, CHPP_TRANSPORT_SIGNAL_FORCE_RESET);
 }
 
 uint64_t chppTransportGetTimeUntilNextDoWorkNs(
     struct ChppTransportState *context) {
+  if (context->disabled) {
+    return CHPP_TRANSPORT_TIMEOUT_INFINITE;
+  }
   uint64_t currentTime = chppGetCurrentTimeNs();
   // This function is called in the context of the transport worker thread.
   // As we do not know if the transport is used in the context of a service
@@ -1698,11 +1930,15 @@ uint64_t chppTransportGetTimeUntilNextDoWorkNs(
 }
 
 void chppWorkThreadStart(struct ChppTransportState *context) {
-  chppMutexLock(&context->mutex);
-  chppTransportSendResetLocked(context, CHPP_TRANSPORT_ATTR_RESET,
-                               CHPP_TRANSPORT_ERROR_NONE);
-  chppMutexUnlock(&context->mutex);
-  CHPP_LOGD("CHPP Work Thread started");
+  if (!context->disabled) {
+    chppMutexLock(&context->mutex);
+    chppTransportSendResetLocked(context, CHPP_TRANSPORT_ATTR_RESET,
+                                 CHPP_TRANSPORT_ERROR_NONE);
+    chppMutexUnlock(&context->mutex);
+    CHPP_LOGD("CHPP Work Thread started");
+  } else {
+    CHPP_LOGD("CHPP Work Thread started (disabled, skipping reset)");
+  }
 
   uint32_t signals;
   do {
@@ -1730,10 +1966,17 @@ bool chppWorkThreadHandleSignal(struct ChppTransportState *context,
     CHPP_LOGD("CHPP Work Thread terminated");
   } else {
     continueProcessing = true;
+
     if (signals == 0) {
       // Triggered by timeout.
       chppWorkHandleTimeout(context);
     } else {
+      if (signals & CHPP_TRANSPORT_SIGNAL_DISABLE) {
+        chppTransportDoDisable(context);
+      }
+      if (signals & CHPP_TRANSPORT_SIGNAL_ENABLE) {
+        chppTransportDoEnable(context);
+      }
       if (signals & CHPP_TRANSPORT_SIGNAL_FORCE_RESET) {
         chppReset(context, CHPP_TRANSPORT_ATTR_RESET,
                   CHPP_TRANSPORT_ERROR_FORCED_RESET);
@@ -1770,16 +2013,22 @@ bool chppWorkThreadHandleSignal(struct ChppTransportState *context,
  */
 static void chppWorkHandleTimeout(struct ChppTransportState *context) {
   const uint64_t currentTimeNs = chppGetCurrentTimeNs();
+
+  chppMutexLock(&context->mutex);
   const bool isTxTimeout = chppHavePendingTxPayload(context) &&
                            (currentTimeNs - context->txStatus.lastTxTimeNs >=
                             CHPP_TRANSPORT_TX_TIMEOUT_NS);
   const bool isResetting = context->resetState == CHPP_RESET_STATE_RESETTING;
+  const uint64_t lastTxTimeNs = context->txStatus.lastTxTimeNs;
+  const size_t txAttempts = context->txStatus.txAttempts;
+  const uint64_t resetTimeNs = context->resetTimeNs;
+  chppMutexUnlock(&context->mutex);
 
   // Call chppTransportDoWork for both TX and request timeouts.
   if (isTxTimeout) {
     CHPP_LOGE("ACK timeout. Tx t=%" PRIu64 ", attempt %zu, isResetting=%d",
-              context->txStatus.lastTxTimeNs / CHPP_NSEC_PER_MSEC,
-              context->txStatus.txAttempts, isResetting);
+              lastTxTimeNs / CHPP_NSEC_PER_MSEC,
+              txAttempts, isResetting);
     chppTransportDoWork(context, /*resendPayload=*/true);
   } else {
     const uint64_t requestTimeoutNs =
@@ -1791,16 +2040,20 @@ static void chppWorkHandleTimeout(struct ChppTransportState *context) {
     }
   }
 
-  // (currentTimeNs < context->resetTimeNs) should never happen,
+  // (currentTimeNs < resetTimeNs) should never happen,
   // but just in case, treat it as if
-  // (currentTimeNs >= context->resetTimeNs) &&
-  // (currentTimeNs - context->resetTimeNs >= CHPP_TRANSPORT_RESET_TIMEOUT_NS)
-  if (isResetting && ((currentTimeNs < context->resetTimeNs) ||
-                      (currentTimeNs - context->resetTimeNs >=
+  // (currentTimeNs >= resetTimeNs) &&
+  // (currentTimeNs - resetTimeNs >= CHPP_TRANSPORT_RESET_TIMEOUT_NS)
+  if (isResetting && ((currentTimeNs < resetTimeNs) ||
+                      (currentTimeNs - resetTimeNs >=
                        CHPP_TRANSPORT_RESET_TIMEOUT_NS))) {
+
+    chppMutexLock(&context->mutex);
     if (context->resetCount + 1 < CHPP_TRANSPORT_MAX_RESET) {
       CHPP_LOGE("RESET-ACK timeout; retrying");
       context->resetCount++;
+      chppMutexUnlock(&context->mutex);
+
       chppReset(context, CHPP_TRANSPORT_ATTR_RESET,
                 CHPP_TRANSPORT_ERROR_TIMEOUT);
     } else {
@@ -1809,6 +2062,7 @@ static void chppWorkHandleTimeout(struct ChppTransportState *context) {
       context->resetState = CHPP_RESET_STATE_PERMANENT_FAILURE;
       chppClearTxDatagramQueue(context);
       context->txStatus.packetCodeToSend = 0;
+      chppMutexUnlock(&context->mutex);
     }
   }
 

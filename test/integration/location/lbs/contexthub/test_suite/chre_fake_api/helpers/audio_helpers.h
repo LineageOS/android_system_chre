@@ -32,7 +32,7 @@ namespace helpers {
 
 class ChreAudioEmptyClass : public ChreApiAudioFunctions {
   bool GetSource(uint32_t /* handle */,
-                 AudioSource * /* audioSource */) override {
+                 AudioSource* /* audioSource */) override {
     return false;
   }
   bool ConfigureSource(uint32_t /* handle */, bool /* enable */,
@@ -41,7 +41,7 @@ class ChreAudioEmptyClass : public ChreApiAudioFunctions {
     return false;
   }
   bool GetStatus(uint32_t /* handle */,
-                 AudioSourceStatus * /* status */) override {
+                 AudioSourceStatus* /* status */) override {
     return false;
   }
 };
@@ -54,7 +54,7 @@ inline void SetEmptyAudio() {
 }
 
 class ChreAudioSupportedClass : public ChreApiAudioFunctions {
-  bool GetSource(uint32_t /* handle */, AudioSource *audioSource) override {
+  bool GetSource(uint32_t /* handle */, AudioSource* audioSource) override {
     audioSource->name = "TEST";
     return true;
   }
@@ -64,7 +64,7 @@ class ChreAudioSupportedClass : public ChreApiAudioFunctions {
     return true;
   }
   bool GetStatus(uint32_t /* handle */,
-                 AudioSourceStatus * /* status */) override {
+                 AudioSourceStatus* /* status */) override {
     return true;
   }
 };

@@ -52,7 +52,7 @@ android_library {
         "android.chre.flags-aconfig-java",
     ],
     sdk_version: "test_current",
-    min_sdk_version: "21",
+    min_sdk_version: "24",
 }
 
 android_test_helper_app {
@@ -85,8 +85,9 @@ android_test_helper_app {
         "android.chre.flags-aconfig-java",
     ],
     sdk_version: "test_current",
-    min_sdk_version: "21",
+    min_sdk_version: "24",
     dxflags: ["--multi-dex"],
+    certificate: "platform",
     test_suites: [
         "chdts",
     ],

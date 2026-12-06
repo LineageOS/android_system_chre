@@ -156,6 +156,57 @@ void SegmentedQueue<ElementType, kBlockSize>::pop() {
 }
 
 template <typename ElementType, size_t kBlockSize>
+bool SegmentedQueue<ElementType, kBlockSize>::removeMatched(
+    bool (*matchFunc)(const ElementType &element, void *data), void *data,
+    DynamicVector<ElementType> *outElements, size_t *outMatchedCount) {
+  size_t originalSize = mSize;
+  size_t matchedCount = 0;
+
+  for (size_t readIndex = 0; readIndex < originalSize; ++readIndex) {
+    size_t absReadIndex = relativeIndexToAbsolute(readIndex);
+    ElementType &readElement = locateDataAddress(absReadIndex);
+    if (matchFunc(readElement, data)) {
+      matchedCount++;
+    }
+  }
+
+  if (matchedCount > 0 && outElements != nullptr &&
+      !outElements->reserve(outElements->size() + matchedCount)) {
+    if (outMatchedCount != nullptr) {
+      *outMatchedCount = matchedCount;
+    }
+    return false;
+  }
+
+  size_t writeIndex = 0;
+  for (size_t readIndex = 0; readIndex < originalSize; ++readIndex) {
+    size_t absReadIndex = relativeIndexToAbsolute(readIndex);
+    ElementType &readElement = locateDataAddress(absReadIndex);
+    if (matchFunc(readElement, data)) {
+      if (outElements != nullptr) {
+        outElements->push_back(std::move(readElement));
+      }
+      readElement.~ElementType();
+    } else {
+      if (readIndex != writeIndex) {
+        size_t absWriteIndex = relativeIndexToAbsolute(writeIndex);
+        new (&locateDataAddress(absWriteIndex))
+            ElementType(std::move(readElement));
+        readElement.~ElementType();
+      }
+      writeIndex++;
+    }
+  }
+
+  mSize = writeIndex;
+  mTail = (mSize == 0) ? capacity() - 1 : relativeIndexToAbsolute(mSize - 1);
+  if (mSize == 0) {
+    resetEmptyQueue();
+  }
+  return true;
+}
+
+template <typename ElementType, size_t kBlockSize>
 bool SegmentedQueue<ElementType, kBlockSize>::remove(size_t index) {
   if (index >= mSize) {
     return false;

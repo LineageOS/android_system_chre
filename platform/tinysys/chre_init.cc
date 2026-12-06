@@ -17,9 +17,17 @@
 #include "chre/target_platform/chre_init.h"
 #include "chre/platform/shared/dram_vote_client.h"
 
+#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
+#include "init_ble_socket.h"
+#endif
+
 BaseType_t chreTinysysInit() {
   chre::DramVoteClientSingleton::init();
   chre::freertos::initLogger();
+
+#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
+  chre::initBleSocketManager();
+#endif
 
   return chre::freertos::init();
 }

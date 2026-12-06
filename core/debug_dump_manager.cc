@@ -19,6 +19,7 @@
 #include <cinttypes>
 #include <cstring>
 
+#include "chre/core/data_flow_manager.h"
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/multi_threading_api_mutex.h"
 #include "chre/core/settings.h"
@@ -72,7 +73,19 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
                    ", estimatedHostTimeOffset=%" PRId64 "\n",
                    SystemTime::getMonotonicTime().toRawNanoseconds(),
                    SystemTime::getEstimatedHostTimeOffset());
+  mDebugDump.print("CHRE init time: ts=%" PRIu64 "\n",
+                   eventLoopManager->getInitTimeNs());
   eventLoopManager->getMemoryManager().logStateToBuffer(mDebugDump);
+
+  EventLoop *eventLoop = &eventLoopManager->getEventLoop();
+  uint32_t index = 0;
+  while (eventLoop != nullptr) {
+    mDebugDump.print(kEventLoopDebugDumpFormatString, index);
+    eventLoop->logStateToBuffer(mDebugDump, (index == 0));
+    eventLoop = eventLoopManager->getNextEventLoop(eventLoop);
+    index++;
+  }
+
 #ifdef CHRE_SENSORS_SUPPORT_ENABLED
   eventLoopManager->getSensorRequestManager().logStateToBuffer(mDebugDump);
 #endif  // CHRE_SENSORS_SUPPORT_ENABLED
@@ -91,6 +104,9 @@ void DebugDumpManager::collectFrameworkDebugDumps() {
 #ifdef CHRE_BLE_SUPPORT_ENABLED
   eventLoopManager->getBleRequestManager().logStateToBuffer(mDebugDump);
 #endif  // CHRE_BLE_SUPPORT_ENABLED
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  eventLoopManager->getDataFlowManager().logStateToBuffer(mDebugDump);
+#endif
   eventLoopManager->getSettingManager().logStateToBuffer(mDebugDump);
   logStateToBuffer(mDebugDump);
 
@@ -133,7 +149,7 @@ void DebugDumpManager::startFullDebugDumpCollection() {
     mDebugDump.print("--- End CHRE Framework Debug Dump ---\n");
 
     mCurrentDebugDumpEventLoopIndex = 0;
-    handleEventLoopAndNanoappDebugDump();
+    handleNanoappDebugDump();
   }
 }
 
@@ -157,13 +173,9 @@ void DebugDumpManager::sendDebugDumps() {
   mCollectingDebugDumps = false;
 }
 
-void DebugDumpManager::handleEventLoopAndNanoappDebugDump() {
+void DebugDumpManager::handleNanoappDebugDump() {
   EventLoop *eventLoop = getCurrentEventLoop();
   CHRE_ASSERT(eventLoop != nullptr);
-
-  mDebugDump.print(kEventLoopDebugDumpFormatString,
-                   mCurrentDebugDumpEventLoopIndex);
-  eventLoop->logStateToBuffer(mDebugDump);
 
   mDebugDump.print("\n--- Nanoapps on Event Loop %" PRIu32 " ---",
                    mCurrentDebugDumpEventLoopIndex);
@@ -179,7 +191,7 @@ void DebugDumpManager::handleEventLoopAndNanoappDebugDump() {
             CHRE_REQUIRES(getMultiThreadingApiMutex()) {
               EventLoopManagerSingleton::get()
                   ->getDebugDumpManager()
-                  .handleEventLoopAndNanoappDebugDump();
+                  .handleNanoappDebugDump();
             };
     EventLoopManagerSingleton::get()->deferCallback(
         SystemCallbackType::PerformEventLoopAndNanoappDebugDump,

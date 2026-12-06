@@ -102,3 +102,109 @@ TEST(SynchronizedExpandAbleMemoryPool, HysteresisDeallocation) {
   EXPECT_EQ(testMemoryPool.getFreeSpaceCount(), blockSize * maxBlockCount);
   EXPECT_EQ(testMemoryPool.getBlockCount(), staticBlockCount);
 }
+
+TEST(SynchronizedExpandAbleMemoryPool, FindTest) {
+  constexpr uint8_t blockSize = 3;
+  constexpr uint8_t maxBlockCount = 5;
+
+  SynchronizedExpandableMemoryPool<int, blockSize, maxBlockCount>
+      testMemoryPool;
+
+  testMemoryPool.allocate(10);
+  testMemoryPool.allocate(20);
+  testMemoryPool.allocate(30);
+  testMemoryPool.allocate(40);
+
+  auto matchingFunction = [](int *element, void *data) {
+    return *element == *static_cast<int *>(data);
+  };
+
+  int target = 30;
+  int *found = testMemoryPool.find(matchingFunction, &target);
+  ASSERT_NE(found, nullptr);
+  EXPECT_EQ(*found, 30);
+
+  target = 50;
+  found = testMemoryPool.find(matchingFunction, &target);
+  EXPECT_EQ(found, nullptr);
+}
+
+TEST(SynchronizedExpandAbleMemoryPool, DynamicExtentTest) {
+  constexpr uint8_t blockSize = 3;
+  // Use kDynamicExtent for kMaxMemoryPoolCount
+  SynchronizedExpandableMemoryPool<int, blockSize, chre::kDynamicExtent>
+      testMemoryPool;
+
+  // Allocate more than a typical small static limit (e.g., 10 blocks)
+  constexpr size_t numBlocksToAllocate = 10;
+  constexpr size_t numElements = blockSize * numBlocksToAllocate;
+  int *tempDataPtrs[numElements];
+
+  for (size_t i = 0; i < numElements; i++) {
+    tempDataPtrs[i] = testMemoryPool.allocate(static_cast<int>(i));
+    ASSERT_NE(tempDataPtrs[i], nullptr);
+  }
+
+  EXPECT_EQ(testMemoryPool.getBlockCount(), numBlocksToAllocate);
+  EXPECT_FALSE(testMemoryPool.full());
+  EXPECT_EQ(testMemoryPool.getFreeSpaceCount(), chre::kDynamicExtent);
+
+  for (size_t i = 0; i < numElements; i++) {
+    testMemoryPool.deallocate(tempDataPtrs[i]);
+  }
+
+  EXPECT_TRUE(testMemoryPool.empty());
+}
+
+TEST(SynchronizedExpandAbleMemoryPool, CapacityLimitTest) {
+  constexpr uint8_t blockSize = 2;
+  constexpr uint8_t maxBlockCount = 2;
+  SynchronizedExpandableMemoryPool<int, blockSize, maxBlockCount>
+      testMemoryPool;
+
+  ASSERT_NE(testMemoryPool.allocate(1), nullptr);
+  ASSERT_NE(testMemoryPool.allocate(2), nullptr);
+  ASSERT_NE(testMemoryPool.allocate(3), nullptr);
+  ASSERT_NE(testMemoryPool.allocate(4), nullptr);
+
+  EXPECT_TRUE(testMemoryPool.full());
+  EXPECT_EQ(testMemoryPool.getFreeSpaceCount(), 0);
+  EXPECT_EQ(testMemoryPool.allocate(5), nullptr);
+
+  // Deallocate one and check if we can allocate again
+  int target = 1;
+  testMemoryPool.deallocate(testMemoryPool.find(
+      [](int *el, void *data) { return *el == *static_cast<int *>(data); },
+      &target));
+
+  EXPECT_FALSE(testMemoryPool.full());
+  EXPECT_EQ(testMemoryPool.getFreeSpaceCount(), 1);
+  ASSERT_NE(testMemoryPool.allocate(5), nullptr);
+}
+
+TEST(SynchronizedExpandAbleMemoryPool, DynamicStaticBlockCountPersistence) {
+  constexpr uint8_t blockSize = 2;
+  constexpr uint8_t staticBlockCount = 3;
+  SynchronizedExpandableMemoryPool<int, blockSize, chre::kDynamicExtent>
+      testMemoryPool(staticBlockCount);
+
+  EXPECT_EQ(testMemoryPool.getBlockCount(), staticBlockCount);
+
+  // Allocate enough to trigger more blocks (blockSize * staticBlockCount = 6)
+  int *ptrs[7];
+  for (size_t i = 0; i < 7; i++) {
+    ptrs[i] = testMemoryPool.allocate(static_cast<int>(i));
+    ASSERT_NE(ptrs[i], nullptr);
+  }
+
+  EXPECT_EQ(testMemoryPool.getBlockCount(), 4);
+
+  // Deallocate all
+  for (size_t i = 0; i < 7; i++) {
+    testMemoryPool.deallocate(ptrs[i]);
+  }
+
+  // Should shrink back but NOT below staticBlockCount
+  EXPECT_EQ(testMemoryPool.getBlockCount(), staticBlockCount);
+  EXPECT_TRUE(testMemoryPool.empty());
+}

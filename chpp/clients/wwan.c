@@ -363,11 +363,69 @@ static void chppWwanGetCellInfoAsyncResult(
   } else {
     buf += sizeof(struct ChppAppHeader);
     len -= sizeof(struct ChppAppHeader);
-    chre =
-        chppWwanCellInfoResultToChre((struct ChppWwanCellInfoResult *)buf, len);
 
-    if (chre == NULL) {
-      CHPP_LOGE("Cell info conversion failed len=%" PRIuSIZE, len);
+    // Backwards compatibility for old modems sending 12-byte headers (without extCellInfo)
+    // Old struct size = 12 bytes. New struct size = 16 bytes.
+    // Difference is sizeof(struct ChppOffset) = 4 bytes.
+    const size_t kOldHeaderSize = sizeof(struct ChppWwanCellInfoResult) - sizeof(struct ChppOffset);
+    const size_t kNewHeaderSize = sizeof(struct ChppWwanCellInfoResult);
+
+    if (len < kOldHeaderSize) {
+      CHPP_LOGE("WWAN cell info short response len=%" PRIuSIZE, len);
+    } else {
+      const struct ChppWwanCellInfoResult *in = (const struct ChppWwanCellInfoResult *)buf;
+      uint8_t cellInfoCount = in->cellInfoCount;
+      size_t expectedLenOld = kOldHeaderSize + cellInfoCount * sizeof(struct ChppWwanCellInfo);
+      size_t expectedLenNew = kNewHeaderSize + cellInfoCount * sizeof(struct ChppWwanCellInfo);
+      size_t expectedLenNewWithExt =
+          expectedLenNew + cellInfoCount * sizeof(struct ChppWwanExtCellInfo);
+
+      if (len == expectedLenNew || len == expectedLenNewWithExt) {
+        chre = chppWwanCellInfoResultToChre((const struct ChppWwanCellInfoResult *)buf, len);
+      } else if (len == expectedLenOld) {
+        if ((clientContext->capabilities & CHRE_WWAN_GET_NR_TIMING_ADVANCE) != 0) {
+          CHPP_LOGE("Legacy len %" PRIuSIZE " invalid when capability set", len);
+        } else {
+          const size_t kDataSize = len - kOldHeaderSize;
+          const size_t kPaddedTotalSize = kNewHeaderSize + kDataSize;
+          uint8_t *paddedBuf = chppMalloc(kPaddedTotalSize);
+          if (paddedBuf == NULL) {
+            CHPP_LOG_OOM();
+          } else {
+            struct ChppWwanCellInfoResult *paddedIn = (struct ChppWwanCellInfoResult *)paddedBuf;
+
+            // 1. Copy old header fields (up to cells)
+            memcpy(paddedIn, in, kOldHeaderSize);
+
+            // 2. Set new fields (extCellInfo) to 0
+            paddedIn->extCellInfo.offset = 0;
+            paddedIn->extCellInfo.length = 0;
+
+            // 3. Adjust cells offset if there are cellInfo items
+            paddedIn->cells.offset = 0;
+            if (in->cells.length > 0) {
+              paddedIn->cells.offset = in->cells.offset + (uint16_t)sizeof(struct ChppOffset);
+            }
+
+            // 4. Copy data payload if any
+            if (kDataSize > 0) {
+              memcpy(paddedBuf + kNewHeaderSize, buf + kOldHeaderSize, kDataSize);
+            }
+
+            chre = chppWwanCellInfoResultToChre(paddedIn, kPaddedTotalSize);
+            chppFree(paddedBuf);
+          }
+        }
+      } else {
+        CHPP_LOGE(
+            "Invalid len %" PRIuSIZE " for WWAN (expected %" PRIuSIZE ", %" PRIuSIZE
+            ", or %" PRIuSIZE ")",
+            len, expectedLenNew, expectedLenNewWithExt, expectedLenOld);
+      }
+
+      if (chre == NULL) {
+        CHPP_LOGE("Cell info conversion failed len=%" PRIuSIZE, len);
+      }
     }
   }
 
@@ -382,6 +440,7 @@ static void chppWwanGetCellInfoAsyncResult(
       chre->reserved = 0;
       chre->cookie = 0;
       chre->cells = NULL;
+      chre->extCellInfo = NULL;
     }
 
   } else {
@@ -391,7 +450,11 @@ static void chppWwanGetCellInfoAsyncResult(
     for (uint8_t i = 0; i < chre->cellInfoCount; i++) {
       uint64_t *timeStamp =
           (uint64_t *)(CHPP_CONST_CAST_POINTER(&chre->cells[i].timeStamp));
-      *timeStamp -= (uint64_t)offset;
+      if (offset < 0) {
+        *timeStamp += (uint64_t)-offset;
+      } else {
+        *timeStamp -= (uint64_t)offset;
+      }
     }
 #endif
   }
@@ -541,6 +604,11 @@ static void chppWwanClientReleaseCellInfoResult(
   if (result->cellInfoCount > 0) {
     void *cells = CHPP_CONST_CAST_POINTER(result->cells);
     CHPP_FREE_AND_NULLIFY(cells);
+  }
+
+  if (result->extCellInfo != NULL) {
+    void *extCellInfo = CHPP_CONST_CAST_POINTER(result->extCellInfo);
+    CHPP_FREE_AND_NULLIFY(extCellInfo);
   }
 
   CHPP_FREE_AND_NULLIFY(result);

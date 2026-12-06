@@ -34,13 +34,17 @@ import org.junit.runner.RunWith;
 public class GtsContextHubHostEndpointTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubHostEndpointInfoTestExecutor mExecutor =
-            new ContextHubHostEndpointInfoTestExecutor(
-                ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
-                        "chre_api_test.napp"));
+    private ContextHubHostEndpointInfoTestExecutor mExecutor;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubHostEndpointInfoTestExecutor();
+        } else {
+            mExecutor = new ContextHubHostEndpointInfoTestExecutor(
+                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
+                            "chre_api_test.napp"));
+        }
         mExecutor.init();
     }
 

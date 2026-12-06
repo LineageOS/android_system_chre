@@ -33,6 +33,10 @@ DynamicVectorBase::DynamicVectorBase(DynamicVectorBase &&other)
 bool DynamicVectorBase::doReserve(size_t newCapacity, size_t elementSize) {
   bool success = (newCapacity <= mCapacity);
   if (!success) {
+    if (elementSize != 0 && newCapacity > SIZE_MAX / elementSize) {
+      return false;
+    }
+
     void *newData = memoryAlloc(newCapacity * elementSize);
     if (newData != nullptr) {
       if (mData != nullptr) {
@@ -57,7 +61,7 @@ size_t DynamicVectorBase::getNextGrowthCapacity() const {
   if (mCapacity == 0) {
     newCapacity = 1;
   } else if (mSize == mCapacity) {
-    newCapacity = mCapacity * 2;
+    newCapacity = (mCapacity > SIZE_MAX / 2) ? SIZE_MAX : mCapacity * 2;
   } else {
     newCapacity = mCapacity;
   }
@@ -82,6 +86,26 @@ bool DynamicVectorBase::doPushBack(const void *element, size_t elementSize) {
   }
 
   return spaceAvailable;
+}
+
+void DynamicVectorBase::doShrinkToFit(size_t elementSize) {
+  if (mSize == mCapacity) {
+    return;
+  }
+
+  if (mSize == 0) {
+    memoryFree(mData);
+    mData = nullptr;
+    mCapacity = 0;
+  } else {
+    void *newData = memoryAlloc(mSize * elementSize);
+    if (newData != nullptr) {
+      memcpy(newData, mData, mSize * elementSize);
+      memoryFree(mData);
+      mData = newData;
+      mCapacity = mSize;
+    }
+  }
 }
 
 }  // namespace chre

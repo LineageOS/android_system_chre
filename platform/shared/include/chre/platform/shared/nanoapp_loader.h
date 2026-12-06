@@ -22,7 +22,9 @@
 #include "chre/platform/shared/loader_util.h"
 #include "chre/platform/shared/memory.h"
 #include "chre/util/dynamic_vector.h"
+#include "chre/util/fixed_size_vector.h"
 #include "chre/util/optional.h"
+#include "chre/variant/config.h"
 
 namespace chre {
 
@@ -96,9 +98,12 @@ class NanoappLoader {
      */
     ElfWord permission;
 
-    LoadableSegment(ElfAddr pAddr, ElfWord size, ElfWord permission)
-        : pAddr(pAddr), memSize(size), permission(permission) {};
+    LoadableSegment(ElfAddr addr, ElfWord size, ElfWord perms)
+        : pAddr(addr), memSize(size), permission(perms) {}
   };
+
+  /** The maximum number of loadable segments. */
+  static constexpr size_t kMaxLoadableSegments = NANOAPP_MAX_LOADABLE_SEGMENTS;
 
   NanoappLoader() = delete;
 
@@ -112,7 +117,7 @@ class NanoappLoader {
    * @return Class instance on successful load and verification,
    *     nullptr otherwise.
    */
-  static NanoappLoader *create(void *elfInput, bool mapIntoTcm);
+  static NanoappLoader *create(void *elfInput, size_t elfLen, bool mapIntoTcm);
 
   /**
    * Closes and destroys the NanoappLoader instance.
@@ -177,9 +182,28 @@ class NanoappLoader {
    */
   void getTokenDatabaseSectionInfo(uint32_t *offset, size_t *size);
 
-  const DynamicVector<LoadableSegment> &getLoadableSegments() {
+  const FixedSizeVector<LoadableSegment, kMaxLoadableSegments> &
+  getLoadableSegments() {
     return mMapping.getLoadableSegments();
   }
+
+  /**
+   * Invokes all initialization functions in .init_array segment.
+   *
+   * @return true if static initialization succeeded.
+   */
+  bool callInitArray();
+
+  /**
+   * Clears pointers to the nanoapp binary and frees memory allocated for
+   * section headers and names.
+   *
+   * This is explicitly called by the platform after the loadable segments
+   * have been copied to execution memory, but before the original ELF buffer
+   * is destroyed. It caches necessary metadata (e.g. .init_array), then
+   * aggressively frees the section header and name arrays to save memory.
+   */
+  void clearBinaryPointersAndSizes();
 
  private:
   /**
@@ -222,7 +246,8 @@ class NanoappLoader {
     }
 
     /** Gets a const reference to the vector of loadable segments. */
-    const DynamicVector<LoadableSegment> &getLoadableSegments() {
+    const FixedSizeVector<LoadableSegment, kMaxLoadableSegments> &
+    getLoadableSegments() {
       return mSegments;
     }
 
@@ -247,14 +272,14 @@ class NanoappLoader {
      * @return True on success, false otherwise.
      */
     bool construct(const ProgramHeader *first, const ProgramHeader *last,
-                   bool isInTcm, uint8_t *binary);
+                   bool isInTcm, uint8_t *binary, size_t binaryLen);
 
     /** Wipes the system caches for the mapped memory. */
     void wipeCache() const;
 
    private:
     /** Vector of loadable segments. */
-    DynamicVector<LoadableSegment> mSegments{};
+    FixedSizeVector<LoadableSegment, kMaxLoadableSegments> mSegments{};
 
     /** Pointer to the allocated memory. */
     uint8_t *mAddr = nullptr;
@@ -270,8 +295,9 @@ class NanoappLoader {
     bool mIsInTcm = false;
   };
 
-  explicit NanoappLoader(void *elfInput, bool mapIntoTcm) {
+  explicit NanoappLoader(void *elfInput, size_t elfLen, bool mapIntoTcm) {
     mBinary = static_cast<uint8_t *>(elfInput);
+    mBinaryLen = elfLen;
     mIsTcmBinary = mapIntoTcm;
   }
 
@@ -302,8 +328,14 @@ class NanoappLoader {
   /** Pointer to the table of all the section names. */
   char *mSectionNamesPtr = nullptr;
 
+  /** Size of the section names table. */
+  size_t mSectionNamesSize = 0;
+
   /** Pointer to the table of dynamic symbol names for defined symbols. */
   char *mDynamicStringTablePtr = nullptr;
+
+  /** Size of the dynamic string table. */
+  size_t mDynamicStringTableSize = 0;
 
   /** Pointer to the table of dynamic symbol information for defined symbols. */
   uint8_t *mDynamicSymbolTablePtr = nullptr;
@@ -321,6 +353,9 @@ class NanoappLoader {
    * open returns. */
   uint8_t *mBinary = nullptr;
 
+  /** The length of the ELF binary */
+  size_t mBinaryLen = 0;
+
   /** Loadable segments that are mapped into the memory. */
   MemoryMapping mMapping;
 
@@ -334,17 +369,22 @@ class NanoappLoader {
   /** Whether this loader instance is managing a TCM nanoapp binary. */
   bool mIsTcmBinary = false;
 
+  /** Cache of the .init_array properties */
+  size_t mInitArrayAddr = 0;
+  size_t mInitArraySize = 0;
+
+  /** Cache of the .fini_array properties */
+  size_t mFiniArrayAddr = 0;
+  size_t mFiniArraySize = 0;
+
+  /** Cache of the token database properties */
+  uint32_t mTokenDatabaseOffset = 0;
+  size_t mTokenDatabaseSize = 0;
+
   /**
    * Invokes all functions registered via atexit during static initialization.
    */
   void callAtexitFunctions();
-
-  /**
-   * Invokes all initialization functions in .init_array segment.
-   *
-   * @return true if static initialization succeeded.
-   */
-  bool callInitArray();
 
   /**
    * Invokes all termination functions in the .fini_array segment.
@@ -508,7 +548,7 @@ class NanoappLoader {
    * @param field The field to be searched for.
    * @return The value found at the entry. 0 if the entry isn't found.
    */
-  static ElfWord getDynEntry(DynamicHeader *dyn, int field);
+  ElfWord getDynEntry(DynamicHeader *dyn, int field);
 
   /**
    * Handle relocation for entries in the specified table.

@@ -18,6 +18,8 @@
 
 #include <cstdint>
 
+#include "chre_api/chre/re.h"  // IWYU pragma: keep for CHRE_TIMER_INVALID
+
 namespace chre {
 
 /**

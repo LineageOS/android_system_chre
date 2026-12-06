@@ -15,23 +15,59 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
+import androidx.test.runner.AndroidJUnit4;
+
+import com.google.android.chre.test.chqts.ContextHubSimpleGeneralTestExecutor;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
-public class GtsContextHubSimpleHelloWorldNanoAppTest extends GtsContextHubSimpleNanoAppTestBase {
+/**
+ * Checks that the simple hello world functionality works.
+ */
+@RunWith(AndroidJUnit4.class)
+public class GtsContextHubSimpleHelloWorldNanoAppTest extends GtsContextHubTestBase {
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private static final String TAG = "GtsContextSimpleHubHelloWorldNanoAppTest";
-    private static final int STANDARD_TIMEOUT = 5;  // seconds
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+    private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
-    @Override
-    protected TestNames[] getTestNames() {
-        return new TestNames[] {TestNames.HELLO_WORLD};
+    private static final long TIMEOUT_SECONDS = 5;
+
+    public GtsContextHubSimpleHelloWorldNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    TestNames.HELLO_WORLD);
+        } else {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"),
+                    TestNames.HELLO_WORLD);
+        }
     }
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        return STANDARD_TIMEOUT;
+    @Before
+    public void setUp() {
+        mExecutor.init();
+    }
+
+    @Test
+    public void testHelloWorld() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
+    }
+
+    @After
+    public void tearDown() {
+        mExecutor.deinit();
     }
 }

@@ -62,7 +62,7 @@ bool validateHostChannelId(const chreMessageFromHostData *msg,
 
 bool validateNanoappChannelId(uint32_t nappId, uint32_t channelId) {
   if (nappId > kRpcNanoappMaxId) {
-    LOGE("Invalid nanoapp Id 0x%08" PRIx32, nappId);
+    LOGE("Invalid nanoapp ID 0x%08" PRIx32, nappId);
     return false;
   }
 

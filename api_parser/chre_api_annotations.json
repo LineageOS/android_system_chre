@@ -41,6 +41,16 @@
             "field": "cells",
             "annotation": "var_len_array",
             "length_field": "cellInfoCount"
+          },
+          {
+            "field": "extCellInfo",
+            "annotation": "var_len_array",
+            "length_field": "cellInfoCount",
+            "is_optional": true,
+            "discriminator_source": {
+              "array": "cells",
+              "field": "cellInfoType"
+            }
           }
         ]
       },
@@ -83,6 +93,52 @@
               ]
             ]
           },
+          {
+            "field": "reserved",
+            "annotation": "fixed_value",
+            "value": "0"
+          }
+        ]
+      },
+      {
+        "name": "chreWwanExtCellInfo",
+        "annotations": [
+          {
+            "field": "extCellInfo",
+            "annotation": "union_variant",
+            "external_discriminator": true,
+            "mapping": [
+              [
+                "CHRE_WWAN_CELL_INFO_TYPE_GSM",
+                "reserved"
+              ],
+              [
+                "CHRE_WWAN_CELL_INFO_TYPE_CDMA",
+                "reserved"
+              ],
+              [
+                "CHRE_WWAN_CELL_INFO_TYPE_LTE",
+                "reserved"
+              ],
+              [
+                "CHRE_WWAN_CELL_INFO_TYPE_WCDMA",
+                "reserved"
+              ],
+              [
+                "CHRE_WWAN_CELL_INFO_TYPE_TD_SCDMA",
+                "reserved"
+              ],
+              [
+                "CHRE_WWAN_CELL_INFO_TYPE_NR",
+                "nr"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "name": "chreWwanExtCellInfoPerRat",
+        "annotations": [
           {
             "field": "reserved",
             "annotation": "fixed_value",
@@ -138,6 +194,11 @@
       {
         "name": "chreWifiScanResult",
         "annotations": [
+          {
+            "field": "reserved0",
+            "annotation": "fixed_value",
+            "value": "0"
+          },
           {
             "field": "reserved",
             "annotation": "fixed_value",
@@ -241,6 +302,16 @@
             "field": "serviceSpecificInfo",
             "annotation": "var_len_array",
             "length_field": "serviceSpecificInfoSize"
+          }
+        ]
+      },
+      {
+        "name": "chreWifiNanSessionTerminatedEvent",
+        "annotations": [
+          {
+            "field": "reserved",
+            "annotation": "fixed_value",
+            "value": "0"
           }
         ]
       }

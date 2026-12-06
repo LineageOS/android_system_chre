@@ -77,435 +77,538 @@ class ChreNslNanoappInfo(ctypes.LittleEndianStructure):
   ]
 
 
+# From system/chre/host/common/include/chre_host/napp_header.h
+class NanoAppBinaryHeader(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("headerVersion", ctypes.c_uint32),
+      ("magic", ctypes.c_uint32),
+      ("appId", ctypes.c_uint64),
+      ("appVersion", ctypes.c_uint32),
+      ("flags", ctypes.c_uint32),
+      ("hwHubType", ctypes.c_uint64),
+      ("targetChreApiMajorVersion", ctypes.c_uint8),
+      ("targetChreApiMinorVersion", ctypes.c_uint8),
+      ("reserved", ctypes.c_uint8 * 6),
+  ]
+
+
 def _find_elf_offset(file_path: Path) -> int | None:
   """Searches for the ELF magic number and returns its offset."""
   elf_magic = b"\x7fELF"
-  # Search within the first 8KB for the header
-  search_limit = 8192
+  # Search within the first 64KB for the header, checking at 1KB intervals
+  # as that's the usual alignment of the authentication header.
+  search_limit = 65536
+  step_size = 1024
+  start_offset = 40 if file_path.name.endswith(".napp") else 0
+
   try:
     with open(file_path, "rb") as f:
       data = f.read(search_limit)
-      offset = data.find(elf_magic)
-      if offset != -1:
-        return offset
+      for offset in range(start_offset, len(data), step_size):
+        if data.startswith(elf_magic, offset):
+          return offset
   except IOError:
     return None
   return None
 
 
-def get_padded_mem_size(file_path: Path) -> int | None:
-  """Reads an ELF file's program headers and calculates the total padded memory size."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
+class Elf32_Ehdr(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("e_ident", ctypes.c_uint8 * 16),
+      ("e_type", ctypes.c_uint16),
+      ("e_machine", ctypes.c_uint16),
+      ("e_version", ctypes.c_uint32),
+      ("e_entry", ctypes.c_uint32),
+      ("e_phoff", ctypes.c_uint32),
+      ("e_shoff", ctypes.c_uint32),
+      ("e_flags", ctypes.c_uint32),
+      ("e_ehsize", ctypes.c_uint16),
+      ("e_phentsize", ctypes.c_uint16),
+      ("e_phnum", ctypes.c_uint16),
+      ("e_shentsize", ctypes.c_uint16),
+      ("e_shnum", ctypes.c_uint16),
+      ("e_shstrndx", ctypes.c_uint16),
+  ]
 
-  cmd = [reader, "-l", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        check=False,
-    )
 
-    if result.returncode != 0:
-      # This handles cases where the file is not a valid ELF file.
-      return None
+class Elf32_Phdr(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("p_type", ctypes.c_uint32),
+      ("p_offset", ctypes.c_uint32),
+      ("p_vaddr", ctypes.c_uint32),
+      ("p_paddr", ctypes.c_uint32),
+      ("p_filesz", ctypes.c_uint32),
+      ("p_memsz", ctypes.c_uint32),
+      ("p_flags", ctypes.c_uint32),
+      ("p_align", ctypes.c_uint32),
+  ]
 
+
+PT_NULL = 0
+PT_LOAD = 1
+PT_DYNAMIC = 2
+
+
+class Elf32_Dyn(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("d_tag", ctypes.c_int32),
+      ("d_val", ctypes.c_uint32),
+  ]
+
+
+class Elf32_Sym(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("st_name", ctypes.c_uint32),
+      ("st_value", ctypes.c_uint32),
+      ("st_size", ctypes.c_uint32),
+      ("st_info", ctypes.c_uint8),
+      ("st_other", ctypes.c_uint8),
+      ("st_shndx", ctypes.c_uint16),
+  ]
+
+
+class Elf32_Rel(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("r_offset", ctypes.c_uint32),
+      ("r_info", ctypes.c_uint32),
+  ]
+
+
+class Elf32_Rela(ctypes.LittleEndianStructure):
+  _pack_ = 1
+  _fields_ = [
+      ("r_offset", ctypes.c_uint32),
+      ("r_info", ctypes.c_uint32),
+      ("r_addend", ctypes.c_int32),
+  ]
+
+
+DT_NULL = 0
+DT_STRTAB = 5
+DT_SYMTAB = 6
+DT_RELA = 7
+DT_RELASZ = 8
+DT_RELAENT = 9
+DT_STRSZ = 10
+DT_SYMENT = 11
+DT_REL = 17
+DT_RELSZ = 18
+DT_RELENT = 19
+
+
+class ElfParser:
+
+  def __init__(self, file_path, offset=0):
+    self.f = open(file_path, "rb")
+    self.offset = offset
+    self.f.seek(offset)
+    self.ehdr = Elf32_Ehdr()
+    self.f.readinto(self.ehdr)
+
+    self.phdrs = []
+    self.f.seek(self.offset + self.ehdr.e_phoff)
+    for _ in range(self.ehdr.e_phnum):
+      phdr = Elf32_Phdr()
+      self.f.readinto(phdr)
+      self.phdrs.append(phdr)
+
+  def close(self):
+    self.f.close()
+
+  def get_padded_mem_size(self):
     total = 0
-    for line in result.stdout.splitlines():
-      if "LOAD" in line:
-        parts = line.split()
-        if len(parts) < 6:
-          continue
-
-        try:
-          # readelf output is in hex.
-          memsize = int(parts[5], 16)
-          align = int(parts[-1], 16)
-
-          # Calculate the size padded up to the next multiple of Align.
-          # This is the integer-only "round up to next multiple" formula.
+    for phdr in self.phdrs:
+      if phdr.p_type == PT_LOAD:
+        memsize = phdr.p_memsz
+        align = phdr.p_align
+        if align > 0:
           quotient = (memsize + align - 1) // align
-          padded = align * quotient
-          total += padded
-        except (ValueError, IndexError):
-          # Ignore lines that are malformed
-          continue
-
+          total += align * quotient
+        else:
+          total += memsize
     return total if total > 0 else None
 
-  except Exception as e:
-    print(f"Error running {reader}: {e}", file=sys.stderr)
-    return None
-
-
-def _get_elf_class_and_arch(file_path: Path) -> tuple[str, str] | None:
-  """Returns a tuple containing (class, arch) types for an ELF file."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-h", str(file_path)]
-  file_class, file_arch = None, None
-  result = subprocess.run(
-      cmd,
-      stdout=subprocess.PIPE,
-      text=True,
-      check=False,
-      stderr=subprocess.DEVNULL,
-  )
-  if result.returncode != 0:
-    return None
-  for line in result.stdout.splitlines():
-    if "Class:" in line:
-      file_class = line.split(":")[1].strip()
-      continue
-    if "Machine:" in line:
-      file_arch = line.split(":")[1].strip()
-      continue
-  return file_class, file_arch
-
-
-def _get_symbol(file_path: Path, symbol_name: str) -> dict | None:
-  """Finds a symbol in an ELF file and returns its details."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-sW", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode != 0:
-      return None
-
-    for line in result.stdout.splitlines():
-      parts = line.split()
-      if len(parts) > 7 and parts[-1] == symbol_name:
-        return {
-            "value": int(parts[1], 16),
-            "size": int(parts[2]),
-            "section": parts[6],
-        }
-  except Exception:
-    return None
-  return None
-
-
-def _get_sections(file_path: Path) -> dict | None:
-  """Gets all section headers from an ELF file."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-SW", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode != 0:
-      return None
-
-    sections = {}
-    section_header_re = re.compile(
-        r"\[\s*(\d+)]\s+\S+\s+\S+\s+([0-9a-f]+)\s+([0-9a-f]+)\s+([0-9a-f]+)"
-    )
-    for line in result.stdout.splitlines():
-      match = section_header_re.match(line.strip())
-      if match:
-        groups = match.groups()
-        index = groups[0]
-        sections[index] = {
-            "addr": int(groups[1], 16),
-            "offset": int(groups[2], 16),
-            "size": int(groups[3], 16),
-        }
-  except Exception:
-    return None
-  return sections
-
-
-def _get_file_offset_of_vaddr(vaddr: int, sections: dict) -> int | None:
-  """Finds the offset of the file for a given virtual address."""
-  if vaddr == 0:
+  def get_embedded_sig_len(self):
+    for phdr in self.phdrs:
+      if phdr.p_type == PT_NULL and phdr.p_offset > 0 and phdr.p_filesz > 0:
+        return phdr.p_filesz
     return 0
 
-  for sec in sections.values():
-    if sec["addr"] <= vaddr < sec["addr"] + sec["size"]:
-      return sec["offset"] + (vaddr - sec["addr"])
-  print(
-      f"Warning: Could not find section for vaddr 0x{vaddr:x}", file=sys.stderr
-  )
-  return None
-
-
-def _read_uint32_at_vaddr(f, vaddr: int, sections: dict) -> int | None:
-  """Reads a little-endian unsigned 32-bit integer from a file at a given virtual address."""
-  offset = _get_file_offset_of_vaddr(vaddr, sections)
-  f.seek(offset)
-  try:
-    data = f.read(4)
-    if len(data) < 4:
-      print(
-          f"Warning: Could not read 4 bytes at offset {offset}", file=sys.stderr
-      )
-      return None
-  except IOError as e:
-    print(
-        f"Warning: IOError reading 4 bytes at offset {offset}: {e}",
-        file=sys.stderr,
+  def get_elf_class_and_arch(self):
+    elf_class = "ELF32" if self.ehdr.e_ident[4] == 1 else "ELF64"
+    machine = self.ehdr.e_machine
+    arch = (
+        "ARM"
+        if machine == 40
+        else "RISC-V"
+        if machine == 243
+        else f"Unknown ({machine})"
     )
+    # machine 164 is Hexagon
+    if machine == 164:
+      arch = "Hexagon"
+    return elf_class, arch
+
+  def get_file_offset_of_vaddr(self, vaddr):
+    if vaddr == 0:
+      return 0
+    for phdr in self.phdrs:
+      if phdr.p_type == PT_LOAD:
+        if phdr.p_vaddr <= vaddr < phdr.p_vaddr + phdr.p_filesz:
+          return phdr.p_offset + (vaddr - phdr.p_vaddr)
     return None
-  return struct.unpack("<I", data)[0]
 
+  def get_dynamic_tags(self):
+    dyn_phdr = next((p for p in self.phdrs if p.p_type == PT_DYNAMIC), None)
+    if not dyn_phdr:
+      return {}
 
-def _read_string_at_vaddr(f, vaddr: int, sections: dict) -> str:
-  """Reads a null-terminated string from a file at a given virtual address."""
-  offset = _get_file_offset_of_vaddr(vaddr, sections)
-  f.seek(offset)
+    dyn_offset = self.offset + dyn_phdr.p_offset
+    self.f.seek(dyn_offset)
+    tags = {}
+    while True:
+      dyn = Elf32_Dyn()
+      if self.f.readinto(dyn) != ctypes.sizeof(Elf32_Dyn):
+        break
+      tags[dyn.d_tag] = dyn.d_val
+      if dyn.d_tag == DT_NULL:
+        break
+    return tags
 
-  byte_list = []
-  while True:
-    byte = f.read(1)
-    if not byte or byte == b"\0":
-      break
-    byte_list.append(byte)
-
-  return b"".join(byte_list).decode("utf-8", "ignore")
-
-
-def _get_relocations(file_path: Path) -> list | None:
-  """Gets all dynamic relocations from an ELF file."""
-  reader = os.environ.get("CHRE_TARGET_ELF_READER", "readelf")
-  cmd = [reader, "-rW", str(file_path)]
-  try:
-    result = subprocess.run(
-        cmd,
-        stdout=subprocess.PIPE,
-        text=True,
-        check=False,
-        stderr=subprocess.DEVNULL,
-    )
-    if result.returncode != 0:
+  def get_symbol(self, symbol_name):
+    tags = self.get_dynamic_tags()
+    if DT_SYMTAB not in tags or DT_STRTAB not in tags:
       return None
 
+    sym_vaddr = tags[DT_SYMTAB]
+    str_vaddr = tags[DT_STRTAB]
+    sym_offset = self.get_file_offset_of_vaddr(sym_vaddr)
+    str_offset = self.get_file_offset_of_vaddr(str_vaddr)
+
+    if sym_offset is None or str_offset is None:
+      return None
+
+    sym_offset += self.offset
+    str_offset += self.offset
+
+    num_syms = (str_offset - sym_offset) // ctypes.sizeof(Elf32_Sym)
+    if num_syms <= 0 or num_syms > 100000:
+      num_syms = 10000
+
+    self.f.seek(sym_offset)
+    for _ in range(num_syms):
+      sym = Elf32_Sym()
+      if self.f.readinto(sym) != ctypes.sizeof(Elf32_Sym):
+        break
+
+      if sym.st_name > 0:
+        cur_pos = self.f.tell()
+        self.f.seek(str_offset + sym.st_name)
+        name_bytes = []
+        while True:
+          b = self.f.read(1)
+          if not b or b == b"\0":
+            break
+          name_bytes.append(b)
+        name = b"".join(name_bytes).decode("utf-8", "ignore")
+        self.f.seek(cur_pos)
+
+        if name == symbol_name:
+          return {"value": sym.st_value, "size": sym.st_size}
+    return None
+
+  def get_relocations(self):
+    tags = self.get_dynamic_tags()
     relocations = []
-    # Regex to capture Offset, Info, Type, and Addend (if present)
-    # Example .rel.dyn line:
-    # 00000000  00000000 R_ARM_NONE        00000000
-    # Example .rela.dyn line:
-    # 00000000  00000000 R_RISCV_NONE      00000000
-    reloc_re = re.compile(r"^([0-9a-f]+)\s+([0-9a-f]+)\s+(\S+)\s+([0-9a-f]+)?")
-    in_reloc_section = False
-    for line in result.stdout.splitlines():
-      if (
-          "Relocation section '.rela.dyn'" in line
-          or "Relocation section '.rel.dyn'" in line
-      ):
-        in_reloc_section = True
-        continue
-      if not in_reloc_section or not line.strip():
-        continue
-      if line.startswith("Offset") or line.startswith(
-          "There are no relocations"
-      ):
-        continue
 
-      match = reloc_re.match(line)
-      if match:
-        groups = match.groups()
-        offset = int(groups[0], 16)
-        # info = int(groups[1], 16)
-        reloc_type = groups[2]
-        addend = int(groups[3], 16) if groups[3] else 0
-        relocations.append({
-            "offset": offset,
-            "type": reloc_type,
-            "addend": addend,
-        })
-  except Exception as e:
-    print(f"Error parsing relocations: {e}", file=sys.stderr)
-    return None
-  return relocations
+    def parse_rels(vaddr, sz, ent, is_rela):
+      offset = self.get_file_offset_of_vaddr(vaddr)
+      if offset is None:
+        return
+      offset += self.offset
+      self.f.seek(offset)
+      num_entries = sz // ent
+      for _ in range(num_entries):
+        if is_rela:
+          rel = Elf32_Rela()
+          if self.f.readinto(rel) != ctypes.sizeof(Elf32_Rela):
+            break
+          rel_type = rel.r_info & 0xFF
+          relocations.append(
+              {"offset": rel.r_offset, "type": rel_type, "addend": rel.r_addend}
+          )
+        else:
+          rel = Elf32_Rel()
+          if self.f.readinto(rel) != ctypes.sizeof(Elf32_Rel):
+            break
+          rel_type = rel.r_info & 0xFF
+          relocations.append(
+              {"offset": rel.r_offset, "type": rel_type, "addend": 0}
+          )
 
+    if DT_REL in tags and DT_RELSZ in tags and DT_RELENT in tags:
+      parse_rels(tags[DT_REL], tags[DT_RELSZ], tags[DT_RELENT], False)
+    if DT_RELA in tags and DT_RELASZ in tags and DT_RELAENT in tags:
+      parse_rels(tags[DT_RELA], tags[DT_RELASZ], tags[DT_RELAENT], True)
 
-def _apply_relocation(
-    f,
-    vaddr: int,
-    symbol_vaddr: int,
-    field_offset: int,
-    relocations: list,
-    machine: str,
-    sections: dict,
-) -> int:
-  """Applies dynamic relocation to a virtual address."""
-  if not relocations:
+    return relocations
+
+  def read_uint32_at_vaddr(self, vaddr):
+    offset = self.get_file_offset_of_vaddr(vaddr)
+    if offset is None:
+      return None
+    self.f.seek(offset + self.offset)
+    data = self.f.read(4)
+    if len(data) < 4:
+      return None
+    return struct.unpack("<I", data)[0]
+
+  def read_string_at_vaddr(self, vaddr):
+    offset = self.get_file_offset_of_vaddr(vaddr)
+    if offset is None:
+      return ""
+    self.f.seek(offset + self.offset)
+    byte_list = []
+    while True:
+      b = self.f.read(1)
+      if not b or b == b"\0":
+        break
+      byte_list.append(b)
+    return b"".join(byte_list).decode("utf-8", "ignore")
+
+  def apply_relocation(
+      self, vaddr, symbol_vaddr, field_offset, relocations, machine
+  ):
+    if not relocations:
+      return vaddr
+    target_vaddr = symbol_vaddr + field_offset
+    for reloc in relocations:
+      if reloc["offset"] == target_vaddr:
+        if machine == "ARM" and reloc["type"] == 23:  # R_ARM_RELATIVE
+          relocated = self.read_uint32_at_vaddr(reloc["offset"])
+          return relocated if relocated is not None else vaddr
+        elif machine == "RISC-V" and reloc["type"] == 3:  # R_RISCV_RELATIVE
+          return reloc["addend"]
+        elif machine == "Hexagon" and reloc["type"] == 35:  # R_HEX_RELATIVE
+          return reloc["addend"]
     return vaddr
 
-  target_vaddr = symbol_vaddr + field_offset
 
-  for reloc in relocations:
-    if reloc["offset"] == target_vaddr:
-      if machine == "ARM" and reloc["type"] == "R_ARM_RELATIVE":
-        # For ARM, the value at the offset is the absolute address.
-        relocated_vaddr = _read_uint32_at_vaddr(f, reloc["offset"], sections)
-        return relocated_vaddr if relocated_vaddr is not None else vaddr
-      elif machine == "RISC-V" and reloc["type"] == "R_RISCV_RELATIVE":
-        # For RISC-V, the addend is the absolute address.
-        return reloc["addend"]
-      else:
-        # Ignore the other relocation types for now.
-        pass
+def get_chre_nanoapp_info(
+    file_path: Path, elf_offset: int = 0
+) -> tuple[dict | None, int | None, int]:
+  try:
+    ep = ElfParser(file_path, elf_offset)
+  except IOError:
+    return None, None, 0
 
-  return vaddr
+  padded_size = ep.get_padded_mem_size()
+  embedded_sig_len = ep.get_embedded_sig_len()
 
+  symbol = ep.get_symbol("_chreNslDsoNanoappInfo")
+  if not symbol:
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
-def get_chre_nanoapp_info(file_path: Path) -> dict | None:
-  """Parses the chreNslNanoappInfo struct from a nanoapp .so file."""
-  symbol_name = "_chreNslDsoNanoappInfo"
-  symbol = _get_symbol(file_path, symbol_name)
-  if not symbol or symbol["section"] == "UND":
-    return None
-
-  sections = _get_sections(file_path)
-  if not sections:
-    return None
-
-  symbol_section_info = sections.get(symbol["section"])
-  if not symbol_section_info:
-    return None
-
-  elf_class, machine = _get_elf_class_and_arch(file_path)
+  elf_class, machine = ep.get_elf_class_and_arch()
   if elf_class != "ELF32":
-    return None
-  relocations = _get_relocations(file_path)
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
+  relocations = ep.get_relocations()
   symbol_vaddr = symbol["value"]
-  symbol_offset = symbol_section_info["offset"] + (
-      symbol_vaddr - symbol_section_info["addr"]
-  )
+  symbol_file_offset = ep.get_file_offset_of_vaddr(symbol_vaddr)
+
+  if symbol_file_offset is None:
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
   try:
-    with open(file_path, "rb") as f:
-      f.seek(symbol_offset)
-      nanoapp_info_struct_data = f.read(symbol["size"])
+    ep.f.seek(symbol_file_offset + ep.offset)
+    nanoapp_info_struct_data = ep.f.read(symbol["size"])
 
-      # Smallest struct size is at least past the magic and version
-      if len(nanoapp_info_struct_data) < 8:
-        print(
-            f"Warning: nanoapp_info_struct_data too small for {file_path.name}",
-            file=sys.stderr,
-        )
-        return None
+    if len(nanoapp_info_struct_data) < 8:
+      ep.close()
+      return None, padded_size, embedded_sig_len
 
-      info_struct = ChreNslNanoappInfo()
-      ctypes.memmove(
-          ctypes.addressof(info_struct),
-          nanoapp_info_struct_data,
-          len(nanoapp_info_struct_data),
-      )
-
-      vendor_vaddr = _apply_relocation(
-          f,
-          info_struct.vendor,
-          symbol_vaddr,
-          ChreNslNanoappInfo.vendor.offset,
-          relocations,
-          machine,
-          sections,
-      )
-      name_vaddr = _apply_relocation(
-          f,
-          info_struct.name,
-          symbol_vaddr,
-          ChreNslNanoappInfo.name.offset,
-          relocations,
-          machine,
-          sections,
-      )
-      app_version_string_vaddr = _apply_relocation(
-          f,
-          info_struct.appVersionString,
-          symbol_vaddr,
-          ChreNslNanoappInfo.appVersionString.offset,
-          relocations,
-          machine,
-          sections,
-      )
-
-      info = {
-          "magic": info_struct.magic,
-          "structMinorVersion": info_struct.structMinorVersion,
-          "isSystemNanoapp": bool(info_struct.flags.isSystemNanoapp),
-          "isTcmNanoapp": bool(info_struct.flags.isTcmNanoapp),
-          "targetApiVersion": info_struct.targetApiVersion,
-          "vendor": _read_string_at_vaddr(f, vendor_vaddr, sections),
-          "name": _read_string_at_vaddr(f, name_vaddr, sections),
-          "appId": info_struct.appId,
-          "appVersion": info_struct.appVersion,
-          "appVersionString": _read_string_at_vaddr(
-              f, app_version_string_vaddr, sections
-          ),
-          "appPermissions": 0,
-          "minChreApiVersion": 0,
-          "requestedThreadPriority": 0,
-      }
-
-      if info["structMinorVersion"] >= 3:
-        info["appPermissions"] = info_struct.appPermissions
-      if info["structMinorVersion"] >= 4:
-        info["minChreApiVersion"] = info_struct.minChreApiVersion
-        info["requestedThreadPriority"] = info_struct.requestedThreadPriority
-
-      return info
-
-  except (IOError, struct.error, KeyError) as e:
-    print(
-        f"Warning: Could not parse nanoapp info for {file_path.name}: {e}",
-        file=sys.stderr,
+    info_struct = ChreNslNanoappInfo()
+    copy_size = min(
+        len(nanoapp_info_struct_data), ctypes.sizeof(ChreNslNanoappInfo)
     )
-    return None
+    ctypes.memmove(
+        ctypes.addressof(info_struct),
+        nanoapp_info_struct_data,
+        copy_size,
+    )
+
+    vendor_vaddr = ep.apply_relocation(
+        info_struct.vendor,
+        symbol_vaddr,
+        ChreNslNanoappInfo.vendor.offset,
+        relocations,
+        machine,
+    )
+    name_vaddr = ep.apply_relocation(
+        info_struct.name,
+        symbol_vaddr,
+        ChreNslNanoappInfo.name.offset,
+        relocations,
+        machine,
+    )
+    app_version_string_vaddr = ep.apply_relocation(
+        info_struct.appVersionString,
+        symbol_vaddr,
+        ChreNslNanoappInfo.appVersionString.offset,
+        relocations,
+        machine,
+    )
+
+    info = {
+        "magic": info_struct.magic,
+        "structMinorVersion": info_struct.structMinorVersion,
+        "isSystemNanoapp": bool(info_struct.flags.isSystemNanoapp),
+        "isTcmNanoapp": bool(info_struct.flags.isTcmNanoapp),
+        "targetApiVersion": info_struct.targetApiVersion,
+        "vendor": ep.read_string_at_vaddr(vendor_vaddr),
+        "name": ep.read_string_at_vaddr(name_vaddr),
+        "appId": info_struct.appId,
+        "appVersion": info_struct.appVersion,
+        "appVersionString": ep.read_string_at_vaddr(app_version_string_vaddr),
+        "appPermissions": 0,
+        "minChreApiVersion": 0,
+        "requestedThreadPriority": 0,
+    }
+
+    if info["structMinorVersion"] >= 3:
+      info["appPermissions"] = info_struct.appPermissions
+    if info["structMinorVersion"] >= 4:
+      info["minChreApiVersion"] = info_struct.minChreApiVersion
+      info["requestedThreadPriority"] = info_struct.requestedThreadPriority
+
+    ep.close()
+    return info, padded_size, embedded_sig_len
+
+  except (IOError, struct.error):
+    ep.close()
+    return None, padded_size, embedded_sig_len
 
 
 def process_files(files_to_process: list[Path]):
   """Main function to find files, collect data, sort, and print results."""
+  # --- Group Files ---
+  grouped_files = {}
+  for file_path in files_to_process:
+    name = file_path.name
+    if name.endswith(".napp"):
+      grouped_files[name] = {"napp": file_path}
+    elif name.endswith(".so"):
+      base = name[:-3]
+      grouped_files.setdefault(base, {})["so"] = file_path
+    elif name.endswith(".napp_header"):
+      base = name[:-12]
+      grouped_files.setdefault(base, {})["napp_header"] = file_path
+
   # --- Data Collection ---
   file_data = []
   total_size = 0
   total_padded_size = 0
 
-  for file_path in files_to_process:
-    size = file_path.stat().st_size
-    filename = file_path.name
+  for base_name, files in grouped_files.items():
+    if "napp" in files:
+      filename = files["napp"].name
+    elif "so" in files and "napp_header" in files:
+      filename = base_name
+    elif "so" in files:
+      filename = files["so"].name
+    else:
+      filename = files["napp_header"].name
+
+    size = sum(f.stat().st_size for f in files.values())
+
     padded_size = None
     nanoapp_info = None
+    header = None
+
+    header_file = files.get("napp") or files.get("napp_header")
+    if header_file:
+      try:
+        with open(header_file, "rb") as f:
+          header_data = f.read(ctypes.sizeof(NanoAppBinaryHeader))
+          if len(header_data) == ctypes.sizeof(NanoAppBinaryHeader):
+            header = NanoAppBinaryHeader.from_buffer_copy(header_data)
+      except IOError:
+        pass
 
     is_signed = "No"
-    elf_offset = _find_elf_offset(file_path)
-    if elf_offset is not None:
-      # Given there is no standard way signing a nanoapp the simple heuristic
-      # logic here is to see if there is any header (elf_offset). 40 is the
-      # size of NanoAppBinaryHeader appended at the beginning of a .napp file.
-      is_signed = "Yes" if elf_offset > 40 else "No"
-      if elf_offset > 0:
-        # Extract ELF to a temp file for analysis
-        with tempfile.NamedTemporaryFile(
-            delete=True, prefix="napp_xray_"
-        ) as temp_elf:
-          with open(file_path, "rb") as original_file:
-            original_file.seek(elf_offset)
-            temp_elf.write(original_file.read())
-          temp_elf.flush()
-          analysis_path = Path(temp_elf.name)
-          padded_size = get_padded_mem_size(analysis_path)
-          nanoapp_info = get_chre_nanoapp_info(analysis_path)
-      else:  # elf_offset == 0
-        # Standard ELF file
-        padded_size = get_padded_mem_size(file_path)
-        nanoapp_info = get_chre_nanoapp_info(file_path)
+    elf_file = files.get("napp") or files.get("so")
+
+    if elf_file:
+      elf_offset = _find_elf_offset(elf_file)
+      if elf_offset is not None:
+        sig_len = (
+            elf_offset - 40
+            if elf_file.name.endswith(".napp") and elf_offset >= 40
+            else elf_offset
+        )
+
+        nanoapp_info, padded_size, embedded_sig_len = get_chre_nanoapp_info(
+            elf_file, elf_offset
+        )
+
+        if embedded_sig_len > 0:
+          sig_len += embedded_sig_len
+
+        if sig_len > 0:
+          if sig_len % 1024 == 0:
+            is_signed = f"Yes ({sig_len // 1024}k)"
+          else:
+            is_signed = f"Yes ({sig_len}B)"
+        else:
+          is_signed = "No"
+    elif "napp_header" in files:
+      header_size = files["napp_header"].stat().st_size
+      if header_size > 40:
+        sig_len = header_size - 40
+        if sig_len % 1024 == 0:
+          is_signed = f"Yes ({sig_len // 1024}k)"
+        else:
+          is_signed = f"Yes ({sig_len}B)"
 
     if padded_size is not None:
       total_padded_size += padded_size
+
+    platform_id = " - "
+    app_id = " - "
+    app_version = " - "
+    target_api_version = " - "
+
+    if header:
+      platform_id = f"0x{header.hwHubType:016x}"
+      app_id = f"0x{header.appId:x}"
+      v_patch = header.appVersion & 0xFFFF
+      v_minor = (header.appVersion >> 16) & 0xFF
+      v_major = (header.appVersion >> 24) & 0xFF
+      app_version = f"{v_major}.{v_minor}.{v_patch}"
+      target_api_version = (
+          f"{header.targetChreApiMajorVersion}.{header.targetChreApiMinorVersion}"
+      )
+
+    if nanoapp_info:
+      if nanoapp_info.get("appId") is not None:
+        app_id = f"0x{nanoapp_info.get('appId'):x}"
+      if nanoapp_info.get("appVersion") is not None:
+        app_version = f"{nanoapp_info.get('appVersion')}"
+      if nanoapp_info.get("targetApiVersion") is not None:
+        target_api = nanoapp_info.get("targetApiVersion")
+        api_major = (target_api >> 24) & 0xFF
+        api_minor = (target_api >> 16) & 0xFF
+        target_api_version = f"{api_major}.{api_minor}"
 
     file_data.append({
         "name": filename,
@@ -513,24 +616,24 @@ def process_files(files_to_process: list[Path]):
         "padded": padded_size,
         "is_signed": is_signed,
         "nanoapp_name": (
-            nanoapp_info.get("name", "N/A") if nanoapp_info else "N/A"
+            nanoapp_info.get("name", " - ") if nanoapp_info else " - "
         ),
         "nanoapp_vendor": (
-            nanoapp_info.get("vendor", "N/A") if nanoapp_info else "N/A"
+            nanoapp_info.get("vendor", " - ") if nanoapp_info else " - "
         ),
-        "nanoapp_app_id": (
-            f"0x{nanoapp_info.get('appId', 0):x}" if nanoapp_info else "N/A"
-        ),
-        "nanoapp_app_version": (
-            f"{nanoapp_info.get('appVersion', 0)}" if nanoapp_info else "N/A"
-        ),
+        "nanoapp_app_id": app_id,
+        "platform_id": platform_id,
+        "nanoapp_app_version": app_version,
+        "target_api_version": target_api_version,
         "nanoapp_is_system": (
             "Yes"
             if nanoapp_info and nanoapp_info.get("isSystemNanoapp")
-            else "No"
+            else ("No" if nanoapp_info else " - ")
         ),
         "nanoapp_is_tcm": (
-            "Yes" if nanoapp_info and nanoapp_info.get("isTcmNanoapp") else "No"
+            "Yes"
+            if nanoapp_info and nanoapp_info.get("isTcmNanoapp")
+            else ("No" if nanoapp_info else " - ")
         ),
     })
     total_size += size
@@ -538,13 +641,14 @@ def process_files(files_to_process: list[Path]):
   file_count = len(file_data)
 
   # --- Sort the collected data ---
-  # Use float('-inf') as the sort key for None values (like the no_val_marker)
   def sort_key(f):
-    return f["padded"] if f["padded"] is not None else float("-inf")
+    return f["name"]
 
-  sorted_files = sorted(file_data, key=sort_key, reverse=True)
+  sorted_files = sorted(file_data, key=sort_key)
 
   # --- Pre-calculate column widths from sorted data for alignment ---
+  has_header = any(f["platform_id"] != " - " for f in sorted_files)
+
   header1 = "Filename"
   header2 = "Size (bytes)"
   header3 = "Padded memsize (bytes)"
@@ -552,9 +656,11 @@ def process_files(files_to_process: list[Path]):
   header5 = "Name"
   header6 = "Vendor"
   header7 = "App ID"
+  header_platform_id = "Platform ID"
   header8 = "App Version"
-  header9 = "System"
-  header10 = "TCM"
+  header9 = "Target API Version"
+  header10 = "System"
+  header11 = "TCM"
   total_label = f"Total ({file_count} files) :"
 
   # Convert all data to strings for width calculation
@@ -563,12 +669,14 @@ def process_files(files_to_process: list[Path]):
     col_data_str.append({
         "name": f["name"],
         "size": str(f["size"]),
-        "pad": str(f["padded"]) if f["padded"] is not None else "",
+        "pad": str(f["padded"]) if f["padded"] is not None else " - ",
         "is_signed": f["is_signed"],
         "nanoapp_name": f["nanoapp_name"],
         "nanoapp_vendor": f["nanoapp_vendor"],
         "nanoapp_app_id": f["nanoapp_app_id"],
+        "platform_id": f["platform_id"],
         "nanoapp_app_version": f["nanoapp_app_version"],
+        "target_api_version": f["target_api_version"],
         "nanoapp_is_system": f["nanoapp_is_system"],
         "nanoapp_is_tcm": f["nanoapp_is_tcm"],
     })
@@ -597,14 +705,20 @@ def process_files(files_to_process: list[Path]):
   max_nanoapp_app_id_len = max(
       [len(d["nanoapp_app_id"]) for d in col_data_str] + [len(header7)]
   )
+  max_platform_id_len = max(
+      [len(d["platform_id"]) for d in col_data_str] + [len(header_platform_id)]
+  )
   max_nanoapp_app_version_len = max(
       [len(d["nanoapp_app_version"]) for d in col_data_str] + [len(header8)]
   )
+  max_target_api_version_len = max(
+      [len(d["target_api_version"]) for d in col_data_str] + [len(header9)]
+  )
   max_nanoapp_is_system_len = max(
-      [len(d["nanoapp_is_system"]) for d in col_data_str] + [len(header9)]
+      [len(d["nanoapp_is_system"]) for d in col_data_str] + [len(header10)]
   )
   max_nanoapp_is_tcm_len = max(
-      [len(d["nanoapp_is_tcm"]) for d in col_data_str] + [len(header10)]
+      [len(d["nanoapp_is_tcm"]) for d in col_data_str] + [len(header11)]
   )
 
   # Define column widths and formats
@@ -616,10 +730,15 @@ def process_files(files_to_process: list[Path]):
       max(len(header5), max_nanoapp_name_len),
       max(len(header6), max_nanoapp_vendor_len),
       max(len(header7), max_nanoapp_app_id_len),
-      max(len(header8), max_nanoapp_app_version_len),
-      max(len(header9), max_nanoapp_is_system_len),
-      max(len(header10), max_nanoapp_is_tcm_len),
   ]
+  if has_header:
+    columns_width.append(max(len(header_platform_id), max_platform_id_len))
+  columns_width.extend([
+      max(len(header8), max_nanoapp_app_version_len),
+      max(len(header9), max_target_api_version_len),
+      max(len(header10), max_nanoapp_is_system_len),
+      max(len(header11), max_nanoapp_is_tcm_len),
+  ])
 
   row_fmt = "  ".join(f"{{:>{width}}}" for width in columns_width)
 
@@ -628,57 +747,68 @@ def process_files(files_to_process: list[Path]):
   separator = "-" * total_width
 
   # --- Print Headers ---
-  print(
-      "\n"
-      + row_fmt.format(
-          header1,
-          header2,
-          header3,
-          header4,
-          header5,
-          header6,
-          header7,
-          header8,
-          header9,
-          header10,
-      )
-  )
+  headers = [
+      header1,
+      header2,
+      header3,
+      header4,
+      header5,
+      header6,
+      header7,
+  ]
+  if has_header:
+    headers.append(header_platform_id)
+  headers.extend([
+      header8,
+      header9,
+      header10,
+      header11,
+  ])
+  print("\n" + row_fmt.format(*headers))
   print(separator)
 
   # --- Print Sorted Data ---
   for i, d_str in enumerate(col_data_str):
-    print(
-        row_fmt.format(
-            d_str["name"],
-            d_str["size"],
-            d_str["pad"],
-            d_str["is_signed"],
-            d_str["nanoapp_name"],
-            d_str["nanoapp_vendor"],
-            d_str["nanoapp_app_id"],
-            d_str["nanoapp_app_version"],
-            d_str["nanoapp_is_system"],
-            d_str["nanoapp_is_tcm"],
-        )
-    )
+    row_data = [
+        d_str["name"],
+        d_str["size"],
+        d_str["pad"],
+        d_str["is_signed"],
+        d_str["nanoapp_name"],
+        d_str["nanoapp_vendor"],
+        d_str["nanoapp_app_id"],
+    ]
+    if has_header:
+      row_data.append(d_str["platform_id"])
+    row_data.extend([
+        d_str["nanoapp_app_version"],
+        d_str["target_api_version"],
+        d_str["nanoapp_is_system"],
+        d_str["nanoapp_is_tcm"],
+    ])
+    print(row_fmt.format(*row_data))
 
   # --- Print Totals ---
   if file_count > 1:
     print(separator)
-    print(
-        row_fmt.format(
-            total_label,
-            total_size,
-            total_padded_size if total_padded_size > 0 else "",
-            "",  # Empty for is_signed total
-            "",  # Empty for nanoapp name total
-            "",  # Empty for nanoapp vendor total
-            "",  # Empty for nanoapp app ID total
-            "",  # Empty for nanoapp app version total
-            "",  # Empty for nanoapp is_system total
-            "",  # Empty for nanoapp is_tcm total
-        )
-    )
+    total_row = [
+        total_label,
+        total_size,
+        total_padded_size if total_padded_size > 0 else " - ",
+        "",  # Empty for is_signed total
+        "",  # Empty for nanoapp name total
+        "",  # Empty for nanoapp vendor total
+        "",  # Empty for nanoapp app ID total
+    ]
+    if has_header:
+      total_row.append("")  # Empty for platform ID total
+    total_row.extend([
+        "",  # Empty for nanoapp app version total
+        "",  # Empty for target api version total
+        "",  # Empty for nanoapp is_system total
+        "",  # Empty for nanoapp is_tcm total
+    ])
+    print(row_fmt.format(*total_row))
   print()
 
 
@@ -686,8 +816,8 @@ def main():
   """Parses command-line arguments and runs the processing function."""
   parser = argparse.ArgumentParser(
       description=(
-          "Extract size and general nanoapp info for CHRE nanoapp .so or .napp"
-          " files."
+          "Extract size and general nanoapp info for CHRE nanoapp .so, .napp,"
+          " or .napp_header files."
       ),
       epilog=(
           "This script analyzes CHRE nanoapp ELF files to provide size and"
@@ -706,16 +836,20 @@ def main():
 
   files_to_process = []
   if input_path.is_dir():
-    for pattern in ("*.so", "*.napp"):
+    for pattern in ("*.so", "*.napp", "*.napp_header"):
       files_to_process.extend(sorted(list(input_path.glob(pattern))))
   elif input_path.is_file():
-    if input_path.name.endswith(".so") or input_path.name.endswith(".napp"):
+    if (
+        input_path.name.endswith(".so")
+        or input_path.name.endswith(".napp")
+        or input_path.name.endswith(".napp_header")
+    ):
       files_to_process.append(input_path)
 
   if not files_to_process:
     print(
-        "Error: No valid .so or .napp file(s) found. Input path/file:"
-        f" `{input_path}`",
+        "Error: No valid .so, .napp, or .napp_header file(s) found. Input"
+        f" path/file: `{input_path}`",
         file=sys.stderr,
     )
     sys.exit(1)

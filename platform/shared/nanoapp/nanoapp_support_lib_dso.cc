@@ -92,7 +92,14 @@ constexpr int kIsTcmNanoapp = 0;
   (CHRE_FIRST_SUPPORTED_API_VERSION < (version) &&      \
    NANOAPP_MIN_CHRE_API_VERSION < (version))
 
-#if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && defined(CHRE_NANOAPP_USES_GNSS)
+#if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && \
+    (defined(CHRE_NANOAPP_USES_GNSS) ||          \
+     CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13))
+#define CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
+#endif
+
+#ifdef CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
+#ifdef CHRE_NANOAPP_USES_GNSS
 // Return a v1.3+ GnssLocationEvent for the nanoapp when running on a v1.2-
 // platform.
 chreGnssLocationEvent translateLegacyGnssLocation(
@@ -114,19 +121,42 @@ chreGnssLocationEvent translateLegacyGnssLocation(
                       CHRE_GPS_LOCATION_HAS_BEARING_ACCURACY);
   return newEvent;
 }
+#endif  // CHRE_NANOAPP_USES_GNSS
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+constexpr uint16_t kEventInternalSensorConfigureCompleteFallback =
+    CHRE_EVENT_INTERNAL_EXTENDED_FIRST_EVENT + 0x0DFF;
+
+void chreNslFreeConfigureCompleteFallbackEvent(uint16_t /*eventType*/,
+                                               void *eventData) {
+  chreHeapFree(eventData);
+}
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
 
 void nanoappHandleEventCompat(uint32_t senderInstanceId, uint16_t eventType,
                               const void *eventData) {
+#ifdef CHRE_NANOAPP_USES_GNSS
   if (eventType == CHRE_EVENT_GNSS_LOCATION &&
       chreGetApiVersion() < CHRE_API_VERSION_1_3) {
     chreGnssLocationEvent event = translateLegacyGnssLocation(
         *static_cast<const chreGnssLocationEvent *>(eventData));
     nanoappHandleEvent(senderInstanceId, eventType, &event);
-  } else {
-    nanoappHandleEvent(senderInstanceId, eventType, eventData);
+    return;
   }
+#endif  // CHRE_NANOAPP_USES_GNSS
+
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+  if (eventType == kEventInternalSensorConfigureCompleteFallback &&
+      senderInstanceId == chreGetInstanceId()) {
+    nanoappHandleEvent(CHRE_INSTANCE_ID, CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE,
+                       eventData);
+    return;
+  }
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+
+  nanoappHandleEvent(senderInstanceId, eventType, eventData);
 }
-#endif
+#endif  // CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
 
 #if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && \
     defined(CHRE_NANOAPP_USES_BLE) &&            \
@@ -175,7 +205,7 @@ bool serviceDataFilterEndianSwapRequired(
 //! be a spill-over from the previous segment if not zero-padded, when we
 //! attempt to read the string.
 extern "C" DLL_EXPORT const char _chreNanoappUnstableId[]
-    __attribute__((section(".unstable_id"))) __attribute__((aligned(8))) =
+    CHRE_SECTION_UNSTABLE_ID __attribute__((aligned(8))) =
         NANOAPP_UNSTABLE_ID;
 
 extern "C" DLL_EXPORT const struct chreNslNanoappInfo _chreNslDsoNanoappInfo = {
@@ -195,7 +225,7 @@ extern "C" DLL_EXPORT const struct chreNslNanoappInfo _chreNslDsoNanoappInfo = {
     /* entryPoints */
     {
         /* start */ nanoappStart,
-#if !defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT) && defined(CHRE_NANOAPP_USES_GNSS)
+#ifdef CHRE_NSL_NEEDS_HANDLE_EVENT_COMPAT
         /* handleEvent */ nanoappHandleEventCompat,
 #else
         /* handleEvent */ nanoappHandleEvent,
@@ -598,6 +628,48 @@ bool chreSensorFlushAsync(uint32_t sensorHandle, const void *cookie) {
 }
 #endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_3)
 
+#if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+WEAK_SYMBOL
+bool chreSensorConfigureAsync(uint32_t sensorHandle,
+                              enum chreSensorConfigureMode mode,
+                              uint64_t interval, uint64_t latency,
+                              const void *cookie) {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorConfigureAsync);
+#if defined(CHRE_NANOAPP_DISABLE_BACKCOMPAT)
+  return (fptr != nullptr) ? fptr(sensorHandle, mode, interval, latency, cookie)
+                           : false;
+#else
+  if (fptr != nullptr && (chreSensorGetCapabilities() &
+                          CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC) != 0) {
+    return fptr(sensorHandle, mode, interval, latency, cookie);
+  }
+
+  auto *event = static_cast<chreSensorConfigureCompleteEvent *>(
+      chreHeapAlloc(sizeof(chreSensorConfigureCompleteEvent)));
+  if (event == nullptr) {
+    return false;
+  }
+
+  bool success = chreSensorConfigure(sensorHandle, mode, interval, latency);
+  event->sensorHandle = sensorHandle;
+  event->cookie = cookie;
+  event->errorCode = success ? CHRE_ERROR_NONE : CHRE_ERROR;
+  if (!chreSendEvent(kEventInternalSensorConfigureCompleteFallback, event,
+                     chreNslFreeConfigureCompleteFallbackEvent,
+                     chreGetInstanceId())) {
+    chreAbort(CHRE_ERROR);
+  }
+  return true;
+#endif  // CHRE_NANOAPP_DISABLE_BACKCOMPAT
+}
+
+WEAK_SYMBOL
+uint32_t chreSensorGetCapabilities() {
+  auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreSensorGetCapabilities);
+  return (fptr != nullptr) ? fptr() : CHRE_SENSOR_CAPABILITIES_NONE;
+}
+#endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_13)
+
 #if CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_4)
 WEAK_SYMBOL
 void chreConfigureDebugDumpEvent(bool enable) {
@@ -741,13 +813,14 @@ uint32_t chreDataFlowCreateAsync(
                     maxAverageWriteBandwidthBytesPerSecond, sinkPermissions,
                     elementSize, alignment, minElementCount, maxElementCount,
                     name, dataFlowId)
-             : CHRE_STATUS_UNIMPLEMENTED;
+             : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowDestroy(uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowDestroy);
-  return fptr != nullptr ? fptr(dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -756,7 +829,7 @@ uint32_t chreDataFlowSourceAddSinkAsync(
     const struct chreDataFlowSinkPolicy *sinkPolicy) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceAddSinkAsync);
   return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -769,7 +842,7 @@ uint32_t chreDataFlowSourceAddSinkOverSessionAsync(
   return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy,
                                 message, messageSize, messageType, sessionId,
                                 messagePermissions, freeCallback)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -778,7 +851,7 @@ uint32_t chreDataFlowSourceConfigureSink(
     const struct chreDataFlowSinkPolicy *sinkPolicy) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceConfigureSink);
   return fptr != nullptr ? fptr(hubId, endpointId, dataFlowId, sinkPolicy)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -786,14 +859,14 @@ uint32_t chreDataFlowSourceReserve(uint32_t dataFlowId, uint32_t numBytes,
                                    void **data, uint32_t *reservedBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceReserve);
   return fptr != nullptr ? fptr(dataFlowId, numBytes, data, reservedBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSourceCommit(uint32_t dataFlowId, uint32_t numBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceCommit);
   return fptr != nullptr ? fptr(dataFlowId, numBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -803,7 +876,16 @@ uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourcePush);
   return fptr != nullptr ? fptr(dataFlowId, data, numBytes, allOrNothing,
                                 numberOfBytesPushed)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
+}
+
+WEAK_SYMBOL
+uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
+                                                      uint32_t size) {
+  auto *fptr =
+      CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceTruncateCurVariableElement);
+  return fptr != nullptr ? fptr(dataFlowId, size)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -811,7 +893,7 @@ uint32_t chreDataFlowSourceGetSize(uint32_t dataFlowId, bool includeReserved,
                                    uint32_t *size) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceGetSize);
   return fptr != nullptr ? fptr(dataFlowId, includeReserved, size)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -819,25 +901,28 @@ uint32_t chreDataFlowSourceGetCapacity(uint32_t dataFlowId,
                                        uint32_t *capacity) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceGetCapacity);
   return fptr != nullptr ? fptr(dataFlowId, capacity)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSinkEnable(uint64_t hubId, uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkEnable);
-  return fptr != nullptr ? fptr(hubId, dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSinkDisable(uint64_t hubId, uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkDisable);
-  return fptr != nullptr ? fptr(hubId, dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
 uint32_t chreDataFlowSinkGetState(uint64_t hubId, uint32_t dataFlowId) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetState);
-  return fptr != nullptr ? fptr(hubId, dataFlowId) : CHRE_STATUS_UNIMPLEMENTED;
+  return fptr != nullptr ? fptr(hubId, dataFlowId)
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -847,7 +932,7 @@ uint32_t chreDataFlowSinkPeek(uint64_t hubId, uint32_t dataFlowId,
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkPeek);
   return fptr != nullptr
              ? fptr(hubId, dataFlowId, numRequestedBytes, data, numBytes)
-             : CHRE_STATUS_UNIMPLEMENTED;
+             : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -855,7 +940,7 @@ uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
                                  uint32_t numBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkRelease);
   return fptr != nullptr ? fptr(hubId, dataFlowId, numBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -863,7 +948,7 @@ uint32_t chreDataFlowSinkPop(uint64_t hubId, uint32_t dataFlowId, void *data,
                              uint32_t *numBytes) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkPop);
   return fptr != nullptr ? fptr(hubId, dataFlowId, data, numBytes)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -871,7 +956,7 @@ uint32_t chreDataFlowSinkSeek(uint64_t hubId, uint32_t dataFlowId,
                               uint32_t offset) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkSeek);
   return fptr != nullptr ? fptr(hubId, dataFlowId, offset)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -879,15 +964,7 @@ uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
                                    uint32_t *offset) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetOffset);
   return fptr != nullptr ? fptr(hubId, dataFlowId, offset)
-                         : CHRE_STATUS_UNIMPLEMENTED;
-}
-
-WEAK_SYMBOL
-uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
-                                                      uint32_t size) {
-  auto *fptr =
-      CHRE_NSL_LAZY_LOOKUP(chreDataFlowSourceTruncateCurVariableElement);
-  return fptr != nullptr ? fptr(dataFlowId, size) : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 
 WEAK_SYMBOL
@@ -896,7 +973,7 @@ uint32_t chreDataFlowSinkGetHeadVariableElementSize(uint64_t hubId,
                                                     uint32_t *size) {
   auto *fptr = CHRE_NSL_LAZY_LOOKUP(chreDataFlowSinkGetHeadVariableElementSize);
   return fptr != nullptr ? fptr(hubId, dataFlowId, size)
-                         : CHRE_STATUS_UNIMPLEMENTED;
+                         : static_cast<uint32_t>(CHRE_STATUS_UNIMPLEMENTED);
 }
 #endif  // CHRE_NSL_SHOULD_PROVIDE_BACKCOMPAT_FOR(CHRE_API_VERSION_1_12)
 

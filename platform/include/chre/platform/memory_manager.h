@@ -107,6 +107,14 @@ class MemoryManager : public NonCopyable {
    */
   void logStateToBuffer(DebugDumpWrapper &debugDump) const;
 
+  /**
+   * Adds platform-specific statistics to the debug dump.
+   *
+   * @param debugDump The debug dump wrapper where a string can be printed into
+   *    one of the buffers.
+   */
+  void logPlatformStateToBuffer(DebugDumpWrapper &debugDump) const;
+
  private:
   //! The total allocated memory in bytes (not including header).
   size_t mTotalAllocatedBytes = 0;

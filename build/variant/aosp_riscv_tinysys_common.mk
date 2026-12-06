@@ -7,7 +7,9 @@ include $(CHRE_PREFIX)/build/clean_build_template_args.mk
 
 TARGET_NAME = $(RISCV_TARGET_NAME)
 TARGET_PLATFORM_ID = $(RISCV_TARGET_PLATFORM_ID)
+ifneq ($(RISCV_TOOLCHAIN_PATH),)
 TOOLCHAIN_VER := $(shell basename $(RISCV_TOOLCHAIN_PATH) | sed 's/CodeLine_//')
+endif
 
 ifneq ($(filter $(TARGET_NAME)% all, $(MAKECMDGOALS)),)
   TARGET_CFLAGS = $(TINYSYS_CFLAGS)

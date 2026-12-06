@@ -10,6 +10,7 @@ pw_add_library(chre.test.unit_test STATIC
     integration/location/lbs/contexthub/test_suite/chre_unit_test.h
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_audio_fake.h
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_ble_fake.h
+    integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.h
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_event_fake.h
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_detector.h
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h
@@ -32,6 +33,7 @@ pw_add_library(chre.test.unit_test STATIC
     integration/location/lbs/contexthub/test_suite/chre_unit_test.cc
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_audio_fake.cc
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_ble_fake.cc
+    integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.cc
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_event_fake.cc
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.cc
     integration/location/lbs/contexthub/test_suite/chre_fake_api/chre_api_gnss_fake.cc

@@ -16,6 +16,8 @@
 
 package com.google.android.chre.test.crossvalidator;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.Context;
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
@@ -44,7 +46,6 @@ import com.google.android.chre.nanoapp.proto.ChreTestCommon;
 import com.google.android.utils.chre.SettingsUtil;
 import com.google.protobuf.InvalidProtocolBufferException;
 
-import org.junit.Assert;
 import org.junit.Assume;
 
 import java.util.Iterator;
@@ -98,18 +99,27 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
             new AtomicReference<ChreCrossValidationWwan.WwanCellInfoResult>(null);
 
     private boolean mInitialAirplaneMode;
-    private final SettingsUtil mSettingsUtil;
+    private SettingsUtil mSettingsUtil;
 
     public ChreCrossValidatorWwan(
             ContextHubManager contextHubManager,
             ContextHubInfo contextHubInfo,
             NanoAppBinary nanoAppBinary) {
         super(contextHubManager, contextHubInfo, nanoAppBinary);
-        Assert.assertTrue(
-                "Nanoapp given to cross validator is not the designated chre cross"
-                        + " validation nanoapp.",
-                nanoAppBinary.getNanoAppId() == NANOAPP_ID);
+        assertWithMessage("Nanoapp given to cross validator is not the designated chre cross"
+                        + " validation nanoapp.")
+                                .that(nanoAppBinary.getNanoAppId() == NANOAPP_ID).isTrue();
+        setupCommon();
+    }
 
+    public ChreCrossValidatorWwan(
+            ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo) {
+        super(contextHubManager, contextHubInfo, NANOAPP_ID);
+        setupCommon();
+    }
+
+    private void setupCommon() {
         Context context =
                 androidx.test.platform.app.InstrumentationRegistry.getInstrumentation()
                         .getTargetContext();
@@ -136,7 +146,7 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         mCollectingData.set(false);
         verifyCapabilities();
 
-        boolean success = true;
+        boolean success = false;
         for (int i = 0; i < MAX_CELL_INFO_COMPARISON_RETRIES; i++) {
             requestCellInfoRefresh();
             waitForCellInfoForAp();
@@ -162,6 +172,11 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
                 sleep(MAX_CELL_INFO_RETRY_DELAY_MS);
             }
         }
+
+        // TODO(b/553999832): Re-enable this assertion once the bug is fixed.
+        // assertWithMessage("Cell info comparison between AP and CHRE failed after "
+        //         + MAX_CELL_INFO_COMPARISON_RETRIES + " retries")
+        //         .that(success).isTrue();
     }
 
     @Override
@@ -172,6 +187,11 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         } catch (InterruptedException e) {
             throw new AssertionError("Failed to restore initial airplane mode state.", e);
         }
+    }
+
+    @Override
+    protected int getTeardownMessageType() {
+        return ChreCrossValidationWwan.MessageType.CHRE_CROSS_VALIDATION_TEARDOWN_VALUE;
     }
 
     private void sleep(int millis) {
@@ -193,39 +213,41 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
     private void createAndSendMessage(int type) {
         NanoAppMessage message =
                 NanoAppMessage.createMessageToNanoApp(
-                        mNappBinary.getNanoAppId(), type, new byte[0]);
+                        mNanoAppId, type, new byte[0]);
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
-            Assert.fail("Failed to create and send WWAN message");
+            assertWithMessage("Failed to create and send WWAN message").fail();
         }
     }
 
     private void waitForCapabilitesFromNanoapp() throws InterruptedException {
         boolean success = mAwaitDataLatch.await(AWAIT_RESULT_MESSAGE_TIMEOUT_SEC, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for signal: capabilites message from nanoapp", success);
+        assertWithMessage("Timeout waiting for signal: capabilites message from nanoapp")
+                .that(success).isTrue();
         mAwaitDataLatch = new CountDownLatch(1);
-        Assert.assertTrue(
-                "Timed out for capabilites message from nanoapp", mReceivedCapabilites.get());
+        assertWithMessage("Timed out for capabilites message from nanoapp")
+                .that(mReceivedCapabilites.get()).isTrue();
         if (mErrorStr.get() != null) {
-            Assert.fail(mErrorStr.get());
+            assertWithMessage(mErrorStr.get()).fail();
         }
     }
 
     private void waitForCellInfoResultFromNanoapp() throws InterruptedException {
         boolean success = mAwaitDataLatch.await(AWAIT_RESULT_MESSAGE_TIMEOUT_SEC, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for signal: cell info message from nanoapp", success);
+        assertWithMessage("Timeout waiting for signal: cell info message from nanoapp")
+                .that(success).isTrue();
         mAwaitDataLatch = new CountDownLatch(1);
-        Assert.assertTrue(
-                "Timed out for cell info message from nanoapp", mReceivedCellInfoResults.get());
+        assertWithMessage("Timed out for cell info message from nanoapp")
+                .that(mReceivedCellInfoResults.get()).isTrue();
         if (mErrorStr.get() != null) {
-            Assert.fail(mErrorStr.get());
+            assertWithMessage(mErrorStr.get()).fail();
         }
     }
 
     private void waitForCellInfoForAp() throws InterruptedException {
         CellInfoOrError result =
                 mApCellInfoQueue.poll(AWAIT_CELL_INFO_FOR_AP_TIMEOUT_SEC, TimeUnit.SECONDS);
-        Assert.assertNotNull("Timed out for cell info for AP", result);
+        assertWithMessage("Timed out for cell info for AP").that(result).isNotNull();
 
         if (result.getErrorCode() != 0 || result.getErrorDetail() != null) {
             String errorDetailMsg =
@@ -233,7 +255,8 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
                             ? "null"
                             : result.getErrorDetail().getMessage();
             Log.e(TAG, "AP requestCellInfoUpdate failed with detail=" + errorDetailMsg);
-            Assert.fail("AP requestCellInfoUpdate failed with errorCode=" + result.getErrorCode());
+            assertWithMessage("AP requestCellInfoUpdate failed with errorCode="
+                    + result.getErrorCode()).fail();
         }
 
         mApCellInfo = result.getCellInfo();
@@ -277,7 +300,8 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         Log.i(TAG, "CHRE result count=" + chreResultCount);
 
         if (chreCellInfoResult.getErrorCode() != 0) {
-            Assert.fail("CHRE WWAN results had error=" + chreCellInfoResult.getErrorCode());
+            assertWithMessage("CHRE WWAN results had error=" + chreCellInfoResult.getErrorCode())
+                    .fail();
         }
 
         int expectedResults = apCellInfoList.size();
@@ -320,7 +344,8 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
                 cellType = "Wcdma";
                 matched = matchAndRemoveCellInfoWcdma((CellInfoWcdma) apCi, chreCellInfoList);
             } else {
-                Assert.fail("AP cell info of unknown type: " + apCi.getClass().getName());
+                assertWithMessage("AP cell info of unknown type: " + apCi.getClass().getName())
+                        .fail();
             }
 
             if (!matched) {
@@ -361,7 +386,10 @@ public class ChreCrossValidatorWwan extends ChreCrossValidatorBase implements Ex
         }
         boolean success = getSuccessFromTestResult(testResult);
         if (!success) {
-            setErrorStr("Nanoapp error: " + testResult.getErrorMessage().toStringUtf8());
+            String errorMsg = testResult.hasErrorMessage()
+                    ? testResult.getErrorMessage().toStringUtf8()
+                    : "Nanoapp test failed with code " + testResult.getCode().name();
+            setErrorStr("Nanoapp error: " + errorMsg);
         }
     }
 

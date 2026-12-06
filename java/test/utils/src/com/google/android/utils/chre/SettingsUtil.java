@@ -15,6 +15,9 @@
  */
 package com.google.android.utils.chre;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.app.Instrumentation;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -25,8 +28,6 @@ import android.os.UserHandle;
 import android.provider.Settings;
 
 import androidx.test.InstrumentationRegistry;
-
-import org.junit.Assert;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -70,7 +71,7 @@ public class SettingsUtil {
     public SettingsUtil(Context context) {
         mContext = context;
         mLocationManager = (LocationManager) context.getSystemService(Context.LOCATION_SERVICE);
-        Assert.assertTrue(mLocationManager != null);
+        assertThat(mLocationManager).isNotNull();
     }
 
     /**
@@ -81,7 +82,7 @@ public class SettingsUtil {
         ChreTestUtil.executeShellCommand(
                 mInstrumentation, "settings put global wifi_scan_always_enabled " + value);
 
-        Assert.assertTrue(isWifiScanningAlwaysEnabled() == enable);
+        assertThat(isWifiScanningAlwaysEnabled() == enable).isTrue();
     }
 
     /**
@@ -91,7 +92,7 @@ public class SettingsUtil {
         String value = enable ? "enable" : "disable";
         ChreTestUtil.executeShellCommand(mInstrumentation, "svc wifi " + value);
 
-        Assert.assertTrue(isWifiEnabled() == enable);
+        assertThat(isWifiEnabled() == enable).isTrue();
     }
 
     /**
@@ -127,12 +128,13 @@ public class SettingsUtil {
             mLocationManager.setLocationEnabledForUser(enable, UserHandle.CURRENT);
 
             boolean success = listener.mLocationLatch.await(timeoutSeconds, TimeUnit.SECONDS);
-            Assert.assertTrue("Timeout waiting for signal: set location mode", success);
+            assertWithMessage("Timeout waiting for signal: set location mode")
+                    .that(success).isTrue();
 
             // Wait 1 additional second to make sure setting gets propagated to CHRE
             Thread.sleep(1000);
 
-            Assert.assertTrue(isLocationEnabled() == enable);
+            assertThat(isLocationEnabled() == enable).isTrue();
 
             mContext.unregisterReceiver(listener.mLocationSettingReceiver);
         }
@@ -203,10 +205,11 @@ public class SettingsUtil {
               // Double check just to make sure
               success = isAirplaneModeOn() == enable;
             }
-            Assert.assertTrue("Timeout waiting for signal: set airplane mode", success);
+            assertWithMessage("Timeout waiting for signal: set airplane mode")
+                    .that(success).isTrue();
             // Wait for setting gets propagated to CHRE, longer if turning off airplane mode
             Thread.sleep(enable ? 1000 : 3000);
-            Assert.assertTrue(isAirplaneModeOn() == enable);
+            assertThat(isAirplaneModeOn() == enable).isTrue();
             mContext.unregisterReceiver(listener.mAirplaneModeReceiver);
         }
     }

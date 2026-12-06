@@ -15,6 +15,9 @@
  */
 
 #include "chre/platform/shared/init.h"
+#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
+#include "chre/platform/shared/init_ble_socket.h"
+#endif
 
 #include <optional>
 

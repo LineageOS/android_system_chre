@@ -15,6 +15,8 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
@@ -60,6 +62,7 @@ public class ContextHubGetTimeTestExecutor extends ContextHubGeneralTestExecutor
 
     private int mContinueCount = 0;
     private long mFirstTimestamp;
+    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     private Timer mTimer = new Timer();
 
@@ -69,16 +72,22 @@ public class ContextHubGetTimeTestExecutor extends ContextHubGeneralTestExecutor
                 new GeneralTestNanoApp(binary, ContextHubTestConstants.TestNames.GET_TIME));
     }
 
+    public ContextHubGetTimeTestExecutor(ContextHubManager manager, ContextHubInfo info) {
+        super(manager, info,
+                new GeneralTestNanoApp(GENERAL_TEST_NANOAPP_ID,
+                ContextHubTestConstants.TestNames.GET_TIME));
+    }
+
     @Override
     protected void handleMessageFromNanoApp(long nanoAppId,
             ContextHubTestConstants.MessageType type, byte[] data) {
-        if (type != ContextHubTestConstants.MessageType.CONTINUE) {
-            fail("Unexpected message type " + type);
-            return;
-        }
+        assertWithMessage("Unexpected message type " + type)
+                .that(type)
+                .isEqualTo(ContextHubTestConstants.MessageType.CONTINUE);
 
-        assertEquals("Expected exactly 8 bytes with CONTINUE message.",
-                8, data.length);
+        assertWithMessage("Expected exactly 8 bytes with CONTINUE message.")
+                .that(data.length)
+                .isEqualTo(8);
         long timestamp = ByteBuffer.wrap(data)
                 .order(ByteOrder.LITTLE_ENDIAN)
                 .getLong();
@@ -104,13 +113,18 @@ public class ContextHubGetTimeTestExecutor extends ContextHubGeneralTestExecutor
         }
         // This is our second call.
         long timeDifference = timestamp - mFirstTimestamp;
-        assertTrue("Subsequent timestamps did not monotonically increase",
-                timeDifference > 0);
-        assertTrue("Expected timestamp difference around " + SLEEP_DURATION_NS
-                        + " nanoseconds, but got " + timeDifference,
-                ((timeDifference > (SLEEP_DURATION_NS - TOLERANCE_NS))
-                        && (timeDifference
-                        < (SLEEP_DURATION_NS + TOLERANCE_NS))));
+        assertWithMessage("Subsequent timestamps did not monotonically increase")
+                .that(timeDifference > 0)
+                .isTrue();
+        assertWithMessage(
+                        "Expected timestamp difference around "
+                                + SLEEP_DURATION_NS
+                                + " nanoseconds, but got "
+                                + timeDifference)
+                .that(
+                        (timeDifference > (SLEEP_DURATION_NS - TOLERANCE_NS))
+                                && (timeDifference < (SLEEP_DURATION_NS + TOLERANCE_NS)))
+                .isTrue();
 
         // The CHRE gave us two reasonable timestamps.  And the nanoapp didn't
         // signal any issues with its testing.  We're good.

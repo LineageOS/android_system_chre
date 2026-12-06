@@ -18,6 +18,8 @@
 #define CHRE_UTIL_SYSTEM_SYNCHRONIZED_MEMORY_POOL_IMPL_H_
 
 // IWYU pragma: private
+#include <utility>
+
 #include "chre/util/lock_guard.h"
 #include "chre/util/system/synchronized_memory_pool.h"
 
@@ -28,7 +30,7 @@ template <typename... Args>
 ElementType *SynchronizedMemoryPool<ElementType, kSize>::allocate(
     Args &&...args) {
   LockGuard<Mutex> lock(mMutex);
-  return mMemoryPool.allocate(args...);
+  return mMemoryPool.allocate(std::forward<Args>(args)...);
 }
 
 template <typename ElementType, size_t kSize>

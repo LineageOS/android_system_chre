@@ -16,8 +16,10 @@
 
 #include "location/lbs/contexthub/test_suite/chre_fake_api/helpers/sensor_helpers.h"
 
+#include <cstdint>
 #include <memory>
 
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_sensor_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_unit_test.h"
 
 namespace lbs {
@@ -27,15 +29,15 @@ namespace {
 
 class ChreSensorTrueForTestClass : public ChreApiSensorFunctions {
   bool SensorFindDefault(uint8_t /* sensorType */,
-                         uint32_t * /* handle */) override {
+                         uint32_t* /* handle */) override {
     return true;
   }
   bool SensorGetInfo(uint32_t /* sensorHandle */,
-                     SensorInfo * /* info */) override {
+                     SensorInfo* /* info */) override {
     return true;
   }
   bool SensorGetSamplingStatus(uint32_t /* sensorHandle */,
-                               SamplingStatus * /* status */) override {
+                               SamplingStatus* /* status */) override {
     return true;
   }
   bool SensorConfigure(uint32_t /* sensorHandle */,
@@ -48,11 +50,11 @@ class ChreSensorTrueForTestClass : public ChreApiSensorFunctions {
     return true;
   }
   bool SensorGetThreeAxisBias(uint32_t /* sensorHandle */,
-                              ThreeAxisData * /* bias */) override {
+                              ThreeAxisData* /* bias */) override {
     return true;
   }
   bool SensorFlushAsync(uint32_t /* sensorHandle */,
-                        const void * /* cookie */) override {
+                        const void* /* cookie */) override {
     return true;
   }
 };

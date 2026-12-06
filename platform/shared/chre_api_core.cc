@@ -163,13 +163,15 @@ DLL_EXPORT bool chreSendMessageToHostEndpoint(
 
 DLL_EXPORT bool chreGetNanoappInfoByAppId(uint64_t appId,
                                           struct chreNanoappInfo *info) {
+  Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
   EventLoop *eventLoop =
       EventLoopManagerSingleton::get()->getEventLoopByAppId(appId);
   if (eventLoop == nullptr) {
     return false;
   } else {
     // Note that populateNanoappInfoForAppId is thread-safe.
-    return eventLoop->populateNanoappInfoForAppId(appId, info);
+    return eventLoop->populateNanoappInfoForAppId(
+        appId, nanoapp->getTargetApiVersion(), info);
   }
 }
 
@@ -177,6 +179,7 @@ DLL_EXPORT bool chreGetNanoappInfoByInstanceId(uint32_t instanceId,
                                                struct chreNanoappInfo *info) {
   CHRE_ASSERT(instanceId <= UINT16_MAX);
   if (instanceId <= UINT16_MAX) {
+    Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
     uint16_t instanceIdUint16 = static_cast<uint16_t>(instanceId);
     EventLoop *eventLoop =
         EventLoopManagerSingleton::get()->getEventLoopByInstanceId(
@@ -185,8 +188,8 @@ DLL_EXPORT bool chreGetNanoappInfoByInstanceId(uint32_t instanceId,
       return false;
     } else {
       // Note that populateNanoappInfoForInstanceId is thread-safe.
-      return eventLoop->populateNanoappInfoForInstanceId(instanceIdUint16,
-                                                         info);
+      return eventLoop->populateNanoappInfoForInstanceId(
+          instanceIdUint16, nanoapp->getTargetApiVersion(), info);
     }
   }
   return false;

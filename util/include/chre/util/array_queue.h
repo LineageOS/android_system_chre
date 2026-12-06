@@ -21,6 +21,7 @@
 #include <iterator>
 #include <type_traits>
 
+#include "chre/util/dynamic_vector.h"
 #include "chre/util/non_copyable.h"
 #include "chre/util/raw_storage.h"
 
@@ -178,6 +179,23 @@ class ArrayQueueCore : public StorageType {
    * @return true if the indexed element has been removed successfully.
    */
   bool remove(size_t index);
+
+  /**
+   * Removes elements that satisfy matchFunc and places them in outElements.
+   *
+   * @param matchFunc  Function used to decide if an item should be removed.
+   *                   Should return true if this item needs to be removed.
+   * @param data       The data to be passed to the matchFunc.
+   * @param outElements Optional pointer to a vector to populate with removed
+   *                    elements. If space cannot be reserved in this vector,
+   *                    the queue is left unmodified and false is returned.
+   * @return           True if elements were successfully removed or no
+   *                   elements were matched, false on out-of-memory.
+   */
+  bool removeMatched(bool (*matchFunc)(const ElementType &element, void *data),
+                     void *data,
+                     DynamicVector<ElementType> *outElements = nullptr,
+                     size_t *outMatchedCount = nullptr);
 
   /**
    * Constructs an element onto the back of the array queue. All iterators and

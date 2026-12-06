@@ -16,23 +16,59 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
+import androidx.test.runner.AndroidJUnit4;
+
+import com.google.android.chre.test.chqts.ContextHubSimpleGeneralTestExecutor;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
-public class GtsContextHubSimpleBasicStationaryDetectNanoAppTest
-        extends GtsContextHubSimpleNanoAppTestBase {
+/**
+ * Checks that the simple basic stationary detect functionality works.
+ */
+@RunWith(AndroidJUnit4.class)
+public class GtsContextHubSimpleBasicStationaryDetectNanoAppTest extends GtsContextHubTestBase {
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private static final String TAG = "GtsContextHubSimpleBasicStationaryDetectNanoAppTest";
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+    private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
-    @Override
-    protected TestNames[] getTestNames() {
-        return new TestNames[] {TestNames.BASIC_STATIONARY_DETECT};
+    private static final long TIMEOUT_SECONDS = 5;
+
+    public GtsContextHubSimpleBasicStationaryDetectNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    TestNames.BASIC_STATIONARY_DETECT);
+        } else {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"),
+                    TestNames.BASIC_STATIONARY_DETECT);
+        }
     }
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        return BASIC_SENSOR_TIMEOUT;
+    @Before
+    public void setUp() {
+        mExecutor.init();
+    }
+
+    @Test
+    public void testBasicStationaryDetect() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
+    }
+
+    @After
+    public void tearDown() {
+        mExecutor.deinit();
     }
 }

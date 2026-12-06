@@ -10,7 +10,47 @@ must create slightly updated versions of these to send over the wire with CHPP.
 
 The `chre_api_to_chpp.py` script in this directory parses CHRE APIs according
 to instructions given in `chre_api_annotations.json` and generates structures
-and conversion code used for serialization and deserialization.
+and conversion code used for serialization and deserialization into `chpp/include/chpp/common/` and `chpp/common/`.
+
+## Prerequisites & Setup
+
+Before running `chre_api_to_chpp.py`, satisfy the following requirements:
+
+1. **Environment Setup**: The script requires the `$ANDROID_BUILD_TOP` environment variable to locate repository paths. From the root of your Android repository, source the build environment:
+   ```bash
+   source build/envsetup.sh
+   ```
+
+2. **Python Dependencies**: Ensure required Python 3 packages (`pyclibrary`, `future`) are installed:
+   ```bash
+   pip install -r system/chre/api_parser/requirements.txt
+   ```
+
+## Running `chre_api_to_chpp.py`
+
+### Basic Usage (All Files)
+
+To generate/update C header and conversion code for **all** APIs configured in `chre_api_annotations.json`:
+
+```bash
+python3 system/chre/api_parser/chre_api_to_chpp.py
+```
+
+### Filtering Specific APIs
+
+To update only a specific API or a subset of APIs, pass one or more search strings as positional arguments. The script will only process entries in `chre_api_annotations.json` whose `"filename"` contains any of your filter strings.
+
+- **Only update WWAN API (`wwan.h`):**
+  ```bash
+  python3 system/chre/api_parser/chre_api_to_chpp.py wwan
+  ```
+
+- **Update multiple APIs at once (e.g., WWAN and Wi-Fi):**
+  ```bash
+  python3 system/chre/api_parser/chre_api_to_chpp.py wwan wifi
+  ```
+
+Please see `--help` for additional details regarding the command line options.
 
 ## Serialization format
 
@@ -153,8 +193,3 @@ handle things like variable-length arrays (VLAs), we use the
 }]
 ```
 
-## Requirements
-
-Tested with Python 3.7, but most versions of Python 3 should work.
-
-Requires pyclibrary - see requirements.txt.

@@ -17,6 +17,9 @@ package com.google.android.chre.test.rpc_service;
 
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -30,10 +33,8 @@ import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
 import android.hardware.location.NanoAppState;
 
-import com.google.android.utils.chre.pigweed.ChreRpcClient;
 import com.google.android.utils.chre.ChreTestUtil;
-
-import org.junit.Assert;
+import com.google.android.utils.chre.pigweed.ChreRpcClient;
 
 import java.util.List;
 import java.util.concurrent.TimeUnit;
@@ -56,6 +57,7 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
     private static final long RPC_SERVICE_ID = 0xca8f7150a3f05847L;
     private static final int RPC_SERVICE_VERSION = 0x01020034;
     private static final String RPC_ECHO_STRING = "HELLO_WORLD";
+    private static final long RPC_NANOAPP_ID = 0x476f6f675400000bL;
     private final NanoAppBinary mNanoAppBinary;
     private final long mNanoAppId;
     private final AtomicBoolean mChreReset = new AtomicBoolean(false);
@@ -64,14 +66,32 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
     private final Service mEchoService;
     private final Context mContext = getInstrumentation().getTargetContext();
     private ChreRpcClient mRpcClient;
+    private final boolean mIsStatic;
 
     public ContextHubRpcServiceTestExecutor(ContextHubManager manager, ContextHubInfo info,
             NanoAppBinary binary) {
+        this(manager,
+                info,
+                binary /* binary */,
+                binary.getNanoAppId() /* nanoAppId */,
+                false /* isStatic */);
+    }
+
+    public ContextHubRpcServiceTestExecutor(ContextHubManager manager, ContextHubInfo info) {
+        this(manager,
+                info,
+                null /* binary */,
+                RPC_NANOAPP_ID /* nanoAppId */,
+                true /* isStatic */);
+    }
+
+    private ContextHubRpcServiceTestExecutor(ContextHubManager manager, ContextHubInfo info,
+            NanoAppBinary binary, long nanoAppId, boolean isStatic) {
         mContextHubManager = manager;
         mContextHubInfo = info;
         mNanoAppBinary = binary;
-        mNanoAppId = mNanoAppBinary.getNanoAppId();
-
+        mNanoAppId = nanoAppId;
+        mIsStatic = isStatic;
         mEchoService = new Service("pw.rpc.EchoService",
                 Service.unaryMethod("Echo", Echo.EchoMessage.parser(),
                                     Echo.EchoMessage.parser()));
@@ -86,7 +106,13 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
      * Should be invoked before each test, e.g. in a @Before method.
      */
     public void init() {
-        ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        if (!mIsStatic) {
+            ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
         mRpcClient = null;
     }
 
@@ -97,11 +123,11 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
         for (NanoAppState state : stateList) {
             if (ChreRpcClient.hasService(state, mNanoAppId, RPC_SERVICE_ID, RPC_SERVICE_VERSION)) {
                 // The service is provided only by the test nanoapp.
-                Assert.assertFalse(serviceFound);
+                assertThat(serviceFound).isFalse();
                 serviceFound = true;
             }
         }
-        Assert.assertTrue(serviceFound);
+        assertThat(serviceFound).isTrue();
     }
 
     /**
@@ -150,10 +176,13 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
      */
     public void deinit() {
         if (mChreReset.get()) {
-            Assert.fail("CHRE reset during the test");
+            assertWithMessage("CHRE reset during the test").fail();
         }
 
-        ChreTestUtil.unloadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNanoAppId);
+        if (!mIsStatic) {
+            ChreTestUtil.unloadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
 
         if (mRpcClient != null) {
             mRpcClient.close();
@@ -167,11 +196,11 @@ public class ContextHubRpcServiceTestExecutor extends ContextHubClientCallback {
         UnaryFuture<Echo.EchoMessage> responseFuture = methodClient.invokeUnaryFuture(message);
 
         UnaryResult<Echo.EchoMessage> responseResult = responseFuture.get(2, TimeUnit.SECONDS);
-        Assert.assertNotNull(responseResult);
-        Assert.assertTrue(responseResult.status().ok());
+        assertThat(responseResult).isNotNull();
+        assertThat(responseResult.status().ok()).isTrue();
 
         Echo.EchoMessage response = responseResult.response();
-        Assert.assertNotNull(response);
-        Assert.assertEquals(RPC_ECHO_STRING, response.getMsg());
+        assertThat(response).isNotNull();
+        assertThat(response.getMsg()).isEqualTo(RPC_ECHO_STRING);
     }
 }

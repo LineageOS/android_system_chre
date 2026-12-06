@@ -139,6 +139,56 @@ class HostMessageHandlers {
 
   static void handleBtSocketClosed(uint64_t socketId);
 
+  static void handleHostEndpointConnected(
+      const struct chreHostEndpointInfo &info);
+
+  static void handleHostEndpointDisconnected(uint16_t hostEndpointId);
+
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  static void handleGetMessageHubsAndEndpointsRequest();
+
+  static void handleRegisterMessageHub(const message::MessageHubInfo &hub);
+
+  static void handleUnregisterMessageHub(message::MessageHubId id);
+
+  static void handleRegisterEndpoint(
+      message::MessageHubId hubId, const message::EndpointInfo &endpoint,
+      DynamicVector<message::ServiceInfo> &&services);
+
+  static void handleUnregisterEndpoint(message::MessageHubId hubId,
+                                       message::EndpointId endpointId);
+
+  static void handleOpenEndpointSessionRequest(
+      message::MessageHubId fromHubId, message::EndpointId fromEndpointId,
+      message::MessageHubId toHubId, message::EndpointId toEndpointId,
+      message::SessionId sessionId, const char *serviceDescriptor);
+
+  static void handleEndpointSessionOpened(message::MessageHubId hubId,
+                                          message::SessionId sessionId);
+
+  static void handleEndpointSessionClosed(message::MessageHubId hubId,
+                                          message::SessionId sessionId,
+                                          message::Reason reason);
+
+  static void handleEndpointSessionMessage(
+      message::MessageHubId hubId, message::SessionId sessionId,
+      pw::span<const std::byte> data, uint32_t type, uint32_t permissions,
+      bool isReliable, uint32_t sequenceNumber);
+
+#ifdef CHRE_DATA_FLOW_SUPPORT_ENABLED
+  static void handleRegisterDataFlowSink(
+      message::DataFlowSinkRegistration &&reg,
+      const std::optional<pw::span<const std::byte>> &messageData);
+
+  static void handleUnregisterDataFlowSink(
+      const message::DataFlowSinkUnregistration &unreg);
+
+  static void handleDataFlowStopped(const message::DataFlowStopped &stopped);
+
+  static void handleDataFlowAlert(const message::DataFlowAlert &alert);
+#endif  // CHRE_DATA_FLOW_SUPPORT_ENABLED
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+
  private:
   static void sendFragmentResponse(uint16_t hostClientId,
                                    uint32_t transactionId, uint32_t fragmentId,

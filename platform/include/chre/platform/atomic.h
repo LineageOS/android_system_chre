@@ -80,7 +80,6 @@ class AtomicBool : public AtomicBoolBase, public NonCopyable {
   bool exchange(bool desired);
 };
 
-#if CHRE_ATOMIC_UINT8_ENABLED
 class AtomicUint8 : public AtomicUint8Base, public NonCopyable {
  public:
   /**
@@ -183,7 +182,6 @@ class AtomicUint8 : public AtomicUint8Base, public NonCopyable {
    */
   uint8_t fetch_decrement();
 };
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
 
 /**
  * Provides an implementation of an atomic uint32_t. AtomicUint32Base is

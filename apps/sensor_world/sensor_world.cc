@@ -56,6 +56,9 @@ uint32_t gFlushItTimerHandle;
 constexpr Milliseconds kFlushItTimeout = Milliseconds(5000);
 uint32_t gFlushItTimeoutTimerHandle;
 
+//! Enable chreSensorConfigureAsync test
+constexpr bool kAsyncConfigure = false;
+
 //! Whether to enable sensor event logging or not.
 constexpr bool kEnableSensorEventLogging = true;
 
@@ -459,6 +462,7 @@ void handleProximityEvent(const chreSensorByteData *ev) {
 
 bool nanoappStart() {
   LOGI("App started on platform ID %" PRIx64, chreGetPlatformId());
+  LOGI("Sensor capabilities: 0x%" PRIx32, chreSensorGetCapabilities());
 
   for (size_t i = 0; i < ARRAY_SIZE(sensors); i++) {
     SensorState &sensor = sensors[i];
@@ -495,9 +499,16 @@ bool nanoappStart() {
       if (sensor.enable) {
         float odrHz = 1e9f / static_cast<float>(sensor.interval);
         float latencySec = static_cast<float>(sensor.latency) / 1e9f;
-        bool status = chreSensorConfigure(sensor.handle,
-                                          CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
-                                          sensor.interval, sensor.latency);
+        bool status;
+        if (kAsyncConfigure) {
+          status = chreSensorConfigureAsync(
+              sensor.handle, CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
+              sensor.interval, sensor.latency, &sensor.handle);
+        } else {
+          status = chreSensorConfigure(sensor.handle,
+                                       CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
+                                       sensor.interval, sensor.latency);
+        }
         LOGI("Requested data: odr %f Hz, latency %f sec, %s",
              static_cast<double>(odrHz), static_cast<double>(latencySec),
              status ? "success" : "failure");
@@ -596,6 +607,14 @@ void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
 
       LOGI("Flush Complete: handle %" PRIu32 ", errorCode: %d",
            ev->sensorHandle, ev->errorCode);
+      break;
+    }
+
+    case CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE: {
+      const auto *ev =
+          static_cast<const chreSensorConfigureCompleteEvent *>(eventData);
+      LOGI("Configure Complete: handle %" PRIu32 ", cookie: %p, errorCode: %d",
+           ev->sensorHandle, ev->cookie, ev->errorCode);
       break;
     }
 

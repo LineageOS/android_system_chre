@@ -30,6 +30,7 @@ const chrePalSensorCallbacks PlatformSensorManagerBase::sSensorCallbacks = {
     PlatformSensorManager::dataEventCallback,
     PlatformSensorManager::biasEventCallback,
     PlatformSensorManager::flushCompleteCallback,
+    PlatformSensorManager::configureSensorAsyncCallback,
 };
 
 PlatformSensorManager::~PlatformSensorManager() {
@@ -100,6 +101,23 @@ bool PlatformSensorManager::configureSensor(Sensor &sensor,
   return success;
 }
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+bool PlatformSensorManager::configureSensorAsync(Sensor &sensor,
+                                                 const SensorRequest &request,
+                                                 uint32_t *configureRequestId) {
+  bool success = false;
+  if (mSensorApi != nullptr &&
+      mSensorApi->moduleVersion >= CHRE_PAL_SENSOR_API_V1_13) {
+    success = mSensorApi->configureSensorAsync(
+        sensor.getSensorHandle(),
+        getConfigureModeFromSensorMode(request.getMode()),
+        request.getInterval().toRawNanoseconds(),
+        request.getLatency().toRawNanoseconds(), configureRequestId);
+  }
+  return success;
+}
+#endif
+
 bool PlatformSensorManager::configureBiasEvents(const Sensor &sensor,
                                                 bool enable,
                                                 uint64_t latencyNs) {
@@ -157,6 +175,20 @@ void PlatformSensorManagerBase::flushCompleteCallback(uint32_t sensorHandle,
       .handleFlushCompleteEvent(sensorHandle, flushRequestId, errorCode);
 }
 
+void PlatformSensorManagerBase::configureSensorAsyncCallback(
+    uint32_t sensorHandle, uint32_t configureRequestId, uint8_t errorCode) {
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  EventLoopManagerSingleton::get()
+      ->getSensorRequestManager()
+      .handleSensorConfigureAsyncEvent(sensorHandle, configureRequestId,
+                                       errorCode);
+#else
+  UNUSED_VAR(sensorHandle);
+  UNUSED_VAR(configureRequestId);
+  UNUSED_VAR(errorCode);
+#endif
+}
+
 uint16_t PlatformSensorManager::getTargetGroupId(
     const Nanoapp & /*nanoapp*/) const {
   // Target group IDs are not supported for this implementation of platform
@@ -176,6 +208,15 @@ void PlatformSensorManager::releaseSensorDataEvent(void *data) {
 
 void PlatformSensorManager::releaseBiasEvent(void *biasData) {
   mSensorApi->releaseBiasEvent(biasData);
+}
+
+uint32_t PlatformSensorManager::getCapabilities() {
+  if (mSensorApi != nullptr &&
+      mSensorApi->moduleVersion >= CHRE_PAL_SENSOR_API_V1_13) {
+    return mSensorApi->getCapabilities();
+  } else {
+    return CHRE_SENSOR_CAPABILITIES_NONE;
+  }
 }
 
 }  // namespace chre

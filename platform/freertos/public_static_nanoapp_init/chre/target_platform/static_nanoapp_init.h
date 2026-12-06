@@ -42,7 +42,7 @@
     appInfo.targetApiVersion = CHRE_API_VERSION;                             \
     appInfo.vendor = "Google"; /* TODO: make this configurable */            \
     appInfo.name = #appName;                                                 \
-    appInfo.isSystemNanoapp = true;                                          \
+    appInfo.isSystemNanoapp = false;                                         \
     appInfo.isTcmNanoapp = false;                                            \
     appInfo.appId = appId_;                                                  \
     appInfo.appVersion = appVersion_;                                        \

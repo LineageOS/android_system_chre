@@ -111,6 +111,12 @@ void AppTestBase::SetUp() {
 }
 
 void AppTestBase::TearDown() {
+  // Shut down the link layer first to stop link threads and prevent them from
+  // calling callbacks (like chppRxDataCb) into the transport/app layers
+  // while they are being stopped and deinitialized.
+  chppPlatformLinkShutdown(&mClientLinkContext);
+  chppPlatformLinkShutdown(&mServiceLinkContext);
+
   // Stop the work threads first to avoid any transient activity.
   chppWorkThreadStop(&mClientTransportContext);
   chppWorkThreadStop(&mServiceTransportContext);

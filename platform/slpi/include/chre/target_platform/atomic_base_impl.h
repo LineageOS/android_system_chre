@@ -51,7 +51,6 @@ inline bool AtomicBool::exchange(bool desired) {
   return qurt_atomic_set(&mValue, static_cast<unsigned int>(desired));
 }
 
-#if CHRE_ATOMIC_UINT8_ENABLED
 inline AtomicUint8::AtomicUint8(uint8_t startingValue) {
   mValue = startingValue;
 }
@@ -94,7 +93,6 @@ inline uint8_t AtomicUint8::fetch_decrement() {
   qurt_atomic_barrier();
   return qurt_atomic_sub_return(&mValue, 1);
 }
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
 
 inline AtomicUint32::AtomicUint32(uint32_t startingValue) {
   mValue = startingValue;

@@ -21,6 +21,20 @@ service EndpointEchoTestService {
   // matches the RPC request, and then closes the session.
   rpc RunNanoappGetEndpointInfoTest(HostEndpointInfo)
       returns (stream ReturnStatus) {}
+
+  // Run the host to nanoapp performance test. This measures the time
+  // taken to transfer a specified number of elements from the host
+  // to the nanoapp, beginning when the data flow sink registration
+  // is received and ending when the last element is received.
+  rpc RunHostToNanoappPerformanceTest(PerformanceTestConfig)
+      returns (stream PerformanceTestResult) {}
+
+  // Run the nanoapp to host performance test. This measures the time
+  // taken to transfer a specified number of elements from the nanoapp
+  // to the host, beginning when the data flow sink registration
+  // is received on the host and ending when the last element is received.
+  rpc RunNanoappToHostPerformanceTest(PerformanceTestConfig)
+      returns (stream PerformanceTestResult) {}
 }
 
 // Request for RunNanoappGetEndpointInfoTest
@@ -29,6 +43,36 @@ message HostEndpointInfo {
   string expected_tag = 2;
   uint32 expected_type = 3;
   uint32 expected_version = 4;
+}
+
+// Configuration for the host to nanoapp performance test
+message PerformanceTestConfig {
+  // Number of elements to transfer for the performance test.
+  uint32 num_elements = 1;
+
+  // Whether the performance test uses a fixed-size data flow.
+  bool is_fixed_size = 2;
+
+  // Minimum element size for a variable-size data flow. This should be equal
+  // to max_element_size for fixed-size data flows.
+  uint32 min_element_size = 3;
+
+  // Fixed-size data flows use this size
+  uint32 max_element_size = 4;
+}
+
+// Received in response to a performance test setup and run
+message PerformanceTestResult {
+  // If true, this message is an ACK that the performance test was started
+  // successfully. Otherwise, this message contains the results of the
+  // performance test.
+  bool is_ack = 1;
+
+  // Whether the performance test completed successfully.
+  bool is_success = 2;
+
+  // The total elapsed time in nanoseconds to receive all elements.
+  uint64 elapsed_time_ns = 3;
 }
 
 // Received in response to a test pass or fail

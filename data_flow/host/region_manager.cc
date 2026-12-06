@@ -207,13 +207,13 @@ pw::Result<size_t> RegionManager::unlinkHostProducerDataFlow(int id) {
   return primaryRegionReferences;
 }
 
-pw::Result<AllocatorRegion> RegionManager::mapOffloadConsumerRegion(
+pw::Result<PoolRegion> RegionManager::mapOffloadConsumerRegion(
     const SharedDataRegion &region, const EndpointId &consumer, int dataFlow) {
   PW_TRY_ASSIGN(auto regionToMap, convertSharedDataRegion(region));
   return mapOffloadConsumerRegion(std::move(regionToMap), consumer, dataFlow);
 }
 
-pw::Result<AllocatorRegion> RegionManager::mapOffloadConsumerRegion(
+pw::Result<PoolRegion> RegionManager::mapOffloadConsumerRegion(
     RegionToMap &&region, const EndpointId &consumer, int dataFlow) {
   std::lock_guard lock(mLock);
   auto regionsIt = mHostProducerDataFlowToRegions.find(dataFlow);

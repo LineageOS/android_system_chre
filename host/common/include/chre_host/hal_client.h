@@ -17,6 +17,7 @@
 #ifndef CHRE_HOST_HAL_CLIENT_H_
 #define CHRE_HOST_HAL_CLIENT_H_
 
+#include <atomic>
 #include <future>
 #include <shared_mutex>
 #include <thread>

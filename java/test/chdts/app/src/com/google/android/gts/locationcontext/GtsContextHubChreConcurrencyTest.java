@@ -34,15 +34,19 @@ import org.junit.runner.RunWith;
 public class GtsContextHubChreConcurrencyTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubChreConcurrencyTestExecutor mExecutor =
-            new ContextHubChreConcurrencyTestExecutor(
+    private ContextHubChreConcurrencyTestExecutor mExecutor;
+
+    @Before
+    public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubChreConcurrencyTestExecutor();
+        } else {
+            mExecutor = new ContextHubChreConcurrencyTestExecutor(
                     ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
                             "chre_api_test.napp"),
                     ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
                             "chre_api_test2.napp"));
-
-    @Before
-    public void setUp() {
+        }
         mExecutor.init();
     }
 

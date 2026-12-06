@@ -142,6 +142,56 @@ void ArrayQueueCore<ElementType, StorageType>::pop_back() {
 // Assuming popping from the middle of the queue is rare, part of the
 // array is copied over.
 template <typename ElementType, typename StorageType>
+bool ArrayQueueCore<ElementType, StorageType>::removeMatched(
+    bool (*matchFunc)(const ElementType &element, void *data), void *data,
+    DynamicVector<ElementType> *outElements, size_t *outMatchedCount) {
+  size_t originalSize = mSize;
+  size_t matchedCount = 0;
+
+  for (size_t readIndex = 0; readIndex < originalSize; ++readIndex) {
+    size_t absReadIndex = relativeIndexToAbsolute(readIndex);
+    if (matchFunc(StorageType::data()[absReadIndex], data)) {
+      matchedCount++;
+    }
+  }
+
+  if (matchedCount > 0 && outElements != nullptr &&
+      !outElements->reserve(outElements->size() + matchedCount)) {
+    if (outMatchedCount != nullptr) {
+      *outMatchedCount = matchedCount;
+    }
+    return false;
+  }
+
+  size_t writeIndex = 0;
+  for (size_t readIndex = 0; readIndex < originalSize; ++readIndex) {
+    size_t absReadIndex = relativeIndexToAbsolute(readIndex);
+    if (matchFunc(StorageType::data()[absReadIndex], data)) {
+      if (outElements != nullptr) {
+        outElements->push_back(std::move(StorageType::data()[absReadIndex]));
+      }
+      StorageType::data()[absReadIndex].~ElementType();
+    } else {
+      if (readIndex != writeIndex) {
+        size_t absWriteIndex = relativeIndexToAbsolute(writeIndex);
+        new (&StorageType::data()[absWriteIndex])
+            ElementType(std::move(StorageType::data()[absReadIndex]));
+        StorageType::data()[absReadIndex].~ElementType();
+      }
+      writeIndex++;
+    }
+  }
+
+  mSize = writeIndex;
+  if (mSize == 0) {
+    mTail = (mHead == 0) ? StorageType::capacity() - 1 : mHead - 1;
+  } else {
+    mTail = relativeIndexToAbsolute(mSize - 1);
+  }
+  return true;
+}
+
+template <typename ElementType, typename StorageType>
 bool ArrayQueueCore<ElementType, StorageType>::remove(size_t index) {
   // If we used memmove to shift the array down when removing an element in the
   // middle of the queue, then we'd need to add this somewhere:

@@ -101,6 +101,10 @@ class HostLinkBase {
 
   void waitIfHostLinkIsNotInitialized();
 
+  Mutex mTxMutex;
+  ConditionVariable mTxCondVar;
+  uint64_t mCurrentTxAppId CHRE_GUARDED_BY(mTxMutex) = 0;
+
  private:
   Mutex mInitMutex;
   ConditionVariable mInitCv;

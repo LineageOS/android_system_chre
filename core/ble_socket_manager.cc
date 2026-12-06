@@ -32,8 +32,13 @@ struct socketEventData {
   SocketEvent event;
 };
 
+struct CloseSocketData {
+  BleSocketManager *manager;
+  uint16_t nanoappInstanceId;
+};
+
 struct socketPacketData {
-  uint64_t appId;
+  uint16_t instanceId;
   void *data;
   uint16_t length;
   chreBleSocketPacketFreeFunction *freeCallback;
@@ -90,7 +95,7 @@ bool handleSocketOpenedByHostSyncCore(PlatformBtSocket *btSocket,
   bool success = (errorReason == nullptr);
   const char *reason = success ? "success" : errorReason;
   if (!success) {
-    LOGE("Failed to open BT socketId=%" PRIu64 " for endpointId=%" PRIx64
+    LOGE("Failed to open BT socket ID=%" PRIu64 " for endpoint ID=%" PRIx64
          ": %s",
          socketId, endpointId, errorReason);
   }
@@ -106,8 +111,8 @@ bool handleSocketOpenedByHostSyncCore(PlatformBtSocket *btSocket,
 template <typename SocketDataType>
 void BleSocketManager::handleSocketOpenedByHost(
     const SocketDataType &socketData) {
-  LOGI("handleSocketOpenedByHost request for endpointId: %" PRIx64
-       " socketId: %" PRIu64,
+  LOGI("handleSocketOpenedByHost request for endpoint ID: %" PRIx64
+       " socket ID: %" PRIu64,
        socketData.endpointId, socketData.socketId);
   auto cbData = MakeUnique<SocketDataType>(socketData);
   if (cbData.isNull()) {
@@ -177,14 +182,15 @@ void BleSocketManager::handleSocketOpenedByHostSync(
 #endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
 
 int32_t BleSocketManager::sendBleSocketPacket(
-    uint64_t appId, uint64_t socketId, const void *data, uint16_t length,
+    uint16_t instanceId, uint64_t socketId, const void *data, uint16_t length,
     chreBleSocketPacketFreeFunction *freeCallback) {
   PlatformBtSocket *btSocket = findPlatformBtSocket(socketId);
   if (btSocket == nullptr) {
-    LOGE("BT socketId %" PRIu64 " not found. NanoappId: %" PRIu64, socketId,
-         appId);
+    LOGE("BT socketId %" PRIu64 " not found. Nanoapp instanceId: %" PRIu16,
+         socketId, instanceId);
     if (freeCallback != nullptr) {
-      freeSocketPacket(appId, const_cast<void *>(data), length, freeCallback);
+      freeSocketPacket(instanceId, const_cast<void *>(data), length,
+                       freeCallback);
     }
     return CHRE_BLE_SOCKET_SEND_STATUS_FAILURE;
   }
@@ -192,14 +198,14 @@ int32_t BleSocketManager::sendBleSocketPacket(
 }
 
 void BleSocketManager::freeSocketPacket(
-    uint64_t appId, void *data, uint16_t length,
+    uint16_t instanceId, void *data, uint16_t length,
     chreBleSocketPacketFreeFunction *freeCallback) {
   auto packetData = MakeUnique<socketPacketData>();
   if (packetData.isNull()) {
     LOG_OOM();
     return;
   }
-  packetData->appId = appId;
+  packetData->instanceId = instanceId;
   packetData->data = data;
   packetData->length = length;
   packetData->freeCallback = freeCallback;
@@ -214,8 +220,8 @@ void BleSocketManager::freeSocketPacket(
                      UniquePtr<socketPacketData> &&packetData) {
     MultiThreadingApiMutex *lock = getMultiThreadingApiMutex();
     lock->unlock();
-    getCurrentEventLoop()->invokeMessageFreeFunction(
-        packetData->appId,
+    getCurrentEventLoop()->invokeMessageFreeCbByInstanceId(
+        packetData->instanceId,
         reinterpret_cast<chreMessageFreeFunction *>(packetData->freeCallback),
         packetData->data, packetData->length);
     lock->lock();
@@ -223,7 +229,8 @@ void BleSocketManager::freeSocketPacket(
 
   EventLoopManagerSingleton::get()->deferCallback(
       SystemCallbackType::BleSocketFreePacketEvent, std::move(packetData),
-      callback, EventLoopManagerSingleton::get()->getEventLoopByAppId(appId));
+      callback,
+      EventLoopManagerSingleton::get()->getEventLoopByInstanceId(instanceId));
 }
 
 void BleSocketManager::handlePlatformSocketEvent(uint64_t socketId,
@@ -362,18 +369,22 @@ void BleSocketManager::handlePlatformSocketPacketSync(
 
 uint32_t BleSocketManager::closeSocketsOnNanoappUnload(
     uint16_t nanoappInstanceId) {
+  CloseSocketData cbData = {
+      .manager = this,
+      .nanoappInstanceId = nanoappInstanceId,
+  };
   return mBtSockets.forEach(
       [](PlatformBtSocket *btSocket, void *data) {
-        uint64_t nanoappInstanceId = *static_cast<uint64_t *>(data);
-        if (btSocket->getNanoappInstanceId() == nanoappInstanceId) {
-          EventLoopManagerSingleton::get()
-              ->getHostCommsManager()
-              .sendBtSocketClose(btSocket->getId(), "Nanoapp unloaded");
+        CloseSocketData *closeData = static_cast<CloseSocketData *>(data);
+        if (btSocket->getNanoappInstanceId() == closeData->nanoappInstanceId) {
+          closeData->manager->closeBtSocket(btSocket, "Nanoapp unloaded",
+                                            /* notifyHost= */ true,
+                                            /* notifyNanoapp= */ false);
           return true;
         }
         return false;
       },
-      &nanoappInstanceId);
+      &cbData);
 }
 
 void BleSocketManager::handleSocketClosedByHost(uint64_t socketId) {
@@ -418,10 +429,8 @@ void BleSocketManager::handleSocketClosedByHostSync(
     LOGI("Host closed socketId=%" PRIu64
          " notifying nanoapp instanceId=0x%" PRIx16,
          *socketId, nanoappInstanceId);
-    chreBleSocketDisconnectionEvent event = {.socketId = btSocket->getId()};
-    currentEventLoop->distributeEventSync(CHRE_EVENT_BLE_SOCKET_DISCONNECTION,
-                                          &event, nanoappInstanceId);
-    mBtSockets.deallocate(btSocket);
+    closeBtSocket(btSocket, /* reason= */ nullptr, /* notifyHost= */ false,
+                  /* notifyNanoapp= */ true);
   } else {
     EventLoopManagerSingleton::get()->deferCallback(
         SystemCallbackType::BleSocketClosed, std::move(socketId),
@@ -434,6 +443,23 @@ void BleSocketManager::handleSocketClosedByHostSync(
             },
         targetEventLoop);
   }
+}
+
+void BleSocketManager::closeBtSocket(PlatformBtSocket *btSocket,
+                                     const char *reason, bool notifyHost,
+                                     bool notifyNanoapp) {
+  if (notifyHost) {
+    EventLoopManagerSingleton::get()->getHostCommsManager().sendBtSocketClose(
+        btSocket->getId(), reason);
+  }
+  if (notifyNanoapp) {
+    chreBleSocketDisconnectionEvent event = {.socketId = btSocket->getId()};
+    EventLoopManagerSingleton::get()
+        ->getEventLoopByInstanceId(btSocket->getNanoappInstanceId())
+        ->distributeEventSync(CHRE_EVENT_BLE_SOCKET_DISCONNECTION, &event,
+                              btSocket->getNanoappInstanceId());
+  }
+  mBtSockets.deallocate(btSocket);
 }
 
 }  // namespace chre

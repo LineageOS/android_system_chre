@@ -36,3 +36,4 @@ MBEDTLS_SRCS += $(MBEDTLS_DIR)/library/platform_util.c
 MBEDTLS_SRCS += $(MBEDTLS_DIR)/library/pkparse.c
 MBEDTLS_SRCS += $(MBEDTLS_DIR)/library/pk_wrap.c
 MBEDTLS_SRCS += $(MBEDTLS_DIR)/library/pk.c
+MBEDTLS_SRCS += $(MBEDTLS_DIR)/library/pk_ecc.c

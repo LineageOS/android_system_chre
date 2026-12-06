@@ -105,6 +105,19 @@ CallbackAllocator<Metadata>::GetAndRemoveCallbackRecord(void *ptr) {
   return foundRecord;
 }
 
+template <typename Metadata>
+template <typename MatchFunc>
+void CallbackAllocator<Metadata>::RemoveCallbackRecords(MatchFunc matchFunc) {
+  LockGuard<Mutex> lock(mMutex);
+  for (size_t i = 0; i < mCallbackRecords.size();) {
+    if (matchFunc(mCallbackRecords[i])) {
+      mCallbackRecords.erase(&mCallbackRecords[i]);
+    } else {
+      ++i;
+    }
+  }
+}
+
 }  // namespace chre
 
 #endif  // CHRE_UTIL_SYSTEM_CALLBACK_ALLOCATOR_IMPL_H_

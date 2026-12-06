@@ -12,6 +12,7 @@ COMMON_CFLAGS += -I$(CHRE_PREFIX)/core/include
 COMMON_SRCS += $(CHRE_PREFIX)/core/chre_message_hub_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/debug_dump_manager.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/data_flow_manager.cc
+COMMON_SRCS += $(CHRE_PREFIX)/core/data_flow_notifier.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/event.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/event_loop.cc
 COMMON_SRCS += $(CHRE_PREFIX)/core/multi_threading_api_mutex.cc
@@ -77,7 +78,7 @@ COMMON_CFLAGS += -DPB_FIELD_32BIT
 COMMON_CFLAGS += -DCHRE_TELEMETRY_SUPPORT_ENABLED
 
 NANOPB_EXTENSION = nanopb
-
+NANOPB_INCLUDES += $(CHRE_PREFIX)/
 NANOPB_SRCS += $(CHRE_PREFIX)/core/chre_metrics.proto
 
 include $(CHRE_PREFIX)/build/nanopb.mk
@@ -91,3 +92,5 @@ GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/memory_manager_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/request_multiplexer_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/sensor_request_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/wifi_scan_request_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/event_loop_manager_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/core/tests/data_flow_notifier_test.cc

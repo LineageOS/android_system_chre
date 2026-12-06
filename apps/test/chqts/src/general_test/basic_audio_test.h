@@ -37,8 +37,18 @@ class BasicAudioTest : public Test {
   };
 
   // Catch if CHRE performs reentrant calls for handleEvent().
-  bool mInMethod;
-  State mState;
+  bool mInMethod = false;
+
+  /**
+   * The current state of the audio test execution.
+   */
+  State mState = State::kPreStart;
+
+  /**
+   * A count of the number of audio data events received so far across the test
+   * run.
+   */
+  uint8_t mNumDataEventsSoFar = 1;
 };
 
 }  // namespace general_test

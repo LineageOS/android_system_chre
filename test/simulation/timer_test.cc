@@ -16,7 +16,9 @@
 
 #include "chre_api/chre/re.h"
 
+#include <chrono>
 #include <cstdint>
+#include <thread>
 
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/settings.h"
@@ -32,11 +34,15 @@
 #include "test_event_queue.h"
 #include "test_util.h"
 
+using namespace std::chrono_literals;
+
 namespace chre {
 
 CREATE_CHRE_TEST_EVENT(START_TIMER, 0);
 CREATE_CHRE_TEST_EVENT(STOP_TIMER, 1);
 CREATE_CHRE_TEST_EVENT(DELAYED_CALLBACK, 2);
+CREATE_CHRE_TEST_EVENT(TRIGGER_GAP, 3);
+CREATE_CHRE_TEST_EVENT(GAP_TEST_DONE, 4);
 
 // TimerTest is required to access private members of the TimerPool.
 class TimerTest {
@@ -258,6 +264,81 @@ TEST_F(TimerTestMultiThread, DelayedCallback) {
 
 TEST_F(TimerTestMultiThread, DelayedCallbackForeground) {
   doDelayedCallbackTest(this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
+}
+
+void doCancelTimerInGapTest(TestBase *test, int8_t requestedThreadPriority) {
+  class App : public TestNanoapp {
+   public:
+    explicit App(TestNanoappInfo info = {}) : TestNanoapp(info) {}
+
+    void handleEvent(uint32_t, uint16_t eventType,
+                     const void *eventData) override {
+      switch (eventType) {
+        case CHRE_EVENT_TIMER: {
+          mTimerDelivered = true;
+          break;
+        }
+
+        case CHRE_EVENT_TEST_EVENT: {
+          auto event = static_cast<const TestEvent *>(eventData);
+          switch (event->type) {
+            case TRIGGER_GAP: {
+              // Set a timer to fire near-instantaneously.
+              constexpr uint64_t kTimerDurationNs = 100;
+              uint32_t handle = chreTimerSet(kTimerDurationNs,
+                                             &mCookie, true /*oneShot*/);
+
+              // Sleep to let the timer expire and event posted to the event
+              // queue.
+              std::this_thread::sleep_for(50ms);
+
+              // Cancel the timer. This is the "gap": the timer has expired,
+              // but we cancel it before it is handled.
+              bool success = chreTimerCancel(handle);
+
+              TestEventQueueSingleton::get()->pushEvent(TRIGGER_GAP, success);
+              break;
+            }
+            case GAP_TEST_DONE: {
+              TestEventQueueSingleton::get()->pushEvent(GAP_TEST_DONE,
+                                                        mTimerDelivered);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+   protected:
+    const uint32_t mCookie = 123;
+    bool mTimerDelivered = false;
+  };
+
+  TestNanoappInfo info;
+  info.requestedThreadPriority = requestedThreadPriority;
+  uint64_t appId = test->loadNanoapp(MakeUnique<App>(info));
+
+  bool timerCancelSucceeded;
+  sendEventToNanoapp(appId, TRIGGER_GAP);
+  test->waitForEvent(TRIGGER_GAP, &timerCancelSucceeded);
+  EXPECT_TRUE(timerCancelSucceeded);
+
+  bool timerDelivered;
+  sendEventToNanoapp(appId, GAP_TEST_DONE);
+  test->waitForEvent(GAP_TEST_DONE, &timerDelivered);
+  EXPECT_FALSE(timerDelivered);
+}
+
+TEST_F(TimerTestSingleThread, CancelTimerInGap) {
+  doCancelTimerInGapTest(this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(TimerTestMultiThread, CancelTimerInGap) {
+  doCancelTimerInGapTest(this, NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+}
+
+TEST_F(TimerTestMultiThread, CancelTimerInGapForeground) {
+  doCancelTimerInGapTest(this, NANOAPP_REQUESTED_THREAD_PRIORITY_FOREGROUND);
 }
 
 }  // namespace

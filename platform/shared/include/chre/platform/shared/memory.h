@@ -85,6 +85,11 @@ void memoryFreeDram(void *pointer);
  * no-op.
  *
  * This must be support being invoked from multiple threads.
+ *
+ * IMPORTANT: This is only guaranteed to be correct if used within a CHRE
+ * event loop thread, because depending on platform implementation details,
+ * releasing the DRAM vote may be done when CHRE thread(s) transition to idle
+ * (pending event count drops to 0).
  */
 void forceDramAccess();
 

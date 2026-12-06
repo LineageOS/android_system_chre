@@ -58,7 +58,8 @@ class TimerPool : public NonCopyable {
    *         not successful.
    */
   TimerHandle setNanoappTimer(const Nanoapp *nanoapp, Nanoseconds duration,
-                              const void *cookie, bool isOneShot);
+                              const void *cookie, bool isOneShot)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Requests a timer for a system callback. When the timer expires, the
@@ -80,7 +81,7 @@ class TimerPool : public NonCopyable {
   TimerHandle setSystemTimer(Nanoseconds duration,
                              SystemEventCallbackFunction *callback,
                              SystemCallbackType callbackType, void *data,
-                             EventLoop *eventLoop);
+                             EventLoop *eventLoop) CHRE_EXCLUDES(mMutex);
 
   /**
    * Cancels a timer given a handle.
@@ -100,7 +101,8 @@ class TimerPool : public NonCopyable {
    * @param nanoapp The nanoapp requesting timers to be cancelled.
    * @return The number of timers cancelled.
    */
-  uint32_t cancelAllNanoappTimers(const Nanoapp *nanoapp);
+  uint32_t cancelAllNanoappTimers(const Nanoapp *nanoapp)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Cancels a timer created by setSystemTimer() given a handle.
@@ -120,7 +122,6 @@ class TimerPool : public NonCopyable {
    * Tracks metadata associated with a request for a timed event.
    */
   struct TimerRequest {
-    TimerHandle timerHandle;
     Nanoseconds expirationTime;
     Nanoseconds duration;
 
@@ -132,17 +133,19 @@ class TimerPool : public NonCopyable {
     //! after the timer expires, otherwise nullptr
     SystemEventCallbackFunction *systemCallback;
 
+    //! The pointer to the event loop to post the timer callback to.
+    EventLoop *eventLoop;
+
+    TimerHandle timerHandle;
+
     //! Only relevant if this is a system timer
     SystemCallbackType callbackType;
-
-    //! Whether or not the request is a one shot or should be rescheduled.
-    bool isOneShot;
 
     //! The instance ID from which this request was made
     uint16_t instanceId;
 
-    //! The pointer to the event loop to post the timer callback to.
-    EventLoop *eventLoop;
+    //! Whether or not the request is a one shot or should be rescheduled.
+    bool isOneShot;
 
     /**
      * Returns whether the current request expires after the passed one.
@@ -159,10 +162,10 @@ class TimerPool : public NonCopyable {
       CHRE_GUARDED_BY(mMutex);
 
   //! The underlying system timer used to schedule delayed callbacks.
-  SystemTimer mSystemTimer;
+  SystemTimer mSystemTimer CHRE_GUARDED_BY(mMutex);
 
   //! The next timer handle for generateTimerHandleLocked() to return.
-  TimerHandle mLastTimerHandle = CHRE_TIMER_INVALID;
+  TimerHandle mLastTimerHandle CHRE_GUARDED_BY(mMutex) = CHRE_TIMER_INVALID;
 
   //! Max number of timers that can be requested.
   static constexpr size_t kMaxTimerRequests = 64;
@@ -180,13 +183,13 @@ class TimerPool : public NonCopyable {
 
   //! Whether or not the timer handle generation logic needs to perform a
   //! search for a vacant timer handle.
-  bool mGenerateTimerHandleMustCheckUniqueness = false;
+  bool mGenerateTimerHandleMustCheckUniqueness CHRE_GUARDED_BY(mMutex) = false;
 
   //! The mutex to lock when using this class.
   Mutex mMutex;
 
   //! The number of active nanoapp timers.
-  size_t mNumNanoappTimers = 0;
+  size_t mNumNanoappTimers CHRE_GUARDED_BY(mMutex) = 0;
 
   /**
    * Requests a timer given a cookie to pass to the CHRE event loop when the
@@ -207,7 +210,7 @@ class TimerPool : public NonCopyable {
                        const void *cookie,
                        SystemEventCallbackFunction *systemCallback,
                        SystemCallbackType callbackType, bool isOneShot,
-                       EventLoop *eventLoop);
+                       EventLoop *eventLoop) CHRE_EXCLUDES(mMutex);
 
   /**
    * Cancels a timer given a handle.
@@ -216,7 +219,8 @@ class TimerPool : public NonCopyable {
    * @param timerHandle The handle for a timer to be cancelled.
    * @return false if the timer handle is invalid or is not owned by the caller
    */
-  bool cancelTimer(uint16_t instanceId, TimerHandle timerHandle);
+  bool cancelTimer(uint16_t instanceId, TimerHandle timerHandle)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Looks up a timer request given a timer handle. mMutex must be acquired
@@ -291,7 +295,7 @@ class TimerPool : public NonCopyable {
    *
    * @return true if at least one timer had expired
    */
-  bool handleExpiredTimersAndScheduleNext();
+  bool handleExpiredTimersAndScheduleNext() CHRE_EXCLUDES(mMutex);
 
   /**
    * Same as handleExpiredTimersAndScheduleNext(), except mMutex must be
@@ -302,12 +306,12 @@ class TimerPool : public NonCopyable {
   bool handleExpiredTimersAndScheduleNextLocked() CHRE_REQUIRES(mMutex);
 
   /**
-   * Reschedules the expired timer if it is not a one-shot timer and removes
-   * the expired timer.
+   * Reschedules the expired timer if it is a periodic timer, otherwise marks
+   * the timer as fired.
    *
    * @param request The timer request.
    */
-  void rescheduleAndRemoveExpiredTimersLocked(const TimerRequest &request)
+  void rescheduleOrMarkTimerFiredLocked(const TimerRequest &request)
       CHRE_REQUIRES(mMutex);
 
   /**

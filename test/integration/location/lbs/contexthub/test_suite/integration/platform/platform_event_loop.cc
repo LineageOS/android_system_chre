@@ -25,7 +25,7 @@
 namespace chre {
 
 #if CHRE_PLATFORM_EVENT_LOOP_ENABLED
-void PlatformEventLoop::distributeEvent(EventLoop *eventLoop, Event *event) {
+void PlatformEventLoop::distributeEvent(EventLoop* eventLoop, Event* event) {
   eventLoop->distributeEventCommon(event);
   eventLoop->freeEvent(event);
 

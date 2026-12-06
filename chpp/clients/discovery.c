@@ -125,8 +125,15 @@ static void chppProcessDiscoverAllResponse(
   CHPP_LOGI("Discovered %" PRIu8 " services", serviceCount);
 
   uint8_t matchedClients = 0;
-  for (uint8_t i = 0; i < MIN(serviceCount, CHPP_MAX_DISCOVERED_SERVICES);
-       i++) {
+  uint8_t discoveredServiceCount =
+      MIN(serviceCount, CHPP_MAX_DISCOVERED_SERVICES);
+
+  if (serviceCount > CHPP_MAX_DISCOVERED_SERVICES) {
+    CHPP_LOGE("Discovered services (%" PRIu8 ") exceeds max (%d), clamping",
+              serviceCount, CHPP_MAX_DISCOVERED_SERVICES);
+  }
+
+  for (uint8_t i = 0; i < discoveredServiceCount; i++) {
     const struct ChppServiceDescriptor *service = &response->services[i];
 
     // Update lookup table
@@ -179,16 +186,8 @@ static void chppProcessDiscoverAllResponse(
             " services",
             matchedClients, appState->registeredClientCount, serviceCount);
 
-  // Notify any clients waiting on discovery completion
-  chppMutexLock(&appState->discoveryMutex);
-  appState->isDiscoveryComplete = true;
-  appState->matchedClientCount = matchedClients;
-  appState->discoveredServiceCount = serviceCount;
-  chppConditionVariableSignal(&appState->discoveryCv);
-  chppMutexUnlock(&appState->discoveryMutex);
-
   // Notify clients of match
-  for (uint8_t i = 0; i < appState->discoveredServiceCount; i++) {
+  for (uint8_t i = 0; i < discoveredServiceCount; i++) {
     uint8_t clientIndex = appState->clientIndexOfServiceIndex[i];
     if (clientIndex != CHPP_CLIENT_INDEX_NONE) {
       // Discovered service has a matched client
@@ -205,6 +204,14 @@ static void chppProcessDiscoverAllResponse(
       }
     }
   }
+
+  // Notify any clients waiting on discovery completion
+  chppMutexLock(&appState->discoveryMutex);
+  appState->isDiscoveryComplete = true;
+  appState->matchedClientCount = matchedClients;
+  appState->discoveredServiceCount = discoveredServiceCount;
+  chppConditionVariableSignal(&appState->discoveryCv);
+  chppMutexUnlock(&appState->discoveryMutex);
 }
 
 /**

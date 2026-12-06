@@ -38,9 +38,7 @@ class AtomicBase {
 };
 
 typedef AtomicBase AtomicBoolBase;
-#if CHRE_ATOMIC_UINT8_ENABLED
 typedef AtomicBase AtomicUint8Base;
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
 typedef AtomicBase AtomicUint32Base;
 
 }  // namespace chre

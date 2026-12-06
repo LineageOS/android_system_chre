@@ -21,7 +21,12 @@
 #include "chre_api_test_manager.h"
 
 #include "chre.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreApiTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/nanoapp/wifi.h"
 #include "chre/util/time.h"
 
@@ -39,7 +44,22 @@ constexpr uint32_t kChreBleAdvertisementReportMaxCount = 10;
 constexpr uint32_t kChreWifiScanResultMaxCount = 10;
 constexpr uint32_t kChreAudioDataEventMaxSampleBufferSize = 200;
 
-chre_rpc_GeneralEventsMessage gGeneralEventsMessage;
+/**
+ * Helper function to construct a CHRE BLE socket disconnection event
+ * protobuf message with a successful status for a given socket ID.
+ *
+ * @param socketId The ID of the socket that was disconnected.
+ * @return Populated chre_rpc_ChreBleSocketDisconnectionEvent message.
+ */
+chre_rpc_ChreBleSocketDisconnectionEvent getSocketDisconnectionEvent(
+    uint64_t socketId) {
+  return chre_rpc_ChreBleSocketDisconnectionEvent{
+      .status = true,
+      .socketId = socketId,
+  };
+}
+
+}  // namespace
 
 /**
  * Closes the writer and invalidates the writer.
@@ -48,12 +68,11 @@ chre_rpc_GeneralEventsMessage gGeneralEventsMessage;
  * @param writer              the RPC ServerWriter.
  */
 template <typename T>
-void finishAndCloseWriter(
+void ChreApiTestService::finishAndCloseWriter(
     Optional<ChreApiTestService::ServerWriter<T>> &writer) {
   CHRE_ASSERT(writer.has_value());
 
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   writer->Finish();
   writer.reset();
 }
@@ -67,12 +86,11 @@ void finishAndCloseWriter(
  * @param message             the message to write.
  */
 template <typename T>
-void sendFinishAndCloseWriter(
+void ChreApiTestService::sendFinishAndCloseWriter(
     Optional<ChreApiTestService::ServerWriter<T>> &writer, const T &message) {
   CHRE_ASSERT(writer.has_value());
 
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   pw::Status status = writer->Write(message);
   CHRE_ASSERT(status.ok());
   finishAndCloseWriter(writer);
@@ -86,7 +104,7 @@ void sendFinishAndCloseWriter(
  * @param writer              the RPC ServerWriter.
  */
 template <typename T>
-void sendFailureAndFinishCloseWriter(
+void ChreApiTestService::sendFailureAndFinishCloseWriter(
     Optional<ChreApiTestService::ServerWriter<T>> &writer) {
   CHRE_ASSERT(writer.has_value());
 
@@ -96,32 +114,21 @@ void sendFailureAndFinishCloseWriter(
 }
 
 template <>
-void sendFailureAndFinishCloseWriter<chre_rpc_GeneralEventsMessage>(
+void ChreApiTestService::sendFailureAndFinishCloseWriter<
+    chre_rpc_GeneralEventsMessage>(
     Optional<ChreApiTestService::ServerWriter<chre_rpc_GeneralEventsMessage>>
         &writer) {
   CHRE_ASSERT(writer.has_value());
 
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = false;
-  sendFinishAndCloseWriter(writer, gGeneralEventsMessage);
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = false;
+  sendFinishAndCloseWriter(writer, mGeneralEventsMessage);
 }
-
-chre_rpc_ChreBleSocketDisconnectionEvent getSocketDisconnectionEvent(
-    uint64_t socketId) {
-  return chre_rpc_ChreBleSocketDisconnectionEvent{
-      .status = true,
-      .socketId = socketId,
-  };
-}
-
-}  // namespace
-
 // Start ChreApiTestService RPC generated functions
 
 pw::Status ChreApiTestService::ChreBleGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreBleGetCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -129,8 +136,7 @@ pw::Status ChreApiTestService::ChreBleGetCapabilities(
 
 pw::Status ChreApiTestService::ChreBleGetFilterCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreBleGetFilterCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -138,9 +144,16 @@ pw::Status ChreApiTestService::ChreBleGetFilterCapabilities(
 
 pw::Status ChreApiTestService::ChreWifiGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreWifiGetCapabilities(request, response)
+             ? pw::OkStatus()
+             : pw::Status::InvalidArgument();
+}
+
+pw::Status ChreApiTestService::ChreGnssGetCapabilities(
+    const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  return validateInputAndCallChreGnssGetCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
 }
@@ -148,19 +161,34 @@ pw::Status ChreApiTestService::ChreWifiGetCapabilities(
 pw::Status ChreApiTestService::ChreWifiConfigureScanMonitorAsync(
     const chre_rpc_ChreWifiConfigureScanMonitorAsyncInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreWifiConfigureScanMonitorAsync(request,
                                                                response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
 }
 
+pw::Status ChreApiTestService::ChreWifiRequestScanAsync(
+    const chre_rpc_ChreWifiRequestScanAsyncInput &request,
+    chre_rpc_Status &response) {
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  return validateInputAndCallChreWifiRequestScanAsync(request, response)
+             ? pw::OkStatus()
+             : pw::Status::InvalidArgument();
+}
+
 pw::Status ChreApiTestService::ChreWwanGetCapabilities(
     const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreWwanGetCapabilities(request, response)
+             ? pw::OkStatus()
+             : pw::Status::InvalidArgument();
+}
+
+pw::Status ChreApiTestService::ChreSensorGetCapabilities(
+    const google_protobuf_Empty &request, chre_rpc_Capabilities &response) {
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
+  return validateInputAndCallChreSensorGetCapabilities(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
 }
@@ -168,8 +196,7 @@ pw::Status ChreApiTestService::ChreWwanGetCapabilities(
 pw::Status ChreApiTestService::ChreSensorFindDefault(
     const chre_rpc_ChreSensorFindDefaultInput &request,
     chre_rpc_ChreSensorFindDefaultOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreSensorFindDefault(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -178,8 +205,7 @@ pw::Status ChreApiTestService::ChreSensorFindDefault(
 pw::Status ChreApiTestService::ChreGetSensorInfo(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreGetSensorInfoOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreGetSensorInfo(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -188,8 +214,7 @@ pw::Status ChreApiTestService::ChreGetSensorInfo(
 pw::Status ChreApiTestService::ChreGetSensorSamplingStatus(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreGetSensorSamplingStatusOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreGetSensorSamplingStatus(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -198,8 +223,7 @@ pw::Status ChreApiTestService::ChreGetSensorSamplingStatus(
 pw::Status ChreApiTestService::ChreSensorConfigure(
     const chre_rpc_ChreSensorConfigureInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreSensorConfigure(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -208,8 +232,7 @@ pw::Status ChreApiTestService::ChreSensorConfigure(
 pw::Status ChreApiTestService::ChreSensorConfigureModeOnly(
     const chre_rpc_ChreSensorConfigureModeOnlyInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreSensorConfigureModeOnly(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -218,8 +241,7 @@ pw::Status ChreApiTestService::ChreSensorConfigureModeOnly(
 pw::Status ChreApiTestService::ChreAudioGetSource(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreAudioGetSourceOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreAudioGetSource(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -228,8 +250,7 @@ pw::Status ChreApiTestService::ChreAudioGetSource(
 pw::Status ChreApiTestService::ChreAudioConfigureSource(
     const chre_rpc_ChreAudioConfigureSourceInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreAudioConfigureSource(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -238,8 +259,7 @@ pw::Status ChreApiTestService::ChreAudioConfigureSource(
 pw::Status ChreApiTestService::ChreAudioGetStatus(
     const chre_rpc_ChreHandleInput &request,
     chre_rpc_ChreAudioGetStatusOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreAudioGetStatus(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -248,8 +268,7 @@ pw::Status ChreApiTestService::ChreAudioGetStatus(
 pw::Status ChreApiTestService::ChreConfigureHostEndpointNotifications(
     const chre_rpc_ChreConfigureHostEndpointNotificationsInput &request,
     chre_rpc_Status &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreConfigureHostEndpointNotifications(request,
                                                                     response)
              ? pw::OkStatus()
@@ -259,8 +278,7 @@ pw::Status ChreApiTestService::ChreConfigureHostEndpointNotifications(
 pw::Status ChreApiTestService::ChreGetHostEndpointInfo(
     const chre_rpc_ChreGetHostEndpointInfoInput &request,
     chre_rpc_ChreGetHostEndpointInfoOutput &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreGetHostEndpointInfo(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -269,8 +287,7 @@ pw::Status ChreApiTestService::ChreGetHostEndpointInfo(
 pw::Status ChreApiTestService::ChreBleSocketSend(
     const chre_rpc_ChreBleSocketPacket &request,
     chre_rpc_ChreBleSocketSendStatus &response) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   return validateInputAndCallChreBleSocketSend(request, response)
              ? pw::OkStatus()
              : pw::Status::InvalidArgument();
@@ -284,10 +301,9 @@ void ChreApiTestService::ChreBleStartScanSync(
     const chre_rpc_ChreBleStartScanAsyncInput &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleStartScanSync: a sync message already exists");
+    TLOGE("ChreBleStartScanSync: a sync message already exists");
     return;
   }
 
@@ -297,7 +313,7 @@ void ChreApiTestService::ChreBleStartScanSync(
   chre_rpc_Status status;
   if (!validateInputAndCallChreBleStartScanAsync(request, status) ||
       !status.status) {
-    LOGE("ChreBleStartScanSync: status: false (error)");
+    TLOGE("ChreBleStartScanSync: status: false (error)");
     sendFailureAndFinishCloseWriter(mWriter);
     return;
   }
@@ -309,10 +325,9 @@ void ChreApiTestService::ChreBleStartScanSyncV1_9(
     const chre_rpc_ChreBleStartScanAsyncInputV1_9 &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleStartScanSyncV1_9: a sync message already exists");
+    TLOGE("ChreBleStartScanSyncV1_9: a sync message already exists");
     return;
   }
 
@@ -322,7 +337,7 @@ void ChreApiTestService::ChreBleStartScanSyncV1_9(
   chre_rpc_Status status;
   if (!validateInputAndCallChreBleStartScanAsyncV1_9(request, status) ||
       !status.status) {
-    LOGE("ChreBleStartScanSyncV1_9: status: false (error)");
+    TLOGE("ChreBleStartScanSyncV1_9: status: false (error)");
     sendFailureAndFinishCloseWriter(mWriter);
     return;
   }
@@ -334,10 +349,9 @@ void ChreApiTestService::ChreBleStopScanSync(
     const google_protobuf_Empty &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleStopScanSync: a sync message already exists");
+    TLOGE("ChreBleStopScanSync: a sync message already exists");
     return;
   }
 
@@ -347,7 +361,7 @@ void ChreApiTestService::ChreBleStopScanSync(
   chre_rpc_Status status;
   if (!validateInputAndCallChreBleStopScanAsync(request, status) ||
       !status.status) {
-    LOGE("ChreBleStopScanSync: status: false (error)");
+    TLOGE("ChreBleStopScanSync: status: false (error)");
     sendFailureAndFinishCloseWriter(mWriter);
     return;
   }
@@ -359,10 +373,9 @@ void ChreApiTestService::ChreBleStopScanSyncV1_9(
     const google_protobuf_Empty &request,
     ServerWriter<chre_rpc_GeneralSyncMessage> &writer) {
   if (mWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleStopScanSyncV1_9: a sync message already exists");
+    TLOGE("ChreBleStopScanSyncV1_9: a sync message already exists");
     return;
   }
 
@@ -372,7 +385,7 @@ void ChreApiTestService::ChreBleStopScanSyncV1_9(
   chre_rpc_Status status;
   if (!validateInputAndCallChreBleStopScanAsyncV1_9(request, status) ||
       !status.status) {
-    LOGE("ChreBleStopScanSyncV1_9: status: false (error)");
+    TLOGE("ChreBleStopScanSyncV1_9: status: false (error)");
     sendFailureAndFinishCloseWriter(mWriter);
     return;
   }
@@ -384,10 +397,9 @@ void ChreApiTestService::ChreBleReadRssiSync(
     const chre_rpc_ChreBleReadRssiRequest &request,
     ServerWriter<chre_rpc_ChreBleReadRssiEvent> &writer) {
   if (mRssiWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleReadRssiSync: a sync message already exits");
+    TLOGE("ChreBleReadRssiSync: a sync message already exists");
     return;
   }
 
@@ -395,7 +407,7 @@ void ChreApiTestService::ChreBleReadRssiSync(
   chre_rpc_Status status;
   if (!validateInputAndCallChreBleReadRssiAsync(request, status) ||
       !status.status) {
-    LOGE("ChreBleReadRssiSync: status false (error)");
+    TLOGE("ChreBleReadRssiSync: status false (error)");
     sendFailureAndFinishCloseWriter(mRssiWriter);
     return;
   }
@@ -407,10 +419,9 @@ void ChreApiTestService::ChreBleSocketOpenedSync(
     const google_protobuf_Empty &,
     ServerWriter<chre_rpc_ChreBleSocketConnectionEvent> &writer) {
   if (mSocketOpenedWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleSocketOpenedSync: a sync message already exits");
+    TLOGE("ChreBleSocketOpenedSync: a sync message already exists");
     return;
   }
 
@@ -427,10 +438,9 @@ void ChreApiTestService::ChreBleSocketReceiveSync(
     const google_protobuf_Empty &,
     ServerWriter<chre_rpc_ChreBleSocketPacketEvent> &writer) {
   if (mSocketReceiveWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleSocketReceiveSync: a sync message already exits");
+    TLOGE("ChreBleSocketReceiveSync: a sync message already exists");
     return;
   }
   mSocketReceiveWriter = std::move(writer);
@@ -449,16 +459,15 @@ void ChreApiTestService::ChreBleSocketClosedSync(
     const google_protobuf_Empty &,
     ServerWriter<chre_rpc_ChreBleSocketDisconnectionEvent> &writer) {
   if (mSocketClosedWriter.has_value()) {
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
-    LOGE("ChreBleSocketClosedSync: a sync message already exits");
+    TLOGE("ChreBleSocketClosedSync: a sync message already exists");
     return;
   }
 
   mSocketClosedWriter = std::move(writer);
   if (!mSocketTracker.has_value()) {
-    LOGE(
+    TLOGE(
         "ChreBleSocketClosedSync: socket has not been opened or socket closure "
         "has already been checked");
     sendFailureAndFinishCloseWriter(mSocketClosedWriter);
@@ -482,17 +491,15 @@ void ChreApiTestService::GatherEvents(
     const chre_rpc_GatherEventsInput &request,
     ServerWriter<chre_rpc_GeneralEventsMessage> &writer) {
   if (mEventWriter.has_value()) {
-    LOGE("GatherEvents: an event gathering call already exists");
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    TLOGE("GatherEvents: an event gathering call already exists");
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     return;
   }
 
   if (request.eventTypes_count == 0) {
-    LOGE("GatherEvents: request.eventTypes_count == 0");
-    ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-        CHRE_MESSAGE_PERMISSION_NONE);
+    TLOGE("GatherEvents: request.eventTypes_count == 0");
+    mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
     writer.Finish();
     return;
   }
@@ -500,16 +507,15 @@ void ChreApiTestService::GatherEvents(
   for (uint32_t i = 0; i < request.eventTypes_count; ++i) {
     if (request.eventTypes[i] < std::numeric_limits<uint16_t>::min() ||
         request.eventTypes[i] > std::numeric_limits<uint16_t>::max()) {
-      LOGE("GatherEvents: invalid request.eventTypes at index: %" PRIu32, i);
-      ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-          CHRE_MESSAGE_PERMISSION_NONE);
+      TLOGE("GatherEvents: invalid request.eventTypes at index: %" PRIu32, i);
+      mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
       writer.Finish();
       return;
     }
 
     mEventTypes[i] = static_cast<uint16_t>(request.eventTypes[i]);
-    LOGD("GatherEvents: Watching for events with type: %" PRIu16,
-         mEventTypes[i]);
+    TLOGD("GatherEvents: Watching for events with type: %" PRIu16,
+          mEventTypes[i]);
   }
 
   mEventWriter = std::move(writer);
@@ -517,16 +523,16 @@ void ChreApiTestService::GatherEvents(
   mEventTimerHandle = chreTimerSet(
       request.timeoutInNs, &mEventTimerHandle /* cookie */, true /* oneShot */);
   if (mEventTimerHandle == CHRE_TIMER_INVALID) {
-    LOGE("GatherEvents: Cannot set the event timer");
+    TLOGE("GatherEvents: Cannot set the event timer");
     sendFailureAndFinishCloseWriter(mEventWriter);
     mEventTimerHandle = CHRE_TIMER_INVALID;
   } else {
     mEventTypeCount = request.eventTypes_count;
     mEventExpectedCount = request.eventCount;
     mEventSentCount = 0;
-    LOGD("GatherEvents: mEventTypeCount: %" PRIu32
-         " mEventExpectedCount: %" PRIu32,
-         mEventTypeCount, mEventExpectedCount);
+    TLOGD("GatherEvents: mEventTypeCount: %" PRIu32
+          " mEventExpectedCount: %" PRIu32,
+          mEventTypeCount, mEventExpectedCount);
   }
 }
 
@@ -544,8 +550,8 @@ void ChreApiTestService::handleBleAsyncResult(const chreAsyncResult *result) {
     chre_rpc_GeneralSyncMessage generalSyncMessage;
     generalSyncMessage.status = result->success;
     sendFinishAndCloseWriter(mWriter, generalSyncMessage);
-    LOGD("Active BLE sync function: status: %s",
-         generalSyncMessage.status ? "true" : "false");
+    TLOGD("Active BLE sync function: status: %s",
+          generalSyncMessage.status ? "true" : "false");
   }
 }
 
@@ -562,8 +568,8 @@ void ChreApiTestService::handleBleRssiReadEvent(
   rssiEvent.rssi = event->rssi;
   rssiEvent.status = true;
   sendFinishAndCloseWriter(mRssiWriter, rssiEvent);
-  LOGD("CHRE BLE Read RSSI result: connectionHandle= %" PRIu16 ", rssi=%d",
-       event->connectionHandle, event->rssi);
+  TLOGD("CHRE BLE Read RSSI result: connectionHandle= %" PRIu16 ", rssi=%d",
+        event->connectionHandle, event->rssi);
 }
 
 void ChreApiTestService::fillChreWifiScanResult(
@@ -597,12 +603,12 @@ void ChreApiTestService::fillChreWifiScanResult(
 
 chre_rpc_ChreWifiScanEvent &ChreApiTestService::initChreWifiScanEventMessage(
     const chreWifiScanEvent *event) {
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = true;
-  gGeneralEventsMessage.which_data =
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = true;
+  mGeneralEventsMessage.which_data =
       chre_rpc_GeneralEventsMessage_chreWifiScanEvent_tag;
 
-  auto &protoEvent = gGeneralEventsMessage.data.chreWifiScanEvent;
+  auto &protoEvent = mGeneralEventsMessage.data.chreWifiScanEvent;
   protoEvent.totalNumResults = event->resultTotal;
   protoEvent.eventIndex = event->eventIndex;
   protoEvent.version = event->version;
@@ -624,6 +630,8 @@ chre_rpc_ChreWifiScanEvent &ChreApiTestService::initChreWifiScanEventMessage(
 
 bool ChreApiTestService::handleChreWifiScanEvent(
     const chreWifiScanEvent *event) {
+  TLOGI("Handle chreWifiScanEvent result %" PRIu8 "/%" PRIu8,
+        event->resultCount, event->resultTotal);
   uint32_t totalResults = event->resultCount;
   uint32_t resultsRemaining = totalResults;
   uint32_t resultIdx = 0;
@@ -631,7 +639,7 @@ bool ChreApiTestService::handleChreWifiScanEvent(
   if (totalResults == 0) {
     auto &protoEvent = initChreWifiScanEventMessage(event);
     protoEvent.results_count = 0;
-    sendPartialGeneralEventToHost(gGeneralEventsMessage);
+    sendPartialGeneralEventToHost(mGeneralEventsMessage);
   } else {
     while (resultsRemaining > 0) {
       auto &protoEvent = initChreWifiScanEventMessage(event);
@@ -645,7 +653,7 @@ bool ChreApiTestService::handleChreWifiScanEvent(
                                event->results[resultIdx++]);
       }
 
-      sendPartialGeneralEventToHost(gGeneralEventsMessage);
+      sendPartialGeneralEventToHost(mGeneralEventsMessage);
       resultsRemaining -= numResultsToSend;
     }
   }
@@ -656,25 +664,25 @@ bool ChreApiTestService::handleChreWifiScanEvent(
 bool ChreApiTestService::handleChreAudioDataEvent(
     const chreAudioDataEvent *data) {
   // send the metadata
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.data.chreAudioDataMetadata.version = data->version;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.reserved =
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.data.chreAudioDataMetadata.version = data->version;
+  mGeneralEventsMessage.data.chreAudioDataMetadata.reserved =
       0;  // Must be set to 0 always
-  gGeneralEventsMessage.data.chreAudioDataMetadata.handle = data->handle;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.timestamp = data->timestamp;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.sampleRate =
+  mGeneralEventsMessage.data.chreAudioDataMetadata.handle = data->handle;
+  mGeneralEventsMessage.data.chreAudioDataMetadata.timestamp = data->timestamp;
+  mGeneralEventsMessage.data.chreAudioDataMetadata.sampleRate =
       data->sampleRate;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.sampleCount =
+  mGeneralEventsMessage.data.chreAudioDataMetadata.sampleCount =
       data->sampleCount;
-  gGeneralEventsMessage.data.chreAudioDataMetadata.format = data->format;
-  gGeneralEventsMessage.status = true;
-  gGeneralEventsMessage.which_data =
+  mGeneralEventsMessage.data.chreAudioDataMetadata.format = data->format;
+  mGeneralEventsMessage.status = true;
+  mGeneralEventsMessage.which_data =
       chre_rpc_GeneralEventsMessage_chreAudioDataMetadata_tag;
-  sendPartialGeneralEventToHost(gGeneralEventsMessage);
+  sendPartialGeneralEventToHost(mGeneralEventsMessage);
 
   // send the samples
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = false;
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = false;
 
   uint32_t totalSamples = data->sampleCount;
   uint32_t maxSamplesPerMessage =
@@ -688,35 +696,35 @@ bool ChreApiTestService::handleChreAudioDataEvent(
   uint32_t numSamplesToSend = MIN(maxSamplesPerMessage, totalSamples);
   uint32_t sampleIdx = 0;
   for (int id = 0; numSamplesToSend > 0; id++) {
-    gGeneralEventsMessage.data.chreAudioDataSamples.id =
+    mGeneralEventsMessage.data.chreAudioDataSamples.id =
         static_cast<uint32_t>(id);
 
     // assign data
     if (data->format == CHRE_AUDIO_DATA_FORMAT_8_BIT_U_LAW) {
-      gGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
+      mGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
           static_cast<pb_size_t>(numSamplesToSend);
-      std::memcpy(gGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
+      std::memcpy(mGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
                   &data->samplesULaw8[sampleIdx], numSamplesToSend);
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreAudioDataSamples_tag;
     } else if (data->format == CHRE_AUDIO_DATA_FORMAT_16_BIT_SIGNED_PCM) {
       // send double the bytes since each sample is 2B
-      gGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
+      mGeneralEventsMessage.data.chreAudioDataSamples.samples.size =
           static_cast<pb_size_t>(numSamplesToSend * 2);
-      std::memcpy(gGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
+      std::memcpy(mGeneralEventsMessage.data.chreAudioDataSamples.samples.bytes,
                   &data->samplesS16[sampleIdx], numSamplesToSend * 2);
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreAudioDataSamples_tag;
     } else {
-      LOGE("Chre audio data event: format %" PRIu8 " unknown", data->format);
+      TLOGE("Chre audio data event: format %" PRIu8 " unknown", data->format);
       return false;
     }
 
-    sendPartialGeneralEventToHost(gGeneralEventsMessage);
+    sendPartialGeneralEventToHost(mGeneralEventsMessage);
 
     sampleIdx += numSamplesToSend;
     if (samplesRemainingAfterSend > maxSamplesPerMessage) {
@@ -740,8 +748,7 @@ bool ChreApiTestService::sendGeneralEventToHost(
 
 void ChreApiTestService::sendPartialGeneralEventToHost(
     const chre_rpc_GeneralEventsMessage &message) {
-  ChreApiTestManagerSingleton::get()->setPermissionForNextMessage(
-      CHRE_MESSAGE_PERMISSION_NONE);
+  mManager.setPermissionForNextMessage(CHRE_MESSAGE_PERMISSION_NONE);
   pw::Status status = mEventWriter->Write(message);
   CHRE_ASSERT(status.ok());
 }
@@ -753,7 +760,7 @@ bool ChreApiTestService::closePartialGeneralEventToHost() {
     chreTimerCancel(mEventTimerHandle);
     mEventTimerHandle = CHRE_TIMER_INVALID;
     finishAndCloseWriter(mEventWriter);
-    LOGD("GatherEvents: Finish");
+    TLOGD("GatherEvents: Finish");
     return false;
   }
   return true;
@@ -773,48 +780,48 @@ void ChreApiTestService::handleGatheringEvent(uint16_t eventType,
     }
   }
   if (!matchedEvent) {
-    LOGD("GatherEvents: Received event with type: %" PRIu16
-         " that did not match any gathered events",
-         eventType);
+    TLOGD("GatherEvents: Received event with type: %" PRIu16
+          " that did not match any gathered events",
+          eventType);
     return;
   }
 
-  LOGD("Gather events Received matching event with type: %" PRIu16, eventType);
+  TLOGD("Gather events Received matching event with type: %" PRIu16, eventType);
 
   bool messageSent = false;
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = false;
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = false;
   switch (eventType) {
     case CHRE_EVENT_SENSOR_ACCELEROMETER_DATA: {
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreSensorThreeAxisData_tag;
 
       const auto *data =
           static_cast<const struct chreSensorThreeAxisData *>(eventData);
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.baseTimestamp =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.baseTimestamp =
           data->header.baseTimestamp;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.sensorHandle =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.sensorHandle =
           data->header.sensorHandle;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.readingCount =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.readingCount =
           data->header.readingCount;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.accuracy =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.accuracy =
           data->header.accuracy;
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.header.reserved =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.header.reserved =
           data->header.reserved;
 
       uint32_t numReadings =
           MIN(data->header.readingCount, kThreeAxisDataReadingsMaxCount);
-      gGeneralEventsMessage.data.chreSensorThreeAxisData.readings_count =
+      mGeneralEventsMessage.data.chreSensorThreeAxisData.readings_count =
           static_cast<pb_size_t>(numReadings);
       for (uint32_t i = 0; i < numReadings; ++i) {
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i]
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i]
             .timestampDelta = data->readings[i].timestampDelta;
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].x =
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].x =
             data->readings[i].x;
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].y =
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].y =
             data->readings[i].y;
-        gGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].z =
+        mGeneralEventsMessage.data.chreSensorThreeAxisData.readings[i].z =
             data->readings[i].z;
       }
       break;
@@ -822,109 +829,109 @@ void ChreApiTestService::handleGatheringEvent(uint16_t eventType,
     case CHRE_EVENT_SENSOR_SAMPLING_CHANGE: {
       const auto *data =
           static_cast<const struct chreSensorSamplingStatusEvent *>(eventData);
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.sensorHandle =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.sensorHandle =
           data->sensorHandle;
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.interval =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.interval =
           data->status.interval;
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.latency =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.latency =
           data->status.latency;
-      gGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.enabled =
+      mGeneralEventsMessage.data.chreSensorSamplingStatusEvent.status.enabled =
           data->status.enabled;
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreSensorSamplingStatusEvent_tag;
       break;
     }
     case CHRE_EVENT_HOST_ENDPOINT_NOTIFICATION: {
       const auto *data =
           static_cast<const struct chreHostEndpointNotification *>(eventData);
-      gGeneralEventsMessage.data.chreHostEndpointNotification.hostEndpointId =
+      mGeneralEventsMessage.data.chreHostEndpointNotification.hostEndpointId =
           data->hostEndpointId;
-      gGeneralEventsMessage.data.chreHostEndpointNotification.notificationType =
+      mGeneralEventsMessage.data.chreHostEndpointNotification.notificationType =
           data->notificationType;
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreHostEndpointNotification_tag;
       break;
     }
     case CHRE_EVENT_BLE_ADVERTISEMENT: {
       const auto *data =
           static_cast<const struct chreBleAdvertisementEvent *>(eventData);
-      gGeneralEventsMessage.data.chreBleAdvertisementEvent.reserved =
+      mGeneralEventsMessage.data.chreBleAdvertisementEvent.reserved =
           data->reserved;
 
       uint32_t numReports =
           MIN(kChreBleAdvertisementReportMaxCount, data->numReports);
-      gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports_count =
+      mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports_count =
           static_cast<pb_size_t>(numReports);
       for (uint32_t i = 0; i < numReports; ++i) {
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .timestamp = data->reports[i].timestamp;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .eventTypeAndDataStatus = data->reports[i].eventTypeAndDataStatus;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .addressType = data->reports[i].addressType;
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .address.size = CHRE_BLE_ADDRESS_LEN;
         std::memcpy(
-            gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+            mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
                 .address.bytes,
             data->reports[i].address, CHRE_BLE_ADDRESS_LEN);
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .primaryPhy = data->reports[i].primaryPhy;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .secondaryPhy = data->reports[i].secondaryPhy;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .advertisingSid = data->reports[i].advertisingSid;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .txPower = data->reports[i].txPower;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .periodicAdvertisingInterval =
             data->reports[i].periodicAdvertisingInterval;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i].rssi =
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i].rssi =
             data->reports[i].rssi;
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .directAddressType = data->reports[i].directAddressType;
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .directAddress.size = CHRE_BLE_ADDRESS_LEN;
         std::memcpy(
-            gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+            mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
                 .directAddress.bytes,
             data->reports[i].directAddress, CHRE_BLE_ADDRESS_LEN);
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .data.size = data->reports[i].dataLength;
         std::memcpy(
-            gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+            mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
                 .data.bytes,
             data->reports[i].data, data->reports[i].dataLength);
 
-        gGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
+        mGeneralEventsMessage.data.chreBleAdvertisementEvent.reports[i]
             .reserved = data->reports[i].reserved;
       }
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreBleAdvertisementEvent_tag;
       break;
     }
     case CHRE_EVENT_AUDIO_SAMPLING_CHANGE: {
       const auto *data =
           static_cast<const struct chreAudioSourceStatusEvent *>(eventData);
-      gGeneralEventsMessage.data.chreAudioSourceStatusEvent.handle =
+      mGeneralEventsMessage.data.chreAudioSourceStatusEvent.handle =
           data->handle;
-      gGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.enabled =
+      mGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.enabled =
           data->status.enabled;
-      gGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.suspended =
+      mGeneralEventsMessage.data.chreAudioSourceStatusEvent.status.suspended =
           data->status.suspended;
 
-      gGeneralEventsMessage.status = true;
-      gGeneralEventsMessage.which_data =
+      mGeneralEventsMessage.status = true;
+      mGeneralEventsMessage.which_data =
           chre_rpc_GeneralEventsMessage_chreAudioSourceStatusEvent_tag;
       break;
     }
@@ -946,13 +953,13 @@ void ChreApiTestService::handleGatheringEvent(uint16_t eventType,
       break;
     }
     case CHRE_EVENT_MESSAGE_FROM_HOST: {
-      LOGD(
+      TLOGD(
           "GatherEvents: Received CHRE_EVENT_MESSAGE_FROM_HOST, no message "
           "sent");
       break;
     }
     default: {
-      LOGE("GatherEvents: event type: %" PRIu16 " not implemented", eventType);
+      TLOGE("GatherEvents: event type: %" PRIu16 " not implemented", eventType);
     }
   }
 
@@ -961,52 +968,55 @@ void ChreApiTestService::handleGatheringEvent(uint16_t eventType,
     return;
   }
 
-  if (!gGeneralEventsMessage.status) {
-    LOGW("GatherEvents: unable to create message for event with type: %" PRIu16,
-         eventType);
+  if (!mGeneralEventsMessage.status) {
+    TLOGW(
+        "GatherEvents: unable to create message for event with type: %" PRIu16,
+        eventType);
     return;
   }
 
-  sendGeneralEventToHost(gGeneralEventsMessage);
+  sendGeneralEventToHost(mGeneralEventsMessage);
 }
 
 bool ChreApiTestService::handleChreAsyncResult(const chreAsyncResult *event) {
-  std::memset(&gGeneralEventsMessage, 0, sizeof(gGeneralEventsMessage));
-  gGeneralEventsMessage.status = true;
-  gGeneralEventsMessage.which_data =
+  std::memset(&mGeneralEventsMessage, 0, sizeof(mGeneralEventsMessage));
+  mGeneralEventsMessage.status = true;
+  mGeneralEventsMessage.which_data =
       chre_rpc_GeneralEventsMessage_chreAsyncResult_tag;
-  gGeneralEventsMessage.data.chreAsyncResult.requestType = event->requestType;
-  gGeneralEventsMessage.data.chreAsyncResult.success = event->success;
-  gGeneralEventsMessage.data.chreAsyncResult.errorCode = event->errorCode;
-  gGeneralEventsMessage.data.chreAsyncResult.reserved = event->reserved;
-  gGeneralEventsMessage.data.chreAsyncResult.cookie =
+  mGeneralEventsMessage.data.chreAsyncResult.requestType = event->requestType;
+  mGeneralEventsMessage.data.chreAsyncResult.success = event->success;
+  mGeneralEventsMessage.data.chreAsyncResult.errorCode = event->errorCode;
+  mGeneralEventsMessage.data.chreAsyncResult.reserved = event->reserved;
+  mGeneralEventsMessage.data.chreAsyncResult.cookie =
       reinterpret_cast<uintptr_t>(event->cookie);
-  return sendGeneralEventToHost(gGeneralEventsMessage);
+  return sendGeneralEventToHost(mGeneralEventsMessage);
 }
 
 void ChreApiTestService::handleTimerEvent(const void *cookie) {
   if (cookie == &mSyncTimerHandle) {
     if (mWriter.has_value()) {
       sendFailureAndFinishCloseWriter(mWriter);
-      LOGD("Active sync function: status: false (timeout)");
+      TLOGD("Active sync function: status: false (timeout)");
     } else if (mRssiWriter.has_value()) {
       sendFailureAndFinishCloseWriter(mRssiWriter);
-      LOGD("RSSI sync function: status = false (timeout)");
+      TLOGD("RSSI sync function: status = false (timeout)");
     } else if (mSocketOpenedWriter.has_value()) {
       sendFailureAndFinishCloseWriter(mSocketOpenedWriter);
-      LOGD("Socket opened sync function: status = false (timeout)");
+      TLOGD("Socket opened sync function: status = false (timeout)");
     } else if (mSocketReceiveWriter.has_value()) {
       sendFailureAndFinishCloseWriter(mSocketReceiveWriter);
-      LOGD("Socket receive sync function: status = false (timeout)");
+      TLOGD("Socket receive sync function: status = false (timeout)");
     } else if (mSocketClosedWriter.has_value()) {
       sendFailureAndFinishCloseWriter(mSocketClosedWriter);
-      LOGD("Socket closed sync function: status = false (timeout)");
+      TLOGD("Socket closed sync function: status = false (timeout)");
     }
     mSyncTimerHandle = CHRE_TIMER_INVALID;
-  } else if (mEventWriter.has_value() && cookie == &mEventTimerHandle) {
-    finishAndCloseWriter(mEventWriter);
+  } else if (cookie == &mEventTimerHandle) {
+    if (mEventWriter.has_value()) {
+      finishAndCloseWriter(mEventWriter);
+      TLOGD("Timeout for event collection");
+    }
     mEventTimerHandle = CHRE_TIMER_INVALID;
-    LOGD("Timeout for event collection");
   }
 }
 
@@ -1017,7 +1027,7 @@ void ChreApiTestService::startRpcSyncTimer(
   mSyncTimerHandle = chreTimerSet(
       kSyncFunctionTimeout, &mSyncTimerHandle /* cookie */, true /* oneShot */);
   if (mSyncTimerHandle == CHRE_TIMER_INVALID) {
-    LOGE("Cannot set the sync timer for RPC request");
+    TLOGE("Cannot set the sync timer for RPC request");
     sendFailureAndFinishCloseWriter(writer);
   }
 }
@@ -1041,7 +1051,7 @@ void ChreApiTestService::handleBleSocketConnectionEvent(
   mSocketTracker->socketInfo.maxTxPacketLength = data->maxTxPacketLength;
   mSocketTracker->socketInfo.maxRxPacketLength = data->maxRxPacketLength;
 
-  LOGI("Accepting socketId: %" PRIu64, mSocketTracker->socketInfo.socketId);
+  TLOGI("Accepting socketId: %" PRIu64, mSocketTracker->socketInfo.socketId);
   chreBleSocketAccept(mSocketTracker->socketInfo.socketId);
   if (mSocketOpenedWriter.has_value()) {
     chreTimerCancel(mSyncTimerHandle);
@@ -1055,26 +1065,32 @@ void ChreApiTestService::handleBleSocketConnectionEvent(
 void ChreApiTestService::handleBleSocketPacketEvent(
     const chreBleSocketPacketEvent *event) {
   if (!mSocketTracker.has_value()) {
-    LOGE(
+    TLOGE(
         "Received socket packet event for untracked socket with "
         "socketId: %" PRIu64,
         event->socketId);
     return;
   }
   if (event->socketId != mSocketTracker->socketInfo.socketId) {
-    LOGE("Received socket packet for socketId: %" PRIu64
-         ", expecting socketId: %" PRIu64,
-         event->socketId, mSocketTracker->socketInfo.socketId);
+    TLOGE("Received socket packet for socketId: %" PRIu64
+          ", expecting socketId: %" PRIu64,
+          event->socketId, mSocketTracker->socketInfo.socketId);
     return;
   }
-  LOGD("Received socket packet for socketId %" PRIu64, event->socketId);
+  TLOGD("Received socket packet for socketId %" PRIu64, event->socketId);
 
   mSocketReceivePacket = chre_rpc_ChreBleSocketPacketEvent{
       .status = true,
       .packet = chre_rpc_ChreBleSocketPacket{},
   };
   mSocketReceivePacket->packet.socketId = event->socketId;
-  mSocketReceivePacket->packet.data.size = MIN(event->length, 2048);
+  if (event->length > kMaxSocketDataLength) {
+    LOGW("Received BLE socket packet length (%" PRIu16
+         ") exceeds max buffer (%zu), truncating data",
+         event->length, kMaxSocketDataLength);
+  }
+  mSocketReceivePacket->packet.data.size =
+      MIN(event->length, kMaxSocketDataLength);
   std::memcpy(mSocketReceivePacket->packet.data.bytes, event->data,
               mSocketReceivePacket->packet.data.size);
 
@@ -1091,20 +1107,20 @@ void ChreApiTestService::handleBleSocketPacketEvent(
 void ChreApiTestService::handleBleSocketDisconnectionEvent(
     const chreBleSocketDisconnectionEvent *data) {
   if (!mSocketTracker.has_value()) {
-    LOGE(
+    TLOGE(
         "Received socket disconnection event for untracked socket with "
         "socketId: %" PRIu64,
         data->socketId);
     return;
   }
   if (mSocketTracker->socketInfo.socketId != data->socketId) {
-    LOGE("Received socket disconnection event for socketId: %" PRIu64
-         ", expecting socketId: %" PRIu64,
-         data->socketId, mSocketTracker->socketInfo.socketId);
+    TLOGE("Received socket disconnection event for socketId: %" PRIu64
+          ", expecting socketId: %" PRIu64,
+          data->socketId, mSocketTracker->socketInfo.socketId);
     return;
   }
-  LOGD("Received socket disconnection event for socketId: %" PRIu64,
-       data->socketId);
+  TLOGD("Received socket disconnection event for socketId: %" PRIu64,
+        data->socketId);
   mSocketTracker->connected = false;
   if (mSocketClosedWriter.has_value()) {
     chreTimerCancel(mSyncTimerHandle);
@@ -1123,14 +1139,59 @@ bool ChreApiTestManager::start() {
                                       .id = 0x61002d392de8430a,
                                       .version = 0x01000000};
   if (!mServer.registerServices(1, &service)) {
-    LOGE("Error while registering the service");
+    TLOGE("Error while registering the service");
     return false;
   }
 
   return true;
 }
 
+void ChreApiTestService::end() {
+  if (mEventTimerHandle != CHRE_TIMER_INVALID) {
+    chreTimerCancel(mEventTimerHandle);
+    mEventTimerHandle = CHRE_TIMER_INVALID;
+  }
+
+  if (mSyncTimerHandle != CHRE_TIMER_INVALID) {
+    chreTimerCancel(mSyncTimerHandle);
+    mSyncTimerHandle = CHRE_TIMER_INVALID;
+  }
+
+  if (mEventWriter.has_value()) {
+    finishAndCloseWriter(mEventWriter);
+  }
+
+  if (mWriter.has_value()) {
+    finishAndCloseWriter(mWriter);
+  }
+
+  if (mRssiWriter.has_value()) {
+    finishAndCloseWriter(mRssiWriter);
+  }
+
+  if (mSocketOpenedWriter.has_value()) {
+    finishAndCloseWriter(mSocketOpenedWriter);
+  }
+
+  if (mSocketReceiveWriter.has_value()) {
+    finishAndCloseWriter(mSocketReceiveWriter);
+  }
+
+  if (mSocketClosedWriter.has_value()) {
+    finishAndCloseWriter(mSocketClosedWriter);
+  }
+
+  mSocketTracker.reset();
+  mSocketSendPacket.reset();
+  mSocketReceivePacket.reset();
+  mReceivedSocketDisconnect = false;
+  mEventTypeCount = 0;
+  mEventExpectedCount = 0;
+  mEventSentCount = 0;
+}
+
 void ChreApiTestManager::end() {
+  mChreApiTestService.end();
   mServer.close();
 }
 
@@ -1138,7 +1199,7 @@ void ChreApiTestManager::handleEvent(uint32_t senderInstanceId,
                                      uint16_t eventType,
                                      const void *eventData) {
   if (!mServer.handleEvent(senderInstanceId, eventType, eventData)) {
-    LOGE("An RPC error occurred");
+    TLOGE("An RPC error occurred");
   }
 
   mChreApiTestService.handleGatheringEvent(eventType, eventData);

@@ -44,6 +44,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class ContextHubFrameworkPermissionsTestExecutor extends ContextHubClientCallback {
     private static final String TAG = "ContextHubFrameworkPermissionsTestExecutor";
 
+    private static final long PING_TEST_NANOAPP_ID = 0x476f6f6754000007L;
+
     private final Instrumentation mInstrumentation = InstrumentationRegistry.getInstrumentation();
 
     private final NanoAppBinary mNanoAppBinary;
@@ -66,12 +68,29 @@ public class ContextHubFrameworkPermissionsTestExecutor extends ContextHubClient
 
     private LinkedBlockingDeque<Integer> mAuthorizationUpdateQueue = new LinkedBlockingDeque<>();
 
+    private final boolean mIsStatic;
+
     public ContextHubFrameworkPermissionsTestExecutor(
             ContextHubManager manager, ContextHubInfo info, NanoAppBinary binary) {
         mContextHubManager = manager;
         mContextHubInfo = info;
         mNanoAppBinary = binary;
         mNanoAppId = mNanoAppBinary.getNanoAppId();
+        mIsStatic = false;
+        mContext = mInstrumentation.getTargetContext();
+        mPackageName = mContext.getPackageName();
+
+        mContextHubClient = mContextHubManager.createClient(mContextHubInfo, this);
+        assertThat(mContextHubClient).isNotNull();
+    }
+
+    public ContextHubFrameworkPermissionsTestExecutor(
+            ContextHubManager manager, ContextHubInfo info) {
+        mContextHubManager = manager;
+        mContextHubInfo = info;
+        mNanoAppBinary = null;
+        mNanoAppId = PING_TEST_NANOAPP_ID;
+        mIsStatic = true;
         mContext = mInstrumentation.getTargetContext();
         mPackageName = mContext.getPackageName();
 
@@ -106,7 +125,13 @@ public class ContextHubFrameworkPermissionsTestExecutor extends ContextHubClient
      * Should be invoked before run() is invoked to set up the test, e.g. in a @Before method.
      */
     public void init() {
-        ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        if (!mIsStatic) {
+            ChreTestUtil.loadNanoAppAssertSuccess(
+                        mContextHubManager, mContextHubInfo, mNanoAppBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(
+                        mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
     }
 
     /**
@@ -176,7 +201,9 @@ public class ContextHubFrameworkPermissionsTestExecutor extends ContextHubClient
      * Cleans up the test, should be invoked in e.g. @After method.
      */
     public void deinit() {
-        ChreTestUtil.unloadNanoApp(mContextHubManager, mContextHubInfo, mNanoAppId);
+        if (!mIsStatic) {
+            ChreTestUtil.unloadNanoApp(mContextHubManager, mContextHubInfo, mNanoAppId);
+        }
         mContextHubClient.close();
     }
 }

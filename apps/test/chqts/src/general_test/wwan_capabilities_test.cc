@@ -40,6 +40,10 @@ void WwanCapabilitiesTest::setUp(uint32_t messageSize,
       allCapabilities |= CHRE_WWAN_GET_CELL_NEIGHBOR_INFO;
     }
 
+    if (mApiVersion >= CHRE_API_VERSION_1_12) {
+      allCapabilities |= CHRE_WWAN_GET_NR_TIMING_ADVANCE;
+    }
+
     // Call the new API
     uint32_t capabilities = chreWwanGetCapabilities();
 

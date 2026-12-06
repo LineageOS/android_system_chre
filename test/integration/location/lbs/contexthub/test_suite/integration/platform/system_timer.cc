@@ -25,23 +25,21 @@
 
 namespace chre {
 
-SystemTimer::SystemTimer() {}
+SystemTimer::SystemTimer() = default;
 
-SystemTimer::~SystemTimer() {}
+SystemTimer::~SystemTimer() = default;
 
 bool SystemTimer::init() {
   mTimerId = this;
   return true;
 }
 
-void CallCallback(SystemTimerCallback *callback, void *data) {
-  callback(data);
-}
+void CallCallback(SystemTimerCallback* callback, void* data) { callback(data); }
 
-bool SystemTimer::set(SystemTimerCallback *callback, void *data,
+bool SystemTimer::set(SystemTimerCallback* callback, void* data,
                       Nanoseconds delay) {
   auto sim = lbs::contexthub::testing::Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
 
   sim->all_timer_trigger_data_[mTimerId] =
       lbs::contexthub::testing::TimerTriggerData{

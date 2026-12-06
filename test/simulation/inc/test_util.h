@@ -30,6 +30,7 @@
 #include "chre/core/nanoapp.h"
 #include "chre/nanoapp.h"
 #include "chre/util/unique_ptr.h"
+#include "chre_api/chre/version.h"
 #include "test_event.h"
 #include "test_event_queue.h"
 
@@ -58,6 +59,7 @@ struct TestNanoappInfo {
   uint32_t version = 0;
   uint32_t perms = NanoappPermissions::CHRE_PERMS_NONE;
   int8_t requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL;
+  uint32_t targetApiVersion = CHRE_API_VERSION;
 };
 
 /**
@@ -110,6 +112,10 @@ class TestNanoapp {
 
   int8_t requestedThreadPriority() const {
     return mTestNanoappInfo.requestedThreadPriority;
+  }
+
+  uint32_t targetApiVersion() const {
+    return mTestNanoappInfo.targetApiVersion;
   }
 
   //! Call this function to trigger the wait condition and release the
@@ -169,7 +175,8 @@ UniquePtr<Nanoapp> createStaticNanoapp(
     decltype(nanoappStart) *startFunc,
     decltype(nanoappHandleEvent) *handleEventFunc,
     decltype(nanoappEnd) *endFunc,
-    int8_t requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+    int8_t requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL,
+    uint32_t targetApiVersion = CHRE_API_VERSION);
 
 /**
  * @return the statically loaded nanoapp based on the arguments, additionally
@@ -182,7 +189,8 @@ UniquePtr<Nanoapp> createStaticNanoapp(
     uint32_t appVersion, uint32_t appPerms, decltype(nanoappStart) *startFunc,
     decltype(nanoappHandleEvent) *handleEventFunc,
     decltype(nanoappEnd) *endFunc,
-    int8_t requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+    int8_t requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL,
+    uint32_t targetApiVersion = CHRE_API_VERSION);
 
 /**
  * Deletes memory allocated by createStaticNanoapp.
@@ -211,7 +219,8 @@ void loadNanoapp(
     decltype(nanoappStart) *startFunc,
     decltype(nanoappHandleEvent) *handleEventFunc,
     decltype(nanoappEnd) *endFunc, EventLoop *eventLoop,
-    int8_t requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL);
+    int8_t requestedThreadPriority = NANOAPP_REQUESTED_THREAD_PRIORITY_NORMAL,
+    uint32_t targetApiVersion = CHRE_API_VERSION);
 
 /**
  * Create a static nanoapp and load it in CHRE.

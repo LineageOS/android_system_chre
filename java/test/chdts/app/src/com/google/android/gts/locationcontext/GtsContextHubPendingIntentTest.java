@@ -18,6 +18,7 @@ package com.google.android.gts.locationcontext;
 import static androidx.test.platform.app.InstrumentationRegistry.getInstrumentation;
 
 import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import android.app.PendingIntent;
 import android.content.ComponentName;
@@ -35,10 +36,10 @@ import android.util.Log;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.google.android.chre.test.chqts.ContextHubPendingIntentTestExecutor;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 import com.google.android.utils.chre.ContextHubServiceTestHelper;
 
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Ignore;
 import org.junit.Rule;
@@ -57,29 +58,44 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
     public static final String ACTION = ContextHubPendingIntentTestExecutor.ACTION;
 
     private final Context mContext = getInstrumentation().getTargetContext();
-    private final ContextHubPendingIntentTestExecutor mExecutor;
-    private final long mNanoAppId;
-    private final NanoAppBinary mNanoAppBinary;
-    private final ContextHubServiceTestHelper mTestHelper;
+    private ContextHubPendingIntentTestExecutor mExecutor;
+    private long mNanoAppId;
+    private NanoAppBinary mNanoAppBinary;
+    private ContextHubServiceTestHelper mTestHelper;
+    private boolean mIsStatic;
+    private static final long WHO_AM_I_NANOAPP_ID = 0x476f6f6754fffffaL;
+    private static final long DO_NOTHING_NANOAPP_ID = 0x476f6f6754fffffdL;
 
-    public GtsContextHubPendingIntentTest() {
-        ContextHubInfo contextHubInfo = getContextHubInfo();
-        mNanoAppBinary = createNanoAppBinary(contextHubInfo, "who_am_i.napp");
-        mNanoAppId = mNanoAppBinary.getNanoAppId();
-        mExecutor = new ContextHubPendingIntentTestExecutor(getContextHubManager(), contextHubInfo,
-                mNanoAppBinary);
-        mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, getContextHubManager());
-    }
 
     @Before
     public void setUp() throws InterruptedException, TimeoutException {
+        mIsStatic = ContextHubHostTestUtil.isStaticNanoappsMode();
+        ContextHubInfo contextHubInfo = getContextHubInfo();
+        mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, getContextHubManager());
+
+        if (mIsStatic) {
+            mNanoAppId = WHO_AM_I_NANOAPP_ID;
+            mNanoAppBinary = null;
+            mExecutor = new ContextHubPendingIntentTestExecutor(
+                    getContextHubManager(), contextHubInfo, mNanoAppId);
+        } else {
+            mNanoAppBinary = createNanoAppBinary(contextHubInfo, "who_am_i.napp");
+            mNanoAppId = mNanoAppBinary.getNanoAppId();
+            mExecutor = new ContextHubPendingIntentTestExecutor(
+                    getContextHubManager(), contextHubInfo, mNanoAppBinary);
+        }
         mExecutor.init();
     }
 
     @Test
     public void basicPendingIntentTest() {
-        long dummyNanoAppId = createNanoAppBinary(getContextHubInfo(),
-                "do_nothing.napp").getNanoAppId();
+        long dummyNanoAppId;
+        if (mIsStatic) {
+            dummyNanoAppId = DO_NOTHING_NANOAPP_ID;
+        } else {
+            dummyNanoAppId = createNanoAppBinary(getContextHubInfo(),
+                    "do_nothing.napp").getNanoAppId();
+        }
         mExecutor.basicPendingIntentTest(dummyNanoAppId);
     }
 
@@ -98,7 +114,9 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
     // TODO(b/294222151): Remove this test from GTS in favor of PTS
     @Ignore
     public void pendingIntentServiceTest() throws InterruptedException {
-        mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        if (!mIsStatic) {
+            mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        }
 
         Intent intent = new Intent(GtsContextHubPendingIntentTest.ACTION)
                 .setPackage(mContext.getPackageName());
@@ -126,15 +144,23 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
         Log.d("ContextHubPendingIntentTest", "My host endpoint ID is " + hostEndpointId);
 
         ContextHubClient mContextHubClient = mExecutor.createClient(mNanoAppId);
-        Assert.assertNotNull("Failed to regenerate PendingIntent client", mContextHubClient);
-        Assert.assertEquals(mExecutor.getIdFromNanoApp(), hostEndpointId);
+        assertWithMessage("Failed to regenerate PendingIntent client")
+                .that(mContextHubClient)
+                .isNotNull();
+        assertWithMessage("Endpoint ID mismatch")
+                .that(hostEndpointId)
+                .isEqualTo(mExecutor.getIdFromNanoApp());
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            Assert.assertEquals(mContextHubClient.getId(), hostEndpointId);
+            assertWithMessage("Client ID mismatch")
+                    .that(hostEndpointId)
+                    .isEqualTo(mContextHubClient.getId());
         }
         mContextHubClient.close();
 
         mContextHubClient = null;
-        mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        if (!mIsStatic) {
+            mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        }
     }
 
     @After
@@ -173,7 +199,7 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
             try {
                 service.registerCallback(mCallback);
             } catch (RemoteException e) {
-                Assert.fail("Failed to register assert callback");
+                assertWithMessage("Failed to register assert callback").fail();
             }
         }
 
@@ -188,11 +214,11 @@ public class GtsContextHubPendingIntentTest extends GtsContextHubTestBase {
         private void waitForComplete() throws InterruptedException {
             boolean done = mDoneLatch.await(TIMEOUT_SECONDS, TimeUnit.SECONDS);
             if (!done) {
-                Assert.fail("Timed out while waiting for service to finish");
+                assertWithMessage("Timed out while waiting for service to finish").fail();
             }
 
             if (mAssertString != null) {
-                Assert.fail(mAssertString);
+                assertWithMessage(mAssertString).fail();
             }
         }
     }

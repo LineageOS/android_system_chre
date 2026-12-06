@@ -15,12 +15,15 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import androidx.test.runner.AndroidJUnit4;
 
 import com.google.android.chre.test.chqts.ContextHubTestConstants.MessageType;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
-import org.junit.Assert;
+import org.junit.Assume;
 import org.junit.Rule;
 import org.junit.runner.RunWith;
 
@@ -58,6 +61,14 @@ public class GtsContextHubNanoAppInfoEventsNanoAppTest
 
     private ExecutorService mExecutorService = Executors.newCachedThreadPool();
 
+    // TODO(b/501152383) It's not possible to convert GtsContextHubNanoAppInfoEventsNanoAppTest
+    // to work in static mode the way it's written. We may consider modifing the test
+    // so it not only works in dynamic mode but also in static mode.
+    public GtsContextHubNanoAppInfoEventsNanoAppTest() {
+        Assume.assumeFalse("Skipping concurrent NanoAppInfoEvents test in static mode",
+                ContextHubHostTestUtil.isStaticNanoappsMode());
+    }
+
     private class MessageHandler implements Runnable {
         private TestNames mTestName;
         private MessageType mType;
@@ -93,11 +104,12 @@ public class GtsContextHubNanoAppInfoEventsNanoAppTest
                     buffer.getLong();
                     performerInstanceId = buffer.getInt();
                 } catch (BufferUnderflowException ex) {
-                    Assert.fail("Not enough data provided in CONTINUE message");
+                    assertWithMessage("Not enough data provided in CONTINUE message").fail();
                 }
 
-                Assert.assertFalse("Too much data provided in CONTINUE message",
-                        buffer.hasRemaining());
+                assertWithMessage("Too much data provided in CONTINUE message")
+                        .that(buffer.hasRemaining())
+                        .isFalse();
 
                 buffer = ByteBuffer.allocate(4)
                         .order(ByteOrder.LITTLE_ENDIAN)

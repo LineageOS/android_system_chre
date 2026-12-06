@@ -76,6 +76,17 @@ class BlockingQueueCore : public QueueStorageType {
   ElementType pop();
 
   /**
+   * Retrieves an element from the queue. If the queue is empty, this thread
+   * will block until an element is pushed.
+   *
+   * @param onPopped Callback invoked atomically while the queue lock is still
+   *                 held after an element is popped.
+   * @return The element that was at the front of the queue.
+   */
+  template <typename Callback>
+  ElementType pop(Callback onPopped);
+
+  /**
    * Removes an element from the array queue given an index. It returns false if
    * the index is out of bounds of the underlying array queue.
    *
@@ -83,6 +94,19 @@ class BlockingQueueCore : public QueueStorageType {
    * @return true if the indexed element has been removed successfully.
    */
   bool remove(size_t index);
+
+  /**
+   * Removes elements that satisfy matchFunc and returns them.
+   *
+   * @param matchFunc  Function used to decide if an item should be removed.
+   *                   Should return true if this item needs to be removed.
+   * @param data       The data to be passed to the matchFunc.
+   * @return           The removed elements.
+   */
+  bool removeMatched(bool (*matchFunc)(const ElementType &element, void *data),
+                     void *data,
+                     DynamicVector<ElementType> *outElements = nullptr,
+                     size_t *outMatchedCount = nullptr);
 
   /**
    * Obtains an element of the array queue given an index. It is illegal to

@@ -49,7 +49,7 @@ ChreState chreCurrentState = EXYNOS_CHRE_INIT;
 bool ExynosChreConnection::init() {
   // Make sure the payload size is large enough for nanoapp binary fragment
   static_assert(kMaxSendingPayloadBytes > CHRE_HOST_DEFAULT_FRAGMENT_SIZE &&
-                kMaxSendingPayloadBytes - CHRE_HOST_DEFAULT_FRAGMENT_SIZE >
+                kMaxSendingPayloadBytes - CHRE_HOST_DEFAULT_FRAGMENT_SIZE >=
                     kMaxPayloadOverheadBytes);
   mChreFileDescriptor =
       TEMP_FAILURE_RETRY(open(kChreFileDescriptorPath, O_RDWR));
@@ -176,40 +176,41 @@ void ExynosChreConnection::handleMessageFromChre(
   } else {
     LOGV("Wakelock is acquired before handling a message");
   }
-  HalClientId hostClientId;
+  HalClientId hostClientId = chre::kHostClientIdUnspecified;
   fbs::ChreMessage messageType = fbs::ChreMessage::NONE;
-  if (!HostProtocolHost::extractHostClientIdAndType(
-          messageBuffer, messageLen, &hostClientId, &messageType)) {
-    LOGW("Failed to extract host client ID from message - sending broadcast");
-    hostClientId = chre::kHostClientIdUnspecified;
-  }
-  LOGV("Received a message (type: %hhu, len: %zu) from CHRE for client %d",
-       messageType, messageLen, hostClientId);
+  bool success = HostProtocolHost::extractHostClientIdAndType(
+      messageBuffer, messageLen, &hostClientId, &messageType);
+  if (!success) {
+    LOGE("Failed to extract host client ID from message - dropping message");
+  } else {
+    LOGV("Received a message (type: %hhu, len: %zu) from CHRE for client %d",
+         messageType, messageLen, hostClientId);
 
-  switch (messageType) {
-    case fbs::ChreMessage::LowPowerMicAccessRequest: {
-      chreConnection->mLpmaHandler.enable(/* enabled= */ true);
-      break;
-    }
-    case fbs::ChreMessage::LowPowerMicAccessRelease: {
-      chreConnection->mLpmaHandler.enable(/* enabled= */ false);
-      break;
-    }
-    case fbs::ChreMessage::PulseResponse: {
-      chreConnection->notifyChreBackOnline();
-      break;
-    }
-    case fbs::ChreMessage::MetricLog:
-    case fbs::ChreMessage::NanConfigurationRequest:
-    case fbs::ChreMessage::TimeSyncRequest:
-    case fbs::ChreMessage::LogMessage: {
-      LOGE("Unsupported message type %hhu received from CHRE", messageType);
-      break;
-    }
-    default: {
-      chreConnection->mCallback->handleMessageFromChre(messageBuffer,
-                                                       messageLen);
-      break;
+    switch (messageType) {
+      case fbs::ChreMessage::LowPowerMicAccessRequest: {
+        chreConnection->mLpmaHandler.enable(/* enabled= */ true);
+        break;
+      }
+      case fbs::ChreMessage::LowPowerMicAccessRelease: {
+        chreConnection->mLpmaHandler.enable(/* enabled= */ false);
+        break;
+      }
+      case fbs::ChreMessage::PulseResponse: {
+        chreConnection->notifyChreBackOnline();
+        break;
+      }
+      case fbs::ChreMessage::MetricLog:
+      case fbs::ChreMessage::NanConfigurationRequest:
+      case fbs::ChreMessage::TimeSyncRequest:
+      case fbs::ChreMessage::LogMessage: {
+        LOGE("Unsupported message type %hhu received from CHRE", messageType);
+        break;
+      }
+      default: {
+        chreConnection->mCallback->handleMessageFromChre(messageBuffer,
+                                                         messageLen);
+        break;
+      }
     }
   }
   if (isWakelockAcquired) {

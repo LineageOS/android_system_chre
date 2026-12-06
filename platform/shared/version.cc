@@ -27,7 +27,7 @@ namespace chre {
 //! removed before hashing to check whether there has been a change in the
 //! compiled binary.
 extern "C" DLL_EXPORT const char _chreVersionString[]
-    __attribute__((section(".unstable_id"))) __attribute__((aligned(8))) =
+    CHRE_SECTION_UNSTABLE_ID __attribute__((aligned(8))) =
         CHRE_VERSION_STRING;
 
 const char *getChreVersionString() {

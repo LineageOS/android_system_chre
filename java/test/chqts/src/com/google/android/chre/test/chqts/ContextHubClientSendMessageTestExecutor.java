@@ -62,6 +62,9 @@ public class ContextHubClientSendMessageTestExecutor {
     private final NanoAppBinary mNanoAppBinary;
     private final ContextHubInfo mContextHubInfo;
     private final ContextHubServiceTestHelper mTestHelper;
+    private final boolean mIsStatic;
+    private final long mNanoAppId;
+    private static final long ECHO_MESSAGE_NANOAPP_ID = 0x476f6f6754fffffbL;
 
     public ContextHubClientSendMessageTestExecutor(
             ContextHubManager contextHubManager,
@@ -70,15 +73,33 @@ public class ContextHubClientSendMessageTestExecutor {
         mNanoAppBinary = nanoAppBinary;
         mContextHubInfo = contextHubInfo;
         mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, contextHubManager);
+        mIsStatic = false;
+        mNanoAppId = mNanoAppBinary.getNanoAppId();
+    }
+
+    public ContextHubClientSendMessageTestExecutor(
+            ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo) {
+        mNanoAppBinary = null;
+        mContextHubInfo = contextHubInfo;
+        mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, contextHubManager);
+        mIsStatic = true;
+        mNanoAppId = ECHO_MESSAGE_NANOAPP_ID; // Use the hardcoded ID
     }
 
     public void init() throws InterruptedException, TimeoutException {
         mTestHelper.init();
-        mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        if (!mIsStatic) {
+            mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        } else {
+            mTestHelper.assertNanoAppsLoaded(ImmutableList.of(mNanoAppId));
+        }
     }
 
     public void deinit() {
-        mTestHelper.unloadNanoAppAssertSuccess(mNanoAppBinary.getNanoAppId());
+        if (!mIsStatic) {
+            mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        }
         mTestHelper.deinit();
     }
 
@@ -97,7 +118,7 @@ public class ContextHubClientSendMessageTestExecutor {
         mRandom.nextBytes(payload);
         Log.d(TAG, "Created a nanoapp message: " + Base64.getEncoder().encodeToString(payload));
         return NanoAppMessage.createMessageToNanoApp(
-                mNanoAppBinary.getNanoAppId(), MESSAGE_TYPE, payload);
+                mNanoAppId, MESSAGE_TYPE, payload);
     }
 
     /** Generates a list of {@link NanoAppMessage} with randomized message bodies. */
@@ -125,7 +146,7 @@ public class ContextHubClientSendMessageTestExecutor {
                     @Override
                     public void onMessageFromNanoApp(
                             ContextHubClient client, NanoAppMessage message) {
-                        if (message.getNanoAppId() == mNanoAppBinary.getNanoAppId()) {
+                        if (message.getNanoAppId() == mNanoAppId) {
                             validator.assertMessageReceivedIsExpected(message);
                         }
                     }

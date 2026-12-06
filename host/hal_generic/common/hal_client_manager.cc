@@ -124,7 +124,7 @@ bool HalClientManager::updateNextClientId() {
       return true;
     }
   }
-  LOGE("Unable to find the next available client id");
+  LOGE("Unable to find the next available client ID");
   mNextClientId = ::chre::kHostClientIdUnspecified;
   return false;
 }
@@ -150,7 +150,7 @@ HalClientId HalClientManager::getClientId(pid_t pid) {
   const std::lock_guard<std::mutex> lock(mLock);
   const Client *client = getClientByProcessId(pid);
   if (client == nullptr) {
-    LOGE("Failed to find the client id for pid %d", pid);
+    LOGE("Failed to find the client ID for pid %d", pid);
     return ::chre::kHostClientIdUnspecified;
   }
   return client->clientId;
@@ -161,7 +161,7 @@ std::shared_ptr<IContextHubCallback> HalClientManager::getCallback(
   const std::lock_guard<std::mutex> lock(mLock);
   const Client *client = getClientByClientId(clientId);
   if (client == nullptr) {
-    LOGE("Failed to find the callback for the client id %" PRIu16, clientId);
+    LOGE("Failed to find the callback for the client ID %" PRIu16, clientId);
     return nullptr;
   }
   return client->callback;
@@ -355,16 +355,16 @@ bool HalClientManager::registerEndpointId(pid_t pid,
     return false;
   }
   if (!isValidEndpointId(client, endpointId)) {
-    LOGE("Endpoint id %" PRIu16 " from process %d is out of range.", endpointId,
+    LOGE("Endpoint ID %" PRIu16 " from process %d is out of range.", endpointId,
          pid);
     return false;
   }
   if (client->endpointIds.find(endpointId) != client->endpointIds.end()) {
-    LOGW("Client %" PRIu16 "'s endpoint id %" PRIu16 " is already registered",
+    LOGW("Client %" PRIu16 "'s endpoint ID %" PRIu16 " is already registered",
          endpointId, client->clientId);
   } else {
     client->endpointIds.insert(endpointId);
-    LOGI("Client %" PRIu16 " registers endpoint id %" PRIu16, client->clientId,
+    LOGI("Client %" PRIu16 " registers endpoint ID %" PRIu16, client->clientId,
          endpointId);
   }
   return true;
@@ -382,7 +382,7 @@ bool HalClientManager::removeEndpointId(pid_t pid,
     return false;
   }
   if (!isValidEndpointId(client, endpointId)) {
-    LOGE("Endpoint id %" PRIu16 " from process %d is out of range.", endpointId,
+    LOGE("Endpoint ID %" PRIu16 " from process %d is out of range.", endpointId,
          pid);
     return false;
   }
@@ -391,7 +391,7 @@ bool HalClientManager::removeEndpointId(pid_t pid,
     return false;
   }
   client->endpointIds.erase(endpointId);
-  LOGI("Endpoint id %" PRIu16 " is removed from client %" PRIu16, endpointId,
+  LOGI("Endpoint ID %" PRIu16 " is removed from client %" PRIu16, endpointId,
        client->clientId);
   return true;
 }
@@ -411,7 +411,7 @@ std::shared_ptr<IContextHubCallback> HalClientManager::getCallbackForEndpoint(
   HostEndpointId originalEndpointId =
       convertToOriginalEndpointId(mutatedEndpointId);
   if (client == nullptr) {
-    LOGE("Unknown endpoint id %" PRIu16 ". Please register the callback first.",
+    LOGE("Unknown endpoint ID %" PRIu16 ". Please register the callback first.",
          originalEndpointId);
     return nullptr;
   }
@@ -487,9 +487,8 @@ HalClientManager::HalClientManager(
   // Parses the file to construct a mapping from process names to client ids.
   Json::Value mappings;
   if (!getClientMappingsFromFile(mClientMappingFilePath, mappings)) {
-    // TODO(b/247124878): When the device was firstly booted up the file doesn't
-    //   exist which is expected. Consider to create a default file to avoid
-    //   confusions.
+    // The client ID mapping file does not exist on the first boot, which is
+    // expected. See b/247124878 for context.
     LOGW("Unable to find and read %s.", mClientMappingFilePath.c_str());
   } else {
     for (Json::ArrayIndex i = 0; i < mappings.size(); i++) {

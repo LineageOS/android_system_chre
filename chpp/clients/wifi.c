@@ -519,12 +519,12 @@ static void chppWifiGetCapabilitiesResult(
     CHPP_LOGD("chppWifiGetCapabilitiesResult received capabilities=0x%" PRIx32,
               result->capabilities);
 
-    CHPP_ASSERT((result->capabilities & CHPP_WIFI_DEFAULT_CAPABILITIES) ==
-                CHPP_WIFI_DEFAULT_CAPABILITIES);
     if (result->capabilities != CHPP_WIFI_DEFAULT_CAPABILITIES) {
       CHPP_LOGE("WiFi capabilities 0x%" PRIx32 " != 0x%" PRIx32,
                 result->capabilities, CHPP_WIFI_DEFAULT_CAPABILITIES);
     }
+    CHPP_ASSERT((result->capabilities & CHPP_WIFI_DEFAULT_CAPABILITIES) ==
+                CHPP_WIFI_DEFAULT_CAPABILITIES);
 
     clientContext->capabilitiesValid = true;
     clientContext->capabilities = result->capabilities;
@@ -764,15 +764,17 @@ static void chppWifiScanEventNotification(
     }
 
     if (!(clientContext->capabilities & CHRE_WIFI_CAPABILITIES_VENUE_INFO)) {
-      for (size_t i = 0; i < chre->resultCount; i++) {
-        if (chre->results[i].venueInfo != 0) {
+      if (chre->results != NULL) {
+        for (size_t i = 0; i < chre->resultCount; i++) {
+          if (chre->results[i].venueInfo != 0) {
 // Remove const qualification to allow for venueInfo to be set to 0.
 // This is safe because the buffer was not const as it was provided to
 // this function, and it has yet to be distributed to clients.
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wcast-qual"
-          ((struct chreWifiScanResult *)chre->results)[i].venueInfo = 0;
+            ((struct chreWifiScanResult *)chre->results)[i].venueInfo = 0;
 #pragma GCC diagnostic pop
+          }
         }
       }
     }
@@ -806,32 +808,6 @@ static void chppWifiRangingEventNotification(
   buf += sizeof(struct ChppAppHeader);
   len -= sizeof(struct ChppAppHeader);
 
-  // Timestamp correction prior to conversion to avoid const casting issues.
-#ifdef CHPP_CLIENT_ENABLED_TIMESYNC
-  struct ChppWifiRangingEvent *event = (struct ChppWifiRangingEvent *)buf;
-
-  for (size_t i = 0; i < event->resultCount; i++) {
-    struct ChppWifiRangingResult *results =
-        (struct ChppWifiRangingResult *)&buf[event->results.offset];
-
-    uint64_t correctedTime =
-        results[i].timestamp -
-        (uint64_t)chppTimesyncGetOffset(gWifiClientContext.client.appContext,
-                                        CHPP_WIFI_MAX_TIMESYNC_AGE_NS);
-    uint64_t currentTime = chppGetCurrentTimeNs();
-    if (correctedTime > currentTime) {
-      CHPP_LOGW("WiFi ranging time overcorrected %" PRIu64 " current %" PRIu64,
-                correctedTime / CHPP_NSEC_PER_MSEC,
-                currentTime / CHPP_NSEC_PER_MSEC);
-      correctedTime = currentTime;
-    }
-    CHPP_LOGD("WiFi ranging result time corrected from %" PRIu64 "to %" PRIu64,
-              results[i].timestamp / CHPP_NSEC_PER_MSEC,
-              correctedTime / CHPP_NSEC_PER_MSEC);
-    results[i].timestamp = correctedTime;
-  }
-#endif
-
   struct chreWifiRangingEvent *chre =
       chppWifiRangingEventToChre((struct ChppWifiRangingEvent *)buf, len);
 
@@ -839,6 +815,31 @@ static void chppWifiRangingEventNotification(
   if (chre == NULL) {
     error = CHRE_ERROR;
     CHPP_LOGE("Ranging event conversion failed len=%" PRIuSIZE, len);
+  } else {
+#ifdef CHPP_CLIENT_ENABLED_TIMESYNC
+    int64_t offset = chppTimesyncGetOffset(gWifiClientContext.client.appContext,
+                                           CHPP_WIFI_MAX_TIMESYNC_AGE_NS);
+    uint64_t now = chppGetCurrentTimeNs();
+    if (chre->results != NULL) {
+      for (size_t i = 0; i < chre->resultCount; i++) {
+        // chre->results was bounds-validated and freshly allocated by
+        // chppWifiRangingEventToChre(); cast away const as in scan path.
+        struct chreWifiRangingResult *r =
+            CHPP_CONST_CAST_POINTER(&chre->results[i]);
+        uint64_t corrected = r->timestamp - (uint64_t)offset;
+        if (corrected > now) {
+          CHPP_LOGW("WiFi ranging time overcorrected %" PRIu64
+                    " current %" PRIu64,
+                    corrected / CHPP_NSEC_PER_MSEC, now / CHPP_NSEC_PER_MSEC);
+          corrected = now;
+        }
+        CHPP_LOGD(
+            "WiFi ranging result time corrected from %" PRIu64 "to %" PRIu64,
+            r->timestamp / CHPP_NSEC_PER_MSEC, corrected / CHPP_NSEC_PER_MSEC);
+        r->timestamp = corrected;
+      }
+    }
+#endif
   }
 
   const struct chrePalWifiCallbacks *callbacks = getPalCallbacks();

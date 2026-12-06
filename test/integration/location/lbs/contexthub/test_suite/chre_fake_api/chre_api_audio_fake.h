@@ -36,11 +36,11 @@ class ChreApiAudioFunctions {
 
   // These APIs are defined at
   // chre_api/include/chre_api/chre/audio.h
-  virtual bool GetSource(uint32_t handle, AudioSource *audioSource);
+  virtual bool GetSource(uint32_t handle, AudioSource* audioSource);
   virtual bool ConfigureSource(uint32_t handle, bool enable,
                                uint64_t bufferDuration,
                                uint64_t deliveryInterval);
-  virtual bool GetStatus(uint32_t handle, AudioSourceStatus *status);
+  virtual bool GetStatus(uint32_t handle, AudioSourceStatus* status);
 };
 
 }  // namespace contexthub

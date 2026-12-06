@@ -31,6 +31,7 @@ java_library {
         "androidx.test.rules",
         "chre-test-utils",
         "chre_api_test_proto_java_lite",
+        "chre_api_test_sensors_proto_java_lite",
         "chre_pigweed_utils",
         "chre_reliable_message_test_java_proto",
         "chre_test_common_java_proto",

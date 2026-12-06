@@ -39,20 +39,20 @@ class ChreGnssFullCapabilities : public ChreApiGnssFunctions {
 
   bool LocationSessionStartAsync(uint32_t /* minIntervalMs */,
                                  uint32_t /* minTimeToNextFixMs */,
-                                 const void * /* cookie */) override {
+                                 const void* /* cookie */) override {
     return true;
   }
 
-  bool LocationSessionStopAsync(const void * /* cookie */) override {
+  bool LocationSessionStopAsync(const void* /* cookie */) override {
     return true;
   }
 
   bool MeasurementSessionStartAsync(uint32_t /* minIntervalMs */,
-                                    const void * /* cookie */) override {
+                                    const void* /* cookie */) override {
     return true;
   }
 
-  bool MeasurementSessionStopAsync(const void * /* cookie */) override {
+  bool MeasurementSessionStopAsync(const void* /* cookie */) override {
     return true;
   }
 
@@ -62,26 +62,24 @@ class ChreGnssFullCapabilities : public ChreApiGnssFunctions {
 };
 
 class ChreGnssNoCapabilities : public ::lbs::contexthub::ChreApiGnssFunctions {
-  uint32_t GetCapabilities() override {
-    return CHRE_GNSS_CAPABILITIES_NONE;
-  }
+  uint32_t GetCapabilities() override { return CHRE_GNSS_CAPABILITIES_NONE; }
 
   bool LocationSessionStartAsync(uint32_t /* minIntervalMs */,
                                  uint32_t /* minTimeToNextFixMs */,
-                                 const void * /* cookie */) override {
+                                 const void* /* cookie */) override {
     return false;
   }
 
-  bool LocationSessionStopAsync(const void * /* cookie */) override {
+  bool LocationSessionStopAsync(const void* /* cookie */) override {
     return false;
   }
 
   bool MeasurementSessionStartAsync(uint32_t /* minIntervalMcls */,
-                                    const void * /* cookie */) override {
+                                    const void* /* cookie */) override {
     return false;
   }
 
-  bool MeasurementSessionStopAsync(const void * /* cookie */) override {
+  bool MeasurementSessionStopAsync(const void* /* cookie */) override {
     return false;
   }
 

@@ -18,6 +18,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+
 #include "location/lbs/contexthub/test_suite/chre_unit_test.h"
 
 namespace {

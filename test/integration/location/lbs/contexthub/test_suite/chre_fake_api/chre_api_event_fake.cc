@@ -24,6 +24,7 @@
 #include "chre/core/event_loop_manager.h"
 #include "chre/core/nanoapp.h"
 #include "chre/core/settings.h"
+#include "chre/platform/context.h"
 #include "chre/target_platform/log.h"
 #include "chre/util/macros.h"
 #include "chre/util/system/napp_permissions.h"
@@ -38,8 +39,8 @@ using lbs::contexthub::MessageFreeFunction;
 using lbs::contexthub::NanoappInfo;
 
 // Export API functions that can be faked using FakeChreEventApi
-DLL_EXPORT bool chreSendEvent(uint16_t eventType, void *eventData,
-                              chreEventCompleteFunction *freeCallback,
+DLL_EXPORT bool chreSendEvent(uint16_t eventType, void* eventData,
+                              chreEventCompleteFunction* freeCallback,
                               uint32_t targetInstanceId) {
   FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreSendEvent(
       eventType, eventData, freeCallback, targetInstanceId);
@@ -48,9 +49,9 @@ DLL_EXPORT bool chreSendEvent(uint16_t eventType, void *eventData,
       ->SendEvent(eventType, eventData, freeCallback, targetInstanceId);
 }
 
-DLL_EXPORT bool chreSendMessageToHost(void *message, uint32_t messageSize,
+DLL_EXPORT bool chreSendMessageToHost(void* message, uint32_t messageSize,
                                       uint32_t messageType,
-                                      chreMessageFreeFunction *freeCallback) {
+                                      chreMessageFreeFunction* freeCallback) {
   FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreSendMessageToHost(
       message, messageSize, messageType, freeCallback);
   return FakeChreApiProvider::GetInstance()
@@ -59,9 +60,9 @@ DLL_EXPORT bool chreSendMessageToHost(void *message, uint32_t messageSize,
 }
 
 DLL_EXPORT bool chreSendMessageWithPermissions(
-    void *message, size_t messageSize, uint32_t messageType,
+    void* message, size_t messageSize, uint32_t messageType,
     uint16_t hostEndpoint, uint32_t messagePermissions,
-    chreMessageFreeFunction *freeCallback) {
+    chreMessageFreeFunction* freeCallback) {
   FakeChreApiProvider::GetInstance()
       ->GetFakeDetector()
       ->chreSendMessageWithPermissions(message, messageSize, messageType,
@@ -75,8 +76,8 @@ DLL_EXPORT bool chreSendMessageWithPermissions(
 }
 
 DLL_EXPORT bool chreSendMessageToHostEndpoint(
-    void *message, size_t messageSize, uint32_t messageType,
-    uint16_t hostEndpoint, chreMessageFreeFunction *freeCallback) {
+    void* message, size_t messageSize, uint32_t messageType,
+    uint16_t hostEndpoint, chreMessageFreeFunction* freeCallback) {
   FakeChreApiProvider::GetInstance()
       ->GetFakeDetector()
       ->chreSendMessageToHostEndpoint(message, messageSize, messageType,
@@ -88,7 +89,7 @@ DLL_EXPORT bool chreSendMessageToHostEndpoint(
 }
 
 DLL_EXPORT bool chreGetNanoappInfoByAppId(uint64_t appId,
-                                          struct chreNanoappInfo *info) {
+                                          struct chreNanoappInfo* info) {
   FakeChreApiProvider::GetInstance()
       ->GetFakeDetector()
       ->chreGetNanoappInfoByAppId(appId, info);
@@ -98,7 +99,7 @@ DLL_EXPORT bool chreGetNanoappInfoByAppId(uint64_t appId,
 }
 
 DLL_EXPORT bool chreGetNanoappInfoByInstanceId(uint32_t instanceId,
-                                               struct chreNanoappInfo *info) {
+                                               struct chreNanoappInfo* info) {
   FakeChreApiProvider::GetInstance()
       ->GetFakeDetector()
       ->chreGetNanoappInfoByInstanceId(instanceId, info);
@@ -170,7 +171,7 @@ DLL_EXPORT bool chreConfigureHostEndpointNotifications(uint16_t hostEndpointId,
 }
 
 DLL_EXPORT bool chreGetHostEndpointInfo(uint16_t hostEndpointId,
-                                        struct chreHostEndpointInfo *info) {
+                                        struct chreHostEndpointInfo* info) {
   FakeChreApiProvider::GetInstance()
       ->GetFakeDetector()
       ->chreGetHostEndpointInfo(hostEndpointId, info);
@@ -185,19 +186,19 @@ namespace lbs::contexthub {
 // simulator.
 // static
 bool ChreApiEventFunctionsImpl::SendEvent(
-    uint16_t eventType, void *eventData,
-    chreEventCompleteFunction *freeCallback, uint32_t targetInstanceId) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+    uint16_t eventType, void* eventData,
+    chreEventCompleteFunction* freeCallback, uint32_t targetInstanceId) {
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
 
   // Prevent an app that is in the process of being unloaded from generating new
   // events
   bool success = false;
-  chre::EventLoop &eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
+  chre::EventLoop& eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
   if (eventLoop.currentNanoappIsStopping()) {
     LOGW("Rejecting event from app instance %" PRIu32 " because it's stopping",
          nanoapp->getInstanceId());
   } else {
-    success = eventLoop.postLowPriorityEventOrFree(
+    success = EventLoopManagerSingleton::get()->postLowPriorityEventOrFree(
         eventType, eventData, freeCallback, nanoapp->getInstanceId(),
         targetInstanceId);
   }
@@ -206,8 +207,8 @@ bool ChreApiEventFunctionsImpl::SendEvent(
 
 // static
 bool ChreApiEventFunctionsImpl::SendMessageToHost(
-    void *message, uint32_t messageSize, uint32_t messageType,
-    MessageFreeFunction *freeCallback) {
+    void* message, uint32_t messageSize, uint32_t messageType,
+    MessageFreeFunction* freeCallback) {
   return chreSendMessageToHostEndpoint(
       message, static_cast<size_t>(messageSize), messageType,
       CHRE_HOST_ENDPOINT_BROADCAST, freeCallback);
@@ -215,8 +216,8 @@ bool ChreApiEventFunctionsImpl::SendMessageToHost(
 
 // static
 bool ChreApiEventFunctionsImpl::SendMessageToHostEndpoint(
-    void *message, size_t messageSize, uint32_t messageType,
-    uint16_t hostEndpoint, MessageFreeFunction *freeCallback) {
+    void* message, size_t messageSize, uint32_t messageType,
+    uint16_t hostEndpoint, MessageFreeFunction* freeCallback) {
   return SendMessageWithPermissions(
       message, messageSize, messageType, hostEndpoint,
       static_cast<uint32_t>(chre::NanoappPermissions::CHRE_PERMS_NONE),
@@ -224,20 +225,20 @@ bool ChreApiEventFunctionsImpl::SendMessageToHostEndpoint(
 }
 
 bool ChreApiEventFunctionsImpl::SendMessageWithPermissions(
-    void *message, size_t messageSize, uint32_t messageType,
+    void* message, size_t messageSize, uint32_t messageType,
     uint16_t hostEndpoint, uint32_t messagePermissions,
-    chreMessageFreeFunction *freeCallback) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+    chreMessageFreeFunction* freeCallback) {
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
 
   bool success = false;
-  const chre::EventLoop &eventLoop =
+  const chre::EventLoop& eventLoop =
       EventLoopManagerSingleton::get()->getEventLoop();
   if (eventLoop.currentNanoappIsStopping()) {
     LOGW("Rejecting message to host from app instance %" PRIu32
          " because it's stopping",
          nanoapp->getInstanceId());
   } else {
-    auto &hostCommsManager =
+    auto& hostCommsManager =
         EventLoopManagerSingleton::get()->getHostCommsManager();
     success = hostCommsManager.sendMessageToHostFromNanoapp(
         nanoapp, message, messageSize, messageType, hostEndpoint,
@@ -254,29 +255,32 @@ bool ChreApiEventFunctionsImpl::SendMessageWithPermissions(
 
 // static
 bool ChreApiEventFunctionsImpl::GetNanoappInfoByAppId(uint64_t appId,
-                                                      NanoappInfo *info) {
+                                                      NanoappInfo* info) {
+  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
       ->getEventLoop()
-      .populateNanoappInfoForAppId(appId, info);
+      .populateNanoappInfoForAppId(appId, nanoapp->getTargetApiVersion(), info);
 }
 
 // static
 bool ChreApiEventFunctionsImpl::GetNanoappInfoByInstanceId(uint32_t instanceId,
-                                                           NanoappInfo *info) {
+                                                           NanoappInfo* info) {
+  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()
       ->getEventLoop()
-      .populateNanoappInfoForInstanceId(instanceId, info);
+      .populateNanoappInfoForInstanceId(instanceId,
+                                        nanoapp->getTargetApiVersion(), info);
 }
 
 // static
 void ChreApiEventFunctionsImpl::ConfigureNanoappInfoEvents(bool enable) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   nanoapp->configureNanoappInfoEvents(enable);
 }
 
 // static
 void ChreApiEventFunctionsImpl::ConfigureHostSleepStateEvents(bool enable) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   nanoapp->configureHostSleepEvents(enable);
 }
 
@@ -289,7 +293,7 @@ bool ChreApiEventFunctionsImpl::IsHostAwake() {
 
 // static
 void ChreApiEventFunctionsImpl::ConfigureDebugDumpEvent(bool enable) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   nanoapp->configureDebugDumpEvent(enable);
 }
 
@@ -303,20 +307,20 @@ int8_t ChreApiEventFunctionsImpl::UserSettingGetState(uint8_t setting) {
 // static
 void ChreApiEventFunctionsImpl::UserSettingConfigureEvents(uint8_t setting,
                                                            bool enable) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   nanoapp->configureUserSettingEvent(setting, enable);
 }
 
 // static
 bool ChreApiEventFunctionsImpl::ConfigureHostEndpointNotifications(uint16_t id,
                                                                    bool en) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return nanoapp->configureHostEndpointNotifications(id, en);
 }
 
 // static
 bool ChreApiEventFunctionsImpl::GetHostEndpointInfo(uint16_t hostEndpointId,
-                                                    HostEndpointInfo *info) {
+                                                    HostEndpointInfo* info) {
   (void)hostEndpointId;
   (void)info;
   return false;

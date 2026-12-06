@@ -18,12 +18,12 @@
 #define LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_FAKE_DETECTOR_H_
 
 #include <chre.h>
+#include <gmock/gmock.h>
 
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>
 
-#include <gmock/gmock.h>
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_audio_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_ble_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_event_fake.h"
@@ -48,12 +48,12 @@ class ApiDetectorSkeleton {
   virtual uint64_t chreGetAppId() = 0;
   virtual int64_t chreGetEstimatedHostTimeOffset() = 0;
   virtual uint32_t chreGetInstanceId() = 0;
-  virtual uint32_t chreTimerSet(uint64_t duration, const void *cookie,
+  virtual uint32_t chreTimerSet(uint64_t duration, const void* cookie,
                                 bool oneShot) = 0;
   virtual bool chreTimerCancel(uint32_t timerId) = 0;
-  virtual void *chreHeapAlloc(uint32_t bytes) = 0;
-  virtual void chreHeapFree(void *ptr) = 0;
-  virtual void chreDebugDumpLog(const char *format_str, va_list arg_list) = 0;
+  virtual void* chreHeapAlloc(uint32_t bytes) = 0;
+  virtual void chreHeapFree(void* ptr) = 0;
+  virtual void chreDebugDumpLog(const char* format_str, va_list arg_list) = 0;
 
   virtual uint32_t chreGetApiVersion() = 0;
   virtual uint32_t chreGetVersion() = 0;
@@ -63,70 +63,70 @@ class ApiDetectorSkeleton {
   virtual uint32_t chreGnssGetCapabilities() = 0;
   virtual bool chreGnssLocationSessionStartAsync(uint32_t minIntervalMs,
                                                  uint32_t minTimeToNextFixMs,
-                                                 const void *cookie) = 0;
-  virtual bool chreGnssLocationSessionStopAsync(const void *cookie) = 0;
+                                                 const void* cookie) = 0;
+  virtual bool chreGnssLocationSessionStopAsync(const void* cookie) = 0;
   virtual bool chreGnssMeasurementSessionStartAsync(uint32_t minIntervalMs,
-                                                    const void *cookie) = 0;
-  virtual bool chreGnssMeasurementSessionStopAsync(const void *cookie) = 0;
+                                                    const void* cookie) = 0;
+  virtual bool chreGnssMeasurementSessionStopAsync(const void* cookie) = 0;
   virtual bool chreGnssConfigurePassiveLocationListener(bool enable) = 0;
 
   // wifi functions.
   virtual uint32_t chreWifiGetCapabilities() = 0;
   virtual bool chreWifiConfigureScanMonitorAsync(bool enable,
-                                                 const void *cookie) = 0;
-  virtual bool chreWifiRequestScanAsync(const chreWifiScanParams *params,
-                                        const void *cookie) = 0;
-  virtual bool chreWifiRequestRangingAsync(const chreWifiRangingParams *params,
-                                           const void *cookie) = 0;
+                                                 const void* cookie) = 0;
+  virtual bool chreWifiRequestScanAsync(const chreWifiScanParams* params,
+                                        const void* cookie) = 0;
+  virtual bool chreWifiRequestRangingAsync(const chreWifiRangingParams* params,
+                                           const void* cookie) = 0;
 
   // audio functions.
   virtual bool chreAudioGetSource(uint32_t handle,
-                                  AudioSource *audioSource) = 0;
+                                  AudioSource* audioSource) = 0;
   virtual bool chreAudioConfigureSource(uint32_t handle, bool enable,
                                         uint64_t bufferDuration,
                                         uint64_t deliveryInterval) = 0;
   virtual bool chreAudioGetStatus(uint32_t handle,
-                                  AudioSourceStatus *status) = 0;
+                                  AudioSourceStatus* status) = 0;
 
   // wwan functions.
   virtual uint32_t chreWwanGetCapabilities() = 0;
-  virtual bool chreWwanGetCellInfoAsync(const void *cookie) = 0;
+  virtual bool chreWwanGetCellInfoAsync(const void* cookie) = 0;
 
   // sensor functions.
-  virtual bool chreSensorFindDefault(uint8_t sensorType, uint32_t *handle) = 0;
+  virtual bool chreSensorFindDefault(uint8_t sensorType, uint32_t* handle) = 0;
   virtual bool chreSensorFind(uint8_t sensorType, uint8_t sensorIndex,
-                              uint32_t *handle) = 0;
-  virtual bool chreGetSensorInfo(uint32_t sensorHandle, SensorInfo *info) = 0;
+                              uint32_t* handle) = 0;
+  virtual bool chreGetSensorInfo(uint32_t sensorHandle, SensorInfo* info) = 0;
   virtual bool chreGetSensorSamplingStatus(uint32_t sensorHandle,
-                                           SamplingStatus *status) = 0;
+                                           SamplingStatus* status) = 0;
   virtual bool chreSensorConfigure(uint32_t sensorHandle,
                                    SensorConfigureMode mode, uint64_t interval,
                                    uint64_t latency) = 0;
   virtual bool chreSensorConfigureBiasEvents(uint32_t sensorHandle,
                                              bool enable) = 0;
   virtual bool chreSensorGetThreeAxisBias(uint32_t sensorHandle,
-                                          ThreeAxisData *bias) = 0;
+                                          ThreeAxisData* bias) = 0;
   virtual bool chreSensorFlushAsync(uint32_t sensorHandle,
-                                    const void *cookie) = 0;
+                                    const void* cookie) = 0;
 
   // event and user_settings functions.
-  virtual bool chreSendEvent(uint16_t eventType, void *eventData,
-                             chreEventCompleteFunction *freeCallback,
+  virtual bool chreSendEvent(uint16_t eventType, void* eventData,
+                             chreEventCompleteFunction* freeCallback,
                              uint32_t targetInstanceId) = 0;
-  virtual bool chreSendMessageToHost(void *message, uint32_t messageSize,
+  virtual bool chreSendMessageToHost(void* message, uint32_t messageSize,
                                      uint32_t messageType,
-                                     chreMessageFreeFunction *freeCallback) = 0;
+                                     chreMessageFreeFunction* freeCallback) = 0;
   virtual bool chreSendMessageToHostEndpoint(
-      void *message, size_t messageSize, uint32_t messageType,
-      uint16_t hostEndpoint, chreMessageFreeFunction *freeCallback) = 0;
+      void* message, size_t messageSize, uint32_t messageType,
+      uint16_t hostEndpoint, chreMessageFreeFunction* freeCallback) = 0;
   virtual bool chreSendMessageWithPermissions(
-      void *message, size_t messageSize, uint32_t messageType,
+      void* message, size_t messageSize, uint32_t messageType,
       uint16_t hostEndpoint, uint32_t messagePermissions,
-      chreMessageFreeFunction *freeCallback) = 0;
+      chreMessageFreeFunction* freeCallback) = 0;
   virtual bool chreGetNanoappInfoByAppId(uint64_t appId,
-                                         struct chreNanoappInfo *info) = 0;
+                                         struct chreNanoappInfo* info) = 0;
   virtual bool chreGetNanoappInfoByInstanceId(uint32_t instanceId,
-                                              struct chreNanoappInfo *info) = 0;
+                                              struct chreNanoappInfo* info) = 0;
   virtual void chreConfigureNanoappInfoEvents(bool enable) = 0;
   virtual void chreConfigureHostSleepStateEvents(bool enable) = 0;
   virtual int8_t chreUserSettingGetState(uint8_t setting) = 0;
@@ -136,27 +136,48 @@ class ApiDetectorSkeleton {
   virtual bool chreConfigureHostEndpointNotifications(uint16_t hostEndpointId,
                                                       bool enable) = 0;
   virtual bool chreGetHostEndpointInfo(uint16_t hostEndpointId,
-                                       struct chreHostEndpointInfo *info) = 0;
+                                       struct chreHostEndpointInfo* info) = 0;
+
+  // msg functions.
+  virtual bool chreMsgGetEndpointInfo(uint64_t hubId, uint64_t endpointId,
+                                      struct chreMsgEndpointInfo* info) = 0;
+  virtual bool chreMsgConfigureEndpointReadyEvents(uint64_t hubId,
+                                                   uint64_t endpointId,
+                                                   bool enable) = 0;
+  virtual bool chreMsgConfigureServiceReadyEvents(uint64_t hubId,
+                                                  const char* serviceDescriptor,
+                                                  bool enable) = 0;
+  virtual bool chreMsgSessionGetInfo(uint16_t sessionId,
+                                     struct chreMsgSessionInfo* info) = 0;
+  virtual bool chreMsgPublishServices(const struct chreMsgServiceInfo* services,
+                                      size_t numServices) = 0;
+  virtual bool chreMsgSessionOpenAsync(uint64_t hubId, uint64_t endpointId,
+                                       const char* serviceDescriptor) = 0;
+  virtual bool chreMsgSessionCloseAsync(uint16_t sessionId) = 0;
+  virtual bool chreMsgSend(void* message, size_t messageSize,
+                           uint32_t messageType, uint16_t sessionId,
+                           uint32_t messagePermissions,
+                           chreMessageFreeFunction* freeCallback) = 0;
 
   // ble functions.
   virtual uint32_t chreBleGetCapabilities() = 0;
   virtual uint32_t chreBleGetFilterCapabilities() = 0;
   virtual bool chreBleStartScanAsync(
       chreBleScanMode mode, uint32_t reportDelayMs,
-      const struct chreBleScanFilter *filter) = 0;
+      const struct chreBleScanFilter* filter) = 0;
   virtual bool chreBleStartScanAsyncV1_9(
       chreBleScanMode mode, uint32_t reportDelayMs,
-      const struct chreBleScanFilterV1_9 *filter, const void *cookie) = 0;
+      const struct chreBleScanFilterV1_9* filter, const void* cookie) = 0;
   virtual bool chreBleStopScanAsync() = 0;
-  virtual bool chreBleStopScanAsyncV1_9(const void *cookie) = 0;
-  virtual bool chreBleFlushAsync(const void *cookie) = 0;
+  virtual bool chreBleStopScanAsyncV1_9(const void* cookie) = 0;
+  virtual bool chreBleFlushAsync(const void* cookie) = 0;
   virtual bool chreBleReadRssiAsync(uint16_t connectionHandle,
-                                    const void *cookie) = 0;
-  virtual bool chreBleGetScanStatus(struct chreBleScanStatus *status) = 0;
+                                    const void* cookie) = 0;
+  virtual bool chreBleGetScanStatus(struct chreBleScanStatus* status) = 0;
   virtual bool chreBleSocketAccept(uint64_t socketId) = 0;
   virtual int32_t chreBleSocketSend(
-      uint64_t socketId, const void *data, uint16_t length,
-      chreBleSocketPacketFreeFunction *freeCallback) = 0;
+      uint64_t socketId, const void* data, uint16_t length,
+      chreBleSocketPacketFreeFunction* freeCallback) = 0;
 };
 
 // ChreApiDetector is a class that mocks all CHRE API functions.
@@ -175,13 +196,13 @@ class ChreApiDetector : public ApiDetectorSkeleton {
   MOCK_METHOD(uint64_t, chreGetAppId, (), (override));
   MOCK_METHOD(uint32_t, chreGetInstanceId, (), (override));
   MOCK_METHOD(uint32_t, chreTimerSet,
-              (uint64_t duration, const void *cookie, bool one_shot),
+              (uint64_t duration, const void* cookie, bool one_shot),
               (override));
   MOCK_METHOD(bool, chreTimerCancel, (uint32_t timer_id), (override));
-  MOCK_METHOD(void *, chreHeapAlloc, (uint32_t), (override));
-  MOCK_METHOD(void, chreHeapFree, (void *ptr), (override));
+  MOCK_METHOD(void*, chreHeapAlloc, (uint32_t), (override));
+  MOCK_METHOD(void, chreHeapFree, (void* ptr), (override));
   MOCK_METHOD(void, chreDebugDumpLog,
-              (const char *format_str, va_list arg_list), (override));
+              (const char* format_str, va_list arg_list), (override));
   MOCK_METHOD(uint32_t, chreGetApiVersion, (), (override));
   MOCK_METHOD(uint32_t, chreGetVersion, (), (override));
   MOCK_METHOD(uint64_t, chreGetPlatformId, (), (override));
@@ -190,13 +211,13 @@ class ChreApiDetector : public ApiDetectorSkeleton {
   MOCK_METHOD(uint32_t, chreGnssGetCapabilities, (), (override));
   MOCK_METHOD(bool, chreGnssLocationSessionStartAsync,
               (uint32_t minIntervalMs, uint32_t minTimeToNextFixMs,
-               const void *cookie),
+               const void* cookie),
               (override));
-  MOCK_METHOD(bool, chreGnssLocationSessionStopAsync, (const void *cookie),
+  MOCK_METHOD(bool, chreGnssLocationSessionStopAsync, (const void* cookie),
               (override));
   MOCK_METHOD(bool, chreGnssMeasurementSessionStartAsync,
-              (uint32_t minIntervalMs, const void *cookie), (override));
-  MOCK_METHOD(bool, chreGnssMeasurementSessionStopAsync, (const void *cookie),
+              (uint32_t minIntervalMs, const void* cookie), (override));
+  MOCK_METHOD(bool, chreGnssMeasurementSessionStopAsync, (const void* cookie),
               (override));
   MOCK_METHOD(bool, chreGnssConfigurePassiveLocationListener, (bool enable),
               (override));
@@ -204,58 +225,58 @@ class ChreApiDetector : public ApiDetectorSkeleton {
   // wifi functions
   MOCK_METHOD(uint32_t, chreWifiGetCapabilities, (), (override));
   MOCK_METHOD(bool, chreWifiConfigureScanMonitorAsync,
-              (bool enable, const void *cookie), (override));
+              (bool enable, const void* cookie), (override));
   MOCK_METHOD(bool, chreWifiRequestScanAsync,
-              (const chreWifiScanParams *params, const void *cookie),
+              (const chreWifiScanParams* params, const void* cookie),
               (override));
   MOCK_METHOD(bool, chreWifiRequestRangingAsync,
-              (const chreWifiRangingParams *params, const void *cookie),
+              (const chreWifiRangingParams* params, const void* cookie),
               (override));
 
   // audio functions.
   MOCK_METHOD(bool, chreAudioGetSource,
-              (uint32_t handle, AudioSource *audioSource), (override));
+              (uint32_t handle, AudioSource* audioSource), (override));
   MOCK_METHOD(bool, chreAudioConfigureSource,
               (uint32_t handle, bool enable, uint64_t bufferDuration,
                uint64_t deliveryInterval),
               (override));
   MOCK_METHOD(bool, chreAudioGetStatus,
-              (uint32_t handle, AudioSourceStatus *status), (override));
+              (uint32_t handle, AudioSourceStatus* status), (override));
 
   // wwan functions.
   MOCK_METHOD(uint32_t, chreWwanGetCapabilities, (), (override));
-  MOCK_METHOD(bool, chreWwanGetCellInfoAsync, (const void *cookie), (override));
+  MOCK_METHOD(bool, chreWwanGetCellInfoAsync, (const void* cookie), (override));
 
   // sensor functions.
-  MOCK_METHOD(bool, chreSensorFindDefault, (uint8_t, uint32_t *), (override));
-  MOCK_METHOD(bool, chreSensorFind, (uint8_t, uint8_t, uint32_t *), (override));
-  MOCK_METHOD(bool, chreGetSensorInfo, (uint32_t, SensorInfo *), (override));
-  MOCK_METHOD(bool, chreGetSensorSamplingStatus, (uint32_t, SamplingStatus *),
+  MOCK_METHOD(bool, chreSensorFindDefault, (uint8_t, uint32_t*), (override));
+  MOCK_METHOD(bool, chreSensorFind, (uint8_t, uint8_t, uint32_t*), (override));
+  MOCK_METHOD(bool, chreGetSensorInfo, (uint32_t, SensorInfo*), (override));
+  MOCK_METHOD(bool, chreGetSensorSamplingStatus, (uint32_t, SamplingStatus*),
               (override));
   MOCK_METHOD(bool, chreSensorConfigure,
               (uint32_t, SensorConfigureMode, uint64_t, uint64_t), (override));
   MOCK_METHOD(bool, chreSensorConfigureBiasEvents, (uint32_t, bool),
               (override));
-  MOCK_METHOD(bool, chreSensorGetThreeAxisBias, (uint32_t, ThreeAxisData *),
+  MOCK_METHOD(bool, chreSensorGetThreeAxisBias, (uint32_t, ThreeAxisData*),
               (override));
-  MOCK_METHOD(bool, chreSensorFlushAsync, (uint32_t, const void *), (override));
+  MOCK_METHOD(bool, chreSensorFlushAsync, (uint32_t, const void*), (override));
 
   // event and user_settings functions.
   MOCK_METHOD(bool, chreSendEvent,
-              (uint16_t, void *, chreEventCompleteFunction *, uint32_t),
+              (uint16_t, void*, chreEventCompleteFunction*, uint32_t),
               (override));
   MOCK_METHOD(bool, chreSendMessageToHost,
-              (void *, uint32_t, uint32_t, MessageFreeFunction *), (override));
+              (void*, uint32_t, uint32_t, MessageFreeFunction*), (override));
   MOCK_METHOD(bool, chreSendMessageToHostEndpoint,
-              (void *, size_t, uint32_t, uint16_t, MessageFreeFunction *),
+              (void*, size_t, uint32_t, uint16_t, MessageFreeFunction*),
               (override));
   MOCK_METHOD(bool, chreSendMessageWithPermissions,
-              (void *, size_t, uint32_t, uint16_t, uint32_t,
-               MessageFreeFunction *),
+              (void*, size_t, uint32_t, uint16_t, uint32_t,
+               MessageFreeFunction*),
               (override));
-  MOCK_METHOD(bool, chreGetNanoappInfoByAppId, (uint64_t, NanoappInfo *),
+  MOCK_METHOD(bool, chreGetNanoappInfoByAppId, (uint64_t, NanoappInfo*),
               (override));
-  MOCK_METHOD(bool, chreGetNanoappInfoByInstanceId, (uint32_t, NanoappInfo *),
+  MOCK_METHOD(bool, chreGetNanoappInfoByInstanceId, (uint32_t, NanoappInfo*),
               (override));
   MOCK_METHOD(void, chreConfigureNanoappInfoEvents, (bool), (override));
   MOCK_METHOD(void, chreConfigureHostSleepStateEvents, (bool), (override));
@@ -266,27 +287,46 @@ class ChreApiDetector : public ApiDetectorSkeleton {
   MOCK_METHOD(void, chreConfigureDebugDumpEvent, (bool), (override));
   MOCK_METHOD(bool, chreConfigureHostEndpointNotifications, (uint16_t, bool),
               (override));
-  MOCK_METHOD(bool, chreGetHostEndpointInfo, (uint16_t, HostEndpointInfo *),
+  MOCK_METHOD(bool, chreGetHostEndpointInfo, (uint16_t, HostEndpointInfo*),
+              (override));
+
+  // msg functions.
+  MOCK_METHOD(bool, chreMsgGetEndpointInfo,
+              (uint64_t, uint64_t, chreMsgEndpointInfo*), (override));
+  MOCK_METHOD(bool, chreMsgConfigureEndpointReadyEvents,
+              (uint64_t, uint64_t, bool), (override));
+  MOCK_METHOD(bool, chreMsgConfigureServiceReadyEvents,
+              (uint64_t, const char*, bool), (override));
+  MOCK_METHOD(bool, chreMsgSessionGetInfo, (uint16_t, chreMsgSessionInfo*),
+              (override));
+  MOCK_METHOD(bool, chreMsgPublishServices, (const chreMsgServiceInfo*, size_t),
+              (override));
+  MOCK_METHOD(bool, chreMsgSessionOpenAsync, (uint64_t, uint64_t, const char*),
+              (override));
+  MOCK_METHOD(bool, chreMsgSessionCloseAsync, (uint16_t), (override));
+  MOCK_METHOD(bool, chreMsgSend,
+              (void*, size_t, uint32_t, uint16_t, uint32_t,
+               chreMessageFreeFunction*),
               (override));
 
   // BLE functions
   MOCK_METHOD(uint32_t, chreBleGetCapabilities, (), (override));
   MOCK_METHOD(uint32_t, chreBleGetFilterCapabilities, (), (override));
   MOCK_METHOD(bool, chreBleStartScanAsync,
-              (BleScanMode, uint32_t, const BleScanFilter *), (override));
+              (BleScanMode, uint32_t, const BleScanFilter*), (override));
   MOCK_METHOD(bool, chreBleStartScanAsyncV1_9,
-              (chreBleScanMode, uint32_t, const chreBleScanFilterV1_9 *,
-               const void *),
+              (chreBleScanMode, uint32_t, const chreBleScanFilterV1_9*,
+               const void*),
               (override));
   MOCK_METHOD(bool, chreBleStopScanAsync, (), (override));
-  MOCK_METHOD(bool, chreBleStopScanAsyncV1_9, (const void *), (override));
-  MOCK_METHOD(bool, chreBleFlushAsync, (const void *), (override));
-  MOCK_METHOD(bool, chreBleReadRssiAsync, (uint16_t, const void *), (override));
-  MOCK_METHOD(bool, chreBleGetScanStatus, (chreBleScanStatus *), (override));
+  MOCK_METHOD(bool, chreBleStopScanAsyncV1_9, (const void*), (override));
+  MOCK_METHOD(bool, chreBleFlushAsync, (const void*), (override));
+  MOCK_METHOD(bool, chreBleReadRssiAsync, (uint16_t, const void*), (override));
+  MOCK_METHOD(bool, chreBleGetScanStatus, (chreBleScanStatus*), (override));
   MOCK_METHOD(bool, chreBleSocketAccept, (uint64_t), (override));
   MOCK_METHOD(int32_t, chreBleSocketSend,
-              (uint64_t, const void *, uint16_t,
-               chreBleSocketPacketFreeFunction *),
+              (uint64_t, const void*, uint16_t,
+               chreBleSocketPacketFreeFunction*),
               (override));
 };
 

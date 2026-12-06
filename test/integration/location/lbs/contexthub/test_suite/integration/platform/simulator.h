@@ -34,6 +34,7 @@
 #include "absl/container/node_hash_map.h"
 #include "absl/synchronization/blocking_counter.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
 #include "chre/pal/ble.h"
 #include "chre/pal/gnss.h"
 #include "chre/pal/sensor.h"
@@ -204,7 +205,12 @@ class Simulator {
 
   // Adds a PAL request to the simulator's verification data.
   void AddNanoappPlatformRequest(uint64_t timestamp,
-                                 NanoappRequestType request_type);
+                                 NanoappRequestType request_type)
+      ABSL_LOCKS_EXCLUDED(guard_);
+
+  void AddNanoappPlatformRequestLocked(uint64_t timestamp,
+                                       NanoappRequestType request_type)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(guard_);
 
   // Returns a copy of the PAL requests received by the simulator.
   std::vector<std::pair<uint64_t, NanoappRequestType>>
@@ -215,11 +221,68 @@ class Simulator {
   // memory management.
   // These do not have to be mutex locked as they're set only once with the
   // platform initialization and all subsequent memory access are read-access.
-  const struct chrePalBleCallbacks* ble_callbacks_;
-  const struct chrePalGnssCallbacks* gnss_callbacks_;
-  const struct chrePalWwanCallbacks* wwan_callbacks_;
-  const struct chrePalWifiCallbacks* wifi_callbacks_;
-  const struct chrePalSensorCallbacks* sensor_callbacks_;
+  void setBleCallbacks(const chrePalBleCallbacks* callbacks)
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    ble_callbacks_ = callbacks;
+  }
+
+  const chrePalBleCallbacks* getBleCallbacks() const
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    return ble_callbacks_;
+  }
+
+  void setGnssCallbacks(const chrePalGnssCallbacks* callbacks)
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    gnss_callbacks_ = callbacks;
+  }
+
+  const chrePalGnssCallbacks* getGnssCallbacks() const
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    return gnss_callbacks_;
+  }
+
+  void setWwanCallbacks(const chrePalWwanCallbacks* callbacks)
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    wwan_callbacks_ = callbacks;
+  }
+
+  const chrePalWwanCallbacks* getWwanCallbacks() const
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    return wwan_callbacks_;
+  }
+
+  void setWifiCallbacks(const chrePalWifiCallbacks* callbacks)
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    wifi_callbacks_ = callbacks;
+  }
+
+  const chrePalWifiCallbacks* getWifiCallbacks() const
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    return wifi_callbacks_;
+  }
+
+  void setSensorCallbacks(const chrePalSensorCallbacks* callbacks)
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    sensor_callbacks_ = callbacks;
+  }
+
+  const chrePalSensorCallbacks* getSensorCallbacks() const
+      ABSL_LOCKS_EXCLUDED(guard_) {
+    absl::MutexLock lock(guard_);
+    return sensor_callbacks_;
+  }
+
+  bool flushSensor(uint32_t sensorInfoIndex, uint32_t* flushRequestId)
+      ABSL_LOCKS_EXCLUDED(guard_);
 
   // when the power monitor is notified of a change, it subsequently notifies us
   // so that we can move to the next point in time.
@@ -236,7 +299,7 @@ class Simulator {
   uint64_t GetCurrentTime();
 
   // This mutex guards all variables that could be accessed/set at the same time
-  absl::Mutex guard_;
+  mutable absl::Mutex guard_;
 
   // Flag indicating if test mode is active, protected by the 'guard_' mutex for
   // thread safety.
@@ -354,6 +417,13 @@ class Simulator {
   Simulator();
   static Simulator* sim_instance_;
 
+  const struct chrePalBleCallbacks* ble_callbacks_ ABSL_GUARDED_BY(guard_);
+  const struct chrePalGnssCallbacks* gnss_callbacks_ ABSL_GUARDED_BY(guard_);
+  const struct chrePalWwanCallbacks* wwan_callbacks_ ABSL_GUARDED_BY(guard_);
+  const struct chrePalWifiCallbacks* wifi_callbacks_ ABSL_GUARDED_BY(guard_);
+  const struct chrePalSensorCallbacks* sensor_callbacks_
+      ABSL_GUARDED_BY(guard_);
+
   // moves to the next "point in time"
   void MoveToNextTime();
 
@@ -365,7 +435,8 @@ class Simulator {
   // returns the event data back to the nanoapp at the specified time for the
   // specified DataType.
   void SendEventDataBack(DataType type, uint64_t time_ns, bool is_passive,
-                         uint32_t sensor_index);
+                         uint32_t sensor_index)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(guard_);
 
   // takes in a pointer to a ScheduledData and populates it with the next
   // instance of ScheduledData across all passive data maps.

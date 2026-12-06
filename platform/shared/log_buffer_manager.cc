@@ -29,6 +29,10 @@ using LogType = fbs::LogType;
 
 void LogBufferManager::onLogsReady() {
   LockGuard<Mutex> lockGuard(mFlushLogsMutex);
+  onLogsReadyLocked();
+}
+
+void LogBufferManager::onLogsReadyLocked() {
   if (!mLogFlushToHostPending) {
     if (EventLoopManagerSingleton::isInitialized() &&
         EventLoopManagerSingleton::get()
@@ -79,10 +83,11 @@ void LogBufferManager::startSendLogsToHostLoop() {
       }
       if (mSecondaryLogBuffer.getBufferSize() > 0) {
         mNumLogsDroppedTotal += mSecondaryLogBuffer.getNumLogsDropped();
+        size_t numLogsDroppedTotal = mNumLogsDroppedTotal;
         mFlushLogsMutex.unlock();
         hostCommsMgr.sendLogMessageV2(mSecondaryLogBuffer.getBufferData(),
                                       mSecondaryLogBuffer.getBufferSize(),
-                                      mNumLogsDroppedTotal);
+                                      numLogsDroppedTotal);
         logWasSent = true;
         mFlushLogsMutex.lock();
       }
@@ -130,6 +135,7 @@ void LogBufferManager::bufferOverflowGuard(size_t logSize, LogType type) {
       preSecondaryBufferUse();
       mPrimaryLogBuffer.transferTo(mSecondaryLogBuffer);
       postSecondaryBufferUse();
+      onLogsReadyLocked();
     }
   }
 }

@@ -42,12 +42,17 @@ public class GtsContextHubEndpointDataFlowTest extends GtsContextHubServiceTestB
     @Before
     public void setUp() {
         if (getContextHubInfo() != null) {
-            mExecutor =
-                    new ContextHubEndpointDataFlowExecutor(
-                            getContextHubManager(),
-                            getContextHubInfo(),
-                            ContextHubHostTestUtil.createNanoAppBinary(
-                                    getContextHubInfo(), "endpoint_echo_test.napp"));
+            if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+                mExecutor = new ContextHubEndpointDataFlowExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo());
+            } else {
+                mExecutor = new ContextHubEndpointDataFlowExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo(),
+                        ContextHubHostTestUtil.createNanoAppBinary(
+                                getContextHubInfo(), "endpoint_echo_test.napp"));
+            }
         } else {
             mExecutor = new ContextHubEndpointDataFlowExecutor(getContextHubManager());
         }
@@ -65,27 +70,21 @@ public class GtsContextHubEndpointDataFlowTest extends GtsContextHubServiceTestB
     @GmsTest(requirement = "GMS-6.17-001")
     @RequiresFlagsEnabled({Flags.FLAG_FMCQ_API})
     public void testDataFlowOverSession() throws Exception {
-        if (Flags.fmcqShareDataFlowMessageFix()) {
-            mExecutor.testDataFlow(/* overSession= */ true, /* useFixedSizeDataFlow= */ true);
-        }
+        mExecutor.testDataFlow(/* overSession= */ true, /* useFixedSizeDataFlow= */ true);
     }
 
     @Test
     @GmsTest(requirement = "GMS-6.17-001")
     @RequiresFlagsEnabled(Flags.FLAG_FMCQ_API)
     public void testVariableSizeDataFlow() throws Exception {
-        if (Flags.fmcqSupportVariableSizedDataFlowFix()) {
-            mExecutor.testDataFlow(/* overSession= */ false, /* useFixedSizeDataFlow= */ false);
-        }
+        mExecutor.testDataFlow(/* overSession= */ false, /* useFixedSizeDataFlow= */ false);
     }
 
     @Test
     @GmsTest(requirement = "GMS-6.17-001")
     @RequiresFlagsEnabled(Flags.FLAG_FMCQ_API)
     public void testVariableSizeDataFlowOverSession() throws Exception {
-        if (Flags.fmcqShareDataFlowMessageFix() && Flags.fmcqSupportVariableSizedDataFlowFix()) {
-            mExecutor.testDataFlow(/* overSession= */ true, /* useFixedSizeDataFlow= */ false);
-        }
+        mExecutor.testDataFlow(/* overSession= */ true, /* useFixedSizeDataFlow= */ false);
     }
 
     @After

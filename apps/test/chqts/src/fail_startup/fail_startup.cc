@@ -28,6 +28,11 @@
 #include <shared/abort.h>
 #include "chre_api/chre.h"
 
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
 void nanoappHandleEvent(uint32_t /* senderInstanceId */,
                         uint16_t /* eventType */,
                         const void * /* eventData */) {
@@ -43,3 +48,15 @@ void nanoappEnd(void) {
   // It is an error for the CHRE to call this method.
   nanoapp_testing::abort(nanoapp_testing::AbortBlame::kChreInNanoappEnd);
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(FailStartup, 0x476f6f6754fffffe, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL

@@ -16,6 +16,7 @@
 package com.google.android.gts.locationcontext;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import android.content.Context;
 import android.hardware.location.ContextHubInfo;
@@ -30,7 +31,6 @@ import androidx.test.InstrumentationRegistry;
 
 import com.google.android.utils.chre.ContextHubHostTestUtil;
 
-import org.junit.Assert;
 import org.junit.Assume;
 
 import java.nio.BufferUnderflowException;
@@ -265,7 +265,7 @@ public class GtsContextHubManagerWrapper {
      *
      * The user must assure that the close() method is called on this
      * class when the test is done (best done via a test method marked as
-     * @After ).
+     * {@code @After}).
      *
      * @param callback  Method to call with non-OS messages.  This is allowed
      *     to be null.
@@ -278,7 +278,9 @@ public class GtsContextHubManagerWrapper {
         ContextHubHostTestUtil.checkDeviceShouldRunTest(mContext, mManager);
 
         int[] handles = mManager.getContextHubHandles();
-        Assert.assertTrue(handles != null);
+        assertWithMessage("handles must not be null")
+                .that(handles)
+                .isNotNull();
         Assume.assumeTrue("Skipping CHQTS for device with no Context Hub", handles.length != 0);
 
         // TODO(b/467212059): We need to support testing multiple hubs.  For now
@@ -288,8 +290,9 @@ public class GtsContextHubManagerWrapper {
 
         mUserCallback = callback;
         int result = mManager.registerCallback(mCallback);
-        Assert.assertEquals("Unable to register callback",
-                0, result);
+        assertWithMessage("Unable to register callback")
+                .that(result)
+                .isEqualTo(0);
     }
 
     /**
@@ -318,9 +321,11 @@ public class GtsContextHubManagerWrapper {
         int dataLength = messageData.length;
         final int resultLength = 1;
 
-        Assert.assertTrue("Undersized response for " + commandType
+        assertWithMessage("Undersized response for " + commandType
                 + ".  Expected at least " + resultLength + " byte(s),"
-                + " but got " + dataLength, dataLength >= resultLength);
+                + " but got " + dataLength)
+                .that(dataLength >= resultLength)
+                .isTrue();
 
         int result = messageData[0];
 
@@ -344,8 +349,11 @@ public class GtsContextHubManagerWrapper {
         // code has given (that is, _not_ the app ID which we provided for
         // loading (b/30810861)).  This is in the host endian (b/30807327).
         int dataLength = data.length;
-        Assert.assertTrue("LoadAppMessage after response is expected to be"
-                + " 4 bytes.  It was " + dataLength, (dataLength == 4));
+        assertWithMessage(
+                        "LoadAppMessage after response is expected to be 4 bytes.  It was "
+                                + dataLength)
+                .that(dataLength)
+                .isEqualTo(4);
 
         int jniAppId = ByteBuffer.wrap(data)
                 .order(ByteOrder.nativeOrder())
@@ -397,9 +405,10 @@ public class GtsContextHubManagerWrapper {
                                                 "Unloading Nanoapp");
         byte[] data = result.remainingMessage;
 
-        Assert.assertTrue("Unexpected extra data in response to unloading nanoapp:"
-                          + Arrays.toString(data),
-                          data.length == 0);
+        assertWithMessage("Unexpected extra data in response to unloading nanoapp:"
+                          + Arrays.toString(data))
+                .that(data.length)
+                .isEqualTo(0);
 
         // TODO(b/30835598): We don't know if this message was for the
         //     nanoapp we were trying to unload.  As an indirect check,
@@ -434,8 +443,9 @@ public class GtsContextHubManagerWrapper {
         // TODO(b/30838000): Unfortunately, the C++ code discards any reboot
         //     details, so there's nothing useful we can log here.  If/when
         //     the C++ code is fixed, we should log more.
-        Assert.assertTrue("While testing Context Hub " + mHubHandle
-                + ", it rebooted", messageType != MSG_ID_REBOOT);
+        assertWithMessage("While testing Context Hub " + mHubHandle + ", it rebooted")
+                .that(messageType)
+                .isNotEqualTo(MSG_ID_REBOOT);
 
         // We only care about certain messages from the "OS" when we're
         // in specific states.  Otherwise we can ignore them.
@@ -548,15 +558,14 @@ public class GtsContextHubManagerWrapper {
                 mCallbackResult.poll(LOAD_OR_UNLOAD_RESPONSE_MAX_WAIT_SECONDS,
                                      TimeUnit.SECONDS);
         } catch (InterruptedException e) {
-            Assert.fail("Unexpected Interrupt waiting for load result for "
-                    + app.getName() + ": " + e.toString());
+            assertWithMessage("Unexpected Interrupt waiting for load result for "
+                    + app.getName() + ": " + e.toString()).fail();
         }
         if (result == null) {
             // We will only get null in the case that our poll() call timed
             // out.  The user should never expect this to time out.  This is a
             // fatal test failure.
-            Assert.fail("Timed out waiting for load response for "
-                    + app.getName());
+            assertWithMessage("Timed out waiting for load response for " + app.getName()).fail();
         }
 
         if (!result.isSuccessful) {
@@ -571,8 +580,9 @@ public class GtsContextHubManagerWrapper {
 
         // The load succeeded.  Perform a couple consistency checks.
         NanoAppInstanceInfo info = getNanoAppInstanceInfo(nanoAppHandle);
-        Assert.assertTrue("No NanoAppInstanceInfo available for " + app.getName(),
-                          info != null);
+        assertWithMessage("No NanoAppInstanceInfo available for " + app.getName())
+                .that(info)
+                .isNotNull();
         // TODO(b/30943489): Reinstate these checks.
         // Assert.assertTrue("Expected app name (" + appName + "), but got ("
         //         + info.getName() + ")",
@@ -711,21 +721,21 @@ public class GtsContextHubManagerWrapper {
                 mCallbackResult.poll(LOAD_OR_UNLOAD_RESPONSE_MAX_WAIT_SECONDS,
                                      TimeUnit.SECONDS);
         } catch (InterruptedException e) {
-            Assert.fail("Unexpected Interrupt waiting for unload result for "
-                    + nanoAppHandle + ": " + e.toString());
+            assertWithMessage("Unexpected Interrupt waiting for unload result for "
+                    + nanoAppHandle + ": " + e.toString()).fail();
         }
         if (result == null) {
             // We will only get null in the case that our poll() call timed
             // out.  The user should never expect this to time out.  This is a
             // fatal test failure.
-            Assert.fail("Timed out waiting for unload response for " + nanoAppHandle);
+            assertWithMessage("Timed out waiting for unload response for " + nanoAppHandle).fail();
         }
 
         if (result.isSuccessful) {
-            Assert.assertFalse("Could not find NanoAppInstanceInfo for handle "
-                               + nanoAppHandle + " prior to unload, yet unload"
-                               + " claimed success.",
-                               unloadMustFail);
+            assertWithMessage("Could not find NanoAppInstanceInfo for handle "
+                               + nanoAppHandle + " prior to unload, yet unload claimed success.")
+                    .that(unloadMustFail)
+                    .isFalse();
             info = getNanoAppInstanceInfo(nanoAppHandle);
             if (info != null) {
                 // While it's better form to use
@@ -733,9 +743,9 @@ public class GtsContextHubManagerWrapper {
                 // the text message gets generated unconditionally, and
                 // we want info.getAppId() in the failure case, which is
                 // referencing a null pointer in the success case.
-                Assert.fail("We still have NanoAppInstanceInfo for appId "
+                assertWithMessage("We still have NanoAppInstanceInfo for appId "
                             + info.getAppId() + ", handle " + nanoAppHandle
-                            + " after a successful unload.");
+                            + " after a successful unload.").fail();
             }
             return 0;
         }

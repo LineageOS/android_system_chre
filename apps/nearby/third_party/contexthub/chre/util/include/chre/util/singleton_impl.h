@@ -26,32 +26,34 @@
 namespace chre {
 
 template <typename ObjectType>
-typename std::aligned_storage<sizeof(ObjectType), alignof(ObjectType)>::type
-    Singleton<ObjectType>::sObject;
+typename Singleton<ObjectType>::Storage Singleton<ObjectType>::sObject;
 
 template <typename ObjectType>
-bool Singleton<ObjectType>::sIsInitialized = false;
+typename Singleton<ObjectType>::State Singleton<ObjectType>::sState =
+    State::kUninitialized;
 
 template <typename ObjectType>
 template <typename... Args>
 void Singleton<ObjectType>::init(Args &&... args) {
-  if (!sIsInitialized) {
-    sIsInitialized = true;
-    new (get()) ObjectType(std::forward<Args>(args)...);
+  if (sState == State::kUninitialized) {
+    sState = State::kInitializing;
+    ObjectType *obj = reinterpret_cast<ObjectType *>(&sObject);
+    new (obj) ObjectType(std::forward<Args>(args)...);
+    sState = State::kInitialized;
   }
 }
 
 template <typename ObjectType>
 void Singleton<ObjectType>::deinit() {
-  if (sIsInitialized) {
+  if (sState == State::kInitialized) {
     get()->~ObjectType();
-    sIsInitialized = false;
+    sState = State::kUninitialized;
   }
 }
 
 template <typename ObjectType>
 bool Singleton<ObjectType>::isInitialized() {
-  return sIsInitialized;
+  return sState == State::kInitialized;
 }
 
 template <typename ObjectType>
@@ -61,11 +63,10 @@ ObjectType *Singleton<ObjectType>::get() {
 
 template <typename ObjectType>
 ObjectType *Singleton<ObjectType>::safeGet() {
-  if (sIsInitialized) {
+  if (sState == State::kInitialized) {
     return std::launder(reinterpret_cast<ObjectType *>(&sObject));
-  } else {
-    return nullptr;
   }
+  return nullptr;
 }
 
 }  // namespace chre

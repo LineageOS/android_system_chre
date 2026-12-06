@@ -17,7 +17,6 @@
 #ifndef CHRE_PLATFORM_SLPI_HOST_LINK_BASE_H_
 #define CHRE_PLATFORM_SLPI_HOST_LINK_BASE_H_
 
-#include <cstdbool>
 #include <cstddef>
 #include <cstdint>
 
@@ -80,6 +79,10 @@ class HostLinkBase {
    * are exiting.
    */
   static void shutdown();
+
+  Mutex mTxMutex;
+  ConditionVariable mTxCondVar;
+  uint64_t mCurrentTxAppId CHRE_GUARDED_BY(mTxMutex) = 0;
 
  private:
   static constexpr time_timetick_type kPollingIntervalUsec = 5000;

@@ -92,7 +92,7 @@ void RpcClient::handleNanoappStopped(const void *eventData) {
   auto info = static_cast<const struct chreNanoappInfo *>(eventData);
 
   if (info->instanceId > kRpcNanoappMaxId) {
-    LOGE("Invalid nanoapp Id 0x%08" PRIx32, info->instanceId);
+    LOGE("Invalid nanoapp ID 0x%08" PRIx32, info->instanceId);
     return;
   }
 

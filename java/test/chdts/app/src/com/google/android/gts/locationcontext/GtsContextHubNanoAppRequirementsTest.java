@@ -38,13 +38,17 @@ public class GtsContextHubNanoAppRequirementsTest extends GtsContextHubTestBase 
     private static final long CAR_CRASH_NANOAPP_ID = 0x476f6f676c00100dL;
     private static final long NEARBY_NANOAPP_ID = 0x476f6f676c001031L;
 
-    private final ContextHubNanoAppRequirementsTestExecutor mExecutor =
-            new ContextHubNanoAppRequirementsTestExecutor(
-                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
-                            "chre_api_test.napp"));
+    private ContextHubNanoAppRequirementsTestExecutor mExecutor;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubNanoAppRequirementsTestExecutor();
+        } else {
+            mExecutor = new ContextHubNanoAppRequirementsTestExecutor(
+                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
+                            "chre_api_test.napp"));
+        }
         mExecutor.init();
     }
 

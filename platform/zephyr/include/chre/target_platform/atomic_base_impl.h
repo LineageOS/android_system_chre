@@ -44,7 +44,6 @@ inline bool AtomicBool::exchange(bool desired) {
   return atomic_set(&value, desired);
 }
 
-#if CHRE_ATOMIC_UINT8_ENABLED
 inline AtomicUint8::AtomicUint8(uint8_t starting_value) {
   value = ATOMIC_INIT(starting_value);
 }
@@ -80,7 +79,6 @@ inline uint8_t AtomicUint8::fetch_sub(uint8_t arg) {
 inline uint8_t AtomicUint8::fetch_decrement() {
   return atomic_dec(&value);
 }
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
 
 inline AtomicUint32::AtomicUint32(uint32_t starting_value) {
   value = ATOMIC_INIT(starting_value);

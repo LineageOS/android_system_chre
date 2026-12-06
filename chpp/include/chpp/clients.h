@@ -297,6 +297,18 @@ bool chppClientSendTimestampedRequestAndWaitTimeout(
     uint64_t timeoutNs);
 
 /**
+ * A method that can be invoked to block until the CHPP client initialization
+ * completes (client is matched with a service and initialized).
+ *
+ * @param clientState State of the client.
+ * @param timeoutMs The timeout in milliseconds.
+ *
+ * @return False if timed out waiting for client initialization.
+ */
+bool chppWaitForClientInit(struct ChppEndpointState *clientState,
+                           uint64_t timeoutMs);
+
+/**
  * Marks a closed client as pseudo-open, so that it would be opened upon a
  * reset.
  *

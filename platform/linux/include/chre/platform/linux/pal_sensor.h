@@ -48,4 +48,14 @@ void chrePalSensorSetManualOneShotEventMode(bool enable);
  */
 void chrePalSensorSendOneShotSignificantMotionDataEvent();
 
+/**
+ * Sets whether async sensor configure callbacks are held.
+ *
+ * When enabled, configureSensorAsyncCallback is not called immediately.
+ * It will be called when this function is called with enable=false.
+ *
+ * @param enable true to hold async callbacks, false to release and flush them.
+ */
+void chrePalSensorSetHoldAsyncCallbacks(bool enable);
+
 #endif  // CHRE_PLATFORM_LINUX_PAL_SENSOR_H_

@@ -24,12 +24,15 @@
 #include "chre/util/nanoapp/audio.h"
 #include "chre/util/nanoapp/ble.h"
 #include "chre/util/nanoapp/callbacks.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreStressTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/unique_ptr.h"
 #include "chre_stress_test.nanopb.h"
 #include "send_message.h"
-
-#define LOG_TAG "[ChreStressTest]"
 
 using chre::kOneMicrosecondInNanoseconds;
 using chre::kOneMillisecondInNanoseconds;
@@ -78,9 +81,9 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
   } else if (senderInstanceId == CHRE_INSTANCE_ID) {
     handleDataFromChre(eventType, eventData);
   } else {
-    LOGW("Got unknown event type from senderInstanceId %" PRIu32
-         " and with eventType %" PRIu16,
-         senderInstanceId, eventType);
+    TLOGW("Got unknown event type from senderInstanceId %" PRIu32
+          " and with eventType %" PRIu16,
+          senderInstanceId, eventType);
   }
 }
 
@@ -89,7 +92,7 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
   bool success = false;
   uint32_t messageType = hostData->messageType;
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
   } else if (messageType == chre_stress_test_MessageType_TEST_HOST_RESTARTED) {
     // Do nothing and only update the host endpoint
     mHostEndpoint = hostData->hostEndpoint;
@@ -98,11 +101,11 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
     sendCapabilitiesMessage();
     success = true;
   } else if (messageType != chre_stress_test_MessageType_TEST_COMMAND) {
-    LOGE("Invalid message type %" PRIu32, messageType);
+    TLOGE("Invalid message type %" PRIu32, messageType);
   } else if (mHostEndpoint.has_value() &&
              hostData->hostEndpoint != mHostEndpoint.value()) {
-    LOGE("Invalid host endpoint %" PRIu16 " expected %" PRIu16,
-         hostData->hostEndpoint, mHostEndpoint.value());
+    TLOGE("Invalid host endpoint %" PRIu16 " expected %" PRIu16,
+          hostData->hostEndpoint, mHostEndpoint.value());
   } else {
     pb_istream_t istream = pb_istream_from_buffer(
         static_cast<const pb_byte_t *>(hostData->message),
@@ -112,10 +115,10 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
 
     if (!pb_decode(&istream, chre_stress_test_TestCommand_fields,
                    &testCommand)) {
-      LOGE("Failed to decode start command error %s", PB_GET_ERROR(&istream));
+      TLOGE("Failed to decode start command error %s", PB_GET_ERROR(&istream));
     } else {
-      LOGI("Got message from host: feature %d start %d", testCommand.feature,
-           testCommand.start);
+      TLOGI("Got message from host: feature %d start %d", testCommand.feature,
+            testCommand.start);
 
       success = true;
       switch (testCommand.feature) {
@@ -152,7 +155,7 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
           break;
         }
         default: {
-          LOGE("Unknown feature %d", testCommand.feature);
+          TLOGE("Unknown feature %d", testCommand.feature);
           success = false;
           break;
         }
@@ -223,7 +226,7 @@ void Manager::handleDataFromChre(uint16_t eventType, const void *eventData) {
       break;
 
     case CHRE_EVENT_SENSOR_GYROSCOPE_BIAS_INFO:
-      LOGI("Received gyro bias info");
+      TLOGI("Received gyro bias info");
       break;
 
     case CHRE_EVENT_AUDIO_DATA:
@@ -245,7 +248,7 @@ void Manager::handleDataFromChre(uint16_t eventType, const void *eventData) {
       break;
 
     default:
-      LOGW("Unknown event type %" PRIu16, eventType);
+      TLOGW("Unknown event type %" PRIu16, eventType);
       break;
   }
 }
@@ -294,7 +297,7 @@ void Manager::handleDelayedWifiTimer() {
       /*.channelSet=*/CHRE_WIFI_CHANNEL_SET_NON_DFS};
 
   bool success = chreWifiRequestScanAsync(&params, &kOnDemandWifiScanCookie);
-  LOGI("Requested on demand wifi success ? %d", success);
+  TLOGI("Requested on demand wifi success ? %d", success);
   if (!success) {
     sendFailure("Failed to make WiFi scan request");
   } else {
@@ -307,9 +310,9 @@ void Manager::handleDelayedWifiTimer() {
 void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
   if (result->requestType == CHRE_WIFI_REQUEST_TYPE_REQUEST_SCAN) {
     if (result->success) {
-      LOGI("On-demand scan success");
+      TLOGI("On-demand scan success");
     } else {
-      LOGW("On-demand scan failed: code %" PRIu8, result->errorCode);
+      TLOGW("On-demand scan failed: code %" PRIu8, result->errorCode);
     }
 
     if (!mWifiScanAsyncRequest.has_value()) {
@@ -324,7 +327,7 @@ void Manager::handleWifiAsyncResult(const chreAsyncResult *result) {
   } else if (result->requestType ==
              CHRE_WIFI_REQUEST_TYPE_CONFIGURE_SCAN_MONITOR) {
     if (!result->success) {
-      LOGE("Scan monitor async failure: code %" PRIu8, result->errorCode);
+      TLOGE("Scan monitor async failure: code %" PRIu8, result->errorCode);
       sendFailure("Scan monitor async failed");
     }
 
@@ -350,15 +353,15 @@ void Manager::handleGnssAsyncResult(const chreAsyncResult *result) {
 void Manager::handleAudioDataEvent(const chreAudioDataEvent *event) {
   uint64_t timestamp = event->timestamp;
 
-  LOGI("Received audio data event at %" PRIu64 " ms", timestamp);
+  TLOGI("Received audio data event at %" PRIu64 " ms", timestamp);
   checkTimestamp(timestamp, mPrevAudioEventTimestampMs);
   mPrevAudioEventTimestampMs = timestamp;
 }
 
 void Manager::handleAudioSamplingChangeEvent(
     const chreAudioSourceStatusEvent *event) {
-  LOGI("Received audio sampling change event - suspended: %d",
-       event->status.suspended);
+  TLOGI("Received audio sampling change event - suspended: %d",
+        event->status.suspended);
 }
 
 void Manager::validateGnssAsyncResult(const chreAsyncResult *result,
@@ -381,8 +384,8 @@ void Manager::handleBleAdvertismentEvent(
   for (uint8_t i = 0; i < event->numReports; i++) {
     uint64_t timestamp = event->reports[i].timestamp;
 
-    LOGI("Received BLE advertisement event at %" PRIu64 " ns (%" PRIu64 " ms)",
-         timestamp, timestamp / chre::kOneMillisecondInNanoseconds);
+    TLOGI("Received BLE advertisement event at %" PRIu64 " ns (%" PRIu64 " ms)",
+          timestamp, timestamp / chre::kOneMillisecondInNanoseconds);
     checkTimestamp(timestamp, mPrevBleAdTimestampMs);
     mPrevBleAdTimestampMs = timestamp;
   }
@@ -395,23 +398,23 @@ void Manager::handleBleAsyncResult(const chreAsyncResult *result) {
   if (!mBleScanAsyncRequest.has_value()) {
     sendFailure("Received BLE async result with no pending request");
   } else if (!result->success) {
-    LOGE("BLE %s scan failure: %" PRIu8, requestType, result->errorCode);
+    TLOGE("BLE %s scan failure: %" PRIu8, requestType, result->errorCode);
     sendFailure("Async BLE failure");
   } else if (result->cookie != mBleScanAsyncRequest->cookie) {
     sendFailure("BLE async cookie mismatch");
   } else {
-    LOGI("BLE %s scan success", requestType);
+    TLOGI("BLE %s scan success", requestType);
   }
   mBleScanAsyncRequest.reset();
 }
 
 void Manager::checkTimestamp(uint64_t timestamp, uint64_t pastTimestamp) {
   if (timestamp < pastTimestamp) {
-    LOGI("Current timestamp %" PRIu64, timestamp);
-    LOGI("Past timestamp %" PRIu64, pastTimestamp);
+    TLOGI("Current timestamp %" PRIu64, timestamp);
+    TLOGI("Past timestamp %" PRIu64, pastTimestamp);
     sendFailure("Timestamp was too old");
   } else if (timestamp == pastTimestamp) {
-    LOGI("Current and Past timestamp %" PRIu64, pastTimestamp);
+    TLOGI("Current and Past timestamp %" PRIu64, pastTimestamp);
     sendFailure("Timestamp was duplicate");
   }
 }
@@ -420,15 +423,15 @@ void Manager::checkTimestampInterval(uint64_t timestamp, uint64_t pastTimestamp,
                                      uint64_t maxInterval) {
   checkTimestamp(timestamp, pastTimestamp);
   if (timestamp - pastTimestamp > maxInterval) {
-    LOGE("Timestamp is later than expected");
-    LOGI("Current timestamp %" PRIu64, timestamp);
-    LOGI("Past timestamp %" PRIu64, pastTimestamp);
-    LOGI("Timestamp difference %" PRIu64, timestamp - pastTimestamp);
+    TLOGE("Timestamp is later than expected");
+    TLOGI("Current timestamp %" PRIu64, timestamp);
+    TLOGI("Past timestamp %" PRIu64, pastTimestamp);
+    TLOGI("Timestamp difference %" PRIu64, timestamp - pastTimestamp);
   }
 }
 
 void Manager::handleGnssLocationEvent(const chreGnssLocationEvent *event) {
-  LOGI("Received GNSS location event at %" PRIu64 " ms", event->timestamp);
+  TLOGI("Received GNSS location event at %" PRIu64 " ms", event->timestamp);
 
   checkTimestamp(event->timestamp, mPrevGnssLocationEventTimestampMs);
   mPrevGnssLocationEventTimestampMs = event->timestamp;
@@ -436,10 +439,10 @@ void Manager::handleGnssLocationEvent(const chreGnssLocationEvent *event) {
 
 void Manager::handleGnssDataEvent(const chreGnssDataEvent *event) {
   static uint32_t sPrevDiscontCount = 0;
-  LOGI("Received GNSS measurement event at %" PRIu64 " ns count %" PRIu32
-       " flags 0x%" PRIx16,
-       event->clock.time_ns, event->clock.hw_clock_discontinuity_count,
-       event->clock.flags);
+  TLOGI("Received GNSS measurement event at %" PRIu64 " ns count %" PRIu32
+        " flags 0x%" PRIx16,
+        event->clock.time_ns, event->clock.hw_clock_discontinuity_count,
+        event->clock.flags);
 
   if (sPrevDiscontCount == event->clock.hw_clock_discontinuity_count) {
     checkTimestamp(event->clock.time_ns, mPrevGnssMeasurementEventTimestampNs);
@@ -450,9 +453,9 @@ void Manager::handleGnssDataEvent(const chreGnssDataEvent *event) {
 }
 
 void Manager::handleWifiScanEvent(const chreWifiScanEvent *event) {
-  LOGI("Received Wifi scan event of type %" PRIu8 " with %" PRIu8
-       " results at %" PRIu64 " ns",
-       event->scanType, event->resultCount, event->referenceTime);
+  TLOGI("Received Wifi scan event of type %" PRIu8 " with %" PRIu8
+        " results at %" PRIu64 " ns",
+        event->scanType, event->resultCount, event->referenceTime);
 
   if (event->eventIndex == 0) {
     checkTimestamp(event->referenceTime, mPrevWifiScanEventTimestampNs);
@@ -478,7 +481,7 @@ void Manager::handleAccelSensorDataEvent(
   // account for processing delays.
   if (header.readingCount == 1) {
     if (mPrevAccelEventTimestampNs != 0) {
-      LOGI("Received accel data event at %" PRIu64 " ns", timestamp);
+      TLOGI("Received accel data event at %" PRIu64 " ns", timestamp);
       checkTimestampInterval(timestamp, mPrevAccelEventTimestampNs,
                              mSensors[kAccelSensorIndex].samplingInterval +
                                  kOneMillisecondInNanoseconds);
@@ -497,7 +500,7 @@ void Manager::handleGyroSensorDataEvent(
   // higher than the sensor sampling interval to account for processing delays.
   if (header.readingCount == 1) {
     if (mPrevGyroEventTimestampNs != 0) {
-      LOGI("Received gyro data event at %" PRIu64 " ns", timestamp);
+      TLOGI("Received gyro data event at %" PRIu64 " ns", timestamp);
       checkTimestampInterval(timestamp, mPrevGyroEventTimestampNs,
                              mSensors[kGyroSensorIndex].samplingInterval +
                                  kOneMillisecondInNanoseconds);
@@ -512,17 +515,17 @@ void Manager::handleInstantMotionSensorDataEvent(
   uint64_t timestamp = header.baseTimestamp;
 
   mSensors[kInstantMotionSensorIndex].enabled = false;
-  LOGI("Received instant motion data event at %" PRIu64 " ns", timestamp);
+  TLOGI("Received instant motion data event at %" PRIu64 " ns", timestamp);
   checkTimestamp(timestamp, mPrevInstantMotionEventTimestampNs);
   mPrevInstantMotionEventTimestampNs = timestamp;
 }
 
 void Manager::handleSensorSamplingChangeEvent(
     const chreSensorSamplingStatusEvent *eventData) {
-  LOGI("Sampling Change: handle %" PRIu32 ", status: interval %" PRIu64
-       " latency %" PRIu64 " enabled %d",
-       eventData->sensorHandle, eventData->status.interval,
-       eventData->status.latency, eventData->status.enabled);
+  TLOGI("Sampling Change: handle %" PRIu32 ", status: interval %" PRIu64
+        " latency %" PRIu64 " enabled %d",
+        eventData->sensorHandle, eventData->status.interval,
+        eventData->status.latency, eventData->status.enabled);
   if (eventData->sensorHandle == mSensors[kAccelSensorIndex].handle &&
       eventData->status.interval !=
           mSensors[kAccelSensorIndex].samplingInterval) {
@@ -535,11 +538,11 @@ void Manager::handleSensorSamplingChangeEvent(
 }
 
 void Manager::handleCellInfoResult(const chreWwanCellInfoResult *event) {
-  LOGI("Received %" PRIu8 " cell info results", event->cellInfoCount);
+  TLOGI("Received %" PRIu8 " cell info results", event->cellInfoCount);
 
   mWwanCellInfoAsyncRequest.reset();
   if (event->errorCode != CHRE_ERROR_NONE) {
-    LOGE("Cell info request failed with error code %" PRIu8, event->errorCode);
+    TLOGE("Cell info request failed with error code %" PRIu8, event->errorCode);
     sendFailure("Cell info request failed");
   } else if (event->cellInfoCount > 0) {
     uint64_t maxTimestamp = 0;
@@ -575,7 +578,7 @@ void Manager::handleGnssLocationStartCommand(bool start) {
       cancelTimer(&mGnssLocationTimerHandle);
     }
   } else {
-    LOGW("Platform has no location capability");
+    TLOGW("Platform has no location capability");
   }
 }
 
@@ -593,7 +596,7 @@ void Manager::handleGnssMeasurementStartCommand(bool start) {
       cancelTimer(&mGnssMeasurementTimerHandle);
     }
   } else {
-    LOGW("Platform has no GNSS measurement capability");
+    TLOGW("Platform has no GNSS measurement capability");
   }
 }
 
@@ -611,7 +614,7 @@ void Manager::handleWwanStartCommand(bool start) {
       cancelTimer(&mWwanTimerHandle);
     }
   } else {
-    LOGW("Platform has no WWAN cell info capability");
+    TLOGW("Platform has no WWAN cell info capability");
   }
 }
 
@@ -620,7 +623,7 @@ void Manager::handleWifiScanMonitoringCommand(bool start) {
     const uint32_t kWifiScanMonitorEnabledCookie = 0x1234;
     bool success = chreWifiConfigureScanMonitorAsync(
         start, start ? &kWifiScanMonitorEnabledCookie : nullptr);
-    LOGI("Scan monitor enable %d request success ? %d", start, success);
+    TLOGI("Scan monitor enable %d request success ? %d", start, success);
 
     if (!success) {
       sendFailure("Scan monitor request failed");
@@ -629,7 +632,7 @@ void Manager::handleWifiScanMonitoringCommand(bool start) {
                true /* oneShot */, &mWifiScanMonitorAsyncTimerHandle);
     }
   } else {
-    LOGW("Platform has no WiFi scan monitoring capability");
+    TLOGW("Platform has no WiFi scan monitoring capability");
   }
 }
 
@@ -647,17 +650,17 @@ void Manager::handleSensorStartCommand(bool start) {
       bool infoStatus = chreGetSensorInfo(sensor.handle, &info);
       if (infoStatus) {
         sensor.samplingInterval = info.minInterval;
-        LOGI("SensorInfo: %s, Type=%" PRIu8
-             " OnChange=%d OneShot=%d Passive=%d "
-             "minInterval=%" PRIu64 "nsec",
-             info.sensorName, info.sensorType, info.isOnChange, info.isOneShot,
-             info.supportsPassiveMode, info.minInterval);
+        TLOGI("SensorInfo: %s, Type=%" PRIu8
+              " OnChange=%d OneShot=%d Passive=%d "
+              "minInterval=%" PRIu64 "nsec",
+              info.sensorName, info.sensorType, info.isOnChange, info.isOneShot,
+              info.supportsPassiveMode, info.minInterval);
       } else {
-        LOGE("chreGetSensorInfo failed");
+        TLOGE("chreGetSensorInfo failed");
       }
     }
-    LOGI("Sensor %zu initialized: %s with handle %" PRIu32, i,
-         isInitialized ? "true" : "false", sensor.handle);
+    TLOGI("Sensor %zu initialized: %s with handle %" PRIu32, i,
+          isInitialized ? "true" : "false", sensor.handle);
   }
 
   if (sensorsFound) {
@@ -668,7 +671,7 @@ void Manager::handleSensorStartCommand(bool start) {
       cancelTimer(&mSensorTimerHandle);
     }
   } else {
-    LOGW("Platform has no sensor capability");
+    TLOGW("Platform has no sensor capability");
   }
 }
 
@@ -710,7 +713,7 @@ void Manager::cancelTimer(uint32_t *timerHandle) {
       // We don't treat this as a test failure, because the CHRE API does not
       // guarantee this method succeeds (e.g. if the timer is one-shot and just
       // fired).
-      LOGW("Failed to cancel timer");
+      TLOGW("Failed to cancel timer");
     }
     *timerHandle = CHRE_TIMER_INVALID;
   }
@@ -743,15 +746,15 @@ void Manager::makeSensorRequests() {
     if (status) {
       sensor.enabled = !sensor.enabled;
     }
-    LOGI("Configure [enable %d, status %d]: %s", sensor.enabled, status,
-         sensor.info.sensorName);
+    TLOGI("Configure [enable %d, status %d]: %s", sensor.enabled, status,
+          sensor.info.sensorName);
     anySensorConfigured = anySensorConfigured || status;
   }
   if (anySensorConfigured) {
     setTimer(kSensorRequestInterval.toRawNanoseconds(), true /* oneShot */,
              &mSensorTimerHandle);
   } else {
-    LOGW("Failed to make sensor request");
+    TLOGW("Failed to make sensor request");
   }
 }
 
@@ -761,7 +764,7 @@ void Manager::stopSensorRequests() {
     if (sensor.enabled) {
       if (!chreSensorConfigureModeOnly(sensor.handle,
                                        CHRE_SENSOR_CONFIGURE_MODE_DONE)) {
-        LOGE("Failed to disable sensor: %s", sensor.info.sensorName);
+        TLOGE("Failed to disable sensor: %s", sensor.info.sensorName);
       }
     }
   }
@@ -805,7 +808,7 @@ void Manager::makeBleScanRequest() {
   }
 
   if (!success) {
-    LOGE("Failed to send BLE scan request");
+    TLOGE("Failed to send BLE scan request");
   } else {
     mBleScanAsyncRequest = AsyncRequest(&kBleScanCookie);
     setTimer(kBleRequestInterval.toRawNanoseconds(), true /* oneShot */,
@@ -834,8 +837,8 @@ void Manager::makeGnssLocationRequest() {
     success = chreGnssLocationSessionStopAsync(&kGnssLocationCookie);
   }
 
-  LOGI("Configure GNSS location interval %" PRIu32 " ms success ? %d",
-       minIntervalMs, success);
+  TLOGI("Configure GNSS location interval %" PRIu32 " ms success ? %d",
+        minIntervalMs, success);
 
   if (!success) {
     sendFailure("Failed to make location request");
@@ -869,8 +872,8 @@ void Manager::makeGnssMeasurementRequest() {
     mPrevGnssMeasurementEventTimestampNs = 0;
   }
 
-  LOGI("Configure GNSS measurement interval %" PRIu32 " ms success ? %d",
-       minIntervalMs, success);
+  TLOGI("Configure GNSS measurement interval %" PRIu32 " ms success ? %d",
+        minIntervalMs, success);
 
   if (!success) {
     sendFailure("Failed to make measurement request");
@@ -887,7 +890,7 @@ void Manager::requestDelayedWifiScan() {
       setTimer(kWifiScanInterval.toRawNanoseconds(), true /* oneShot */,
                &mWifiScanTimerHandle);
     } else {
-      LOGW("Platform has no on-demand scan capability");
+      TLOGW("Platform has no on-demand scan capability");
     }
   }
 }
@@ -902,7 +905,7 @@ void Manager::makeWwanCellInfoRequest() {
     } else {
       bool success = chreWwanGetCellInfoAsync(&kWwanCellInfoCookie);
 
-      LOGI("Cell info request success ? %d", success);
+      TLOGI("Cell info request success ? %d", success);
 
       if (!success) {
         sendFailure("Failed to make cell info request");
@@ -920,19 +923,19 @@ void Manager::makeAudioRequest() {
     for (uint32_t i = 0; chreAudioGetSource(i, &source); i++) {
       if (chreAudioConfigureSource(i, true, source.minBufferDuration,
                                    source.minBufferDuration)) {
-        LOGI("Successfully enabled audio for source %" PRIu32, i);
+        TLOGI("Successfully enabled audio for source %" PRIu32, i);
         success = true;
       } else {
-        LOGE("Failed to enable audio");
+        TLOGE("Failed to enable audio");
       }
     }
   } else {
     for (uint32_t i = 0; chreAudioGetSource(i, &source); i++) {
       if (chreAudioConfigureSource(i, false, 0, 0)) {
-        LOGI("Successfully disabled audio for source %" PRIu32, i);
+        TLOGI("Successfully disabled audio for source %" PRIu32, i);
         success = true;
       } else {
-        LOGE("Failed to disable audio");
+        TLOGE("Failed to disable audio");
       }
     }
   }
@@ -955,7 +958,7 @@ void Manager::sendFailure(const char *errorMessage) {
 
 void Manager::sendCapabilitiesMessage() {
   if (!mHostEndpoint.has_value()) {
-    LOGE("mHostEndpoint is not initialized");
+    TLOGE("mHostEndpoint is not initialized");
     return;
   }
 
@@ -966,7 +969,7 @@ void Manager::sendCapabilitiesMessage() {
   size_t size;
   if (!pb_get_encoded_size(&size, chre_stress_test_Capabilities_fields,
                            &capabilities)) {
-    LOGE("Failed to get message size");
+    TLOGE("Failed to get message size");
     return;
   }
 
@@ -977,7 +980,7 @@ void Manager::sendCapabilitiesMessage() {
     pb_ostream_t stream = pb_ostream_from_buffer(bytes, size);
     if (!pb_encode(&stream, chre_stress_test_Capabilities_fields,
                    &capabilities)) {
-      LOGE("Failed to encode capabilities error %s", PB_GET_ERROR(&stream));
+      TLOGE("Failed to encode capabilities error %s", PB_GET_ERROR(&stream));
       chreHeapFree(bytes);
     } else {
       chreSendMessageToHostEndpoint(

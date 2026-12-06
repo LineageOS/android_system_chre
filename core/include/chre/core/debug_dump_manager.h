@@ -64,10 +64,9 @@ class DebugDumpManager : public PlatformDebugDumpManager {
       CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   /**
-   * Performs a debug dump for the event loop/nanoapps on this thread.
+   * Performs a debug dump for the nanoapps on this thread.
    */
-  void handleEventLoopAndNanoappDebugDump()
-      CHRE_REQUIRES(getMultiThreadingApiMutex());
+  void handleNanoappDebugDump() CHRE_REQUIRES(getMultiThreadingApiMutex());
 
  private:
   //! Utility to hold the framework and nanoapp debug dumps.
@@ -90,7 +89,7 @@ class DebugDumpManager : public PlatformDebugDumpManager {
    *
    * Should only be called from the main CHRE event loop.
    */
-  void collectFrameworkDebugDumps();
+  void collectFrameworkDebugDumps() CHRE_REQUIRES(getMultiThreadingApiMutex());
 
   /**
    * Send collected debug dumps to the host.

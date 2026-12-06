@@ -108,7 +108,12 @@ class ContextHubV4Impl {
       const HubInfo &hubInfo,
       std::shared_ptr<IEndpointCommunication> *hubInterface);
 
-  // TODO(b/385474431): Add dump().
+  /**
+   * Dumps V4 Context Hub state to the provided file descriptor.
+   *
+   * @param fd File descriptor to write debug information into.
+   */
+  void dump(int fd) const;
 
   /**
    * Handles a CHRE message that is part of the V4 implementation.

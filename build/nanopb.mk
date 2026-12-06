@@ -124,6 +124,9 @@ NANOPB_FLAGS += $(addprefix --proto_path=, $(abspath $(NANOPB_INCLUDES)))
 
 COMMON_SRCS += $(NANOPB_GEN_SRCS)
 
+# Ensure we generate nanopb sources before attempting to compile other files
+COMMON_ORDER_ONLY_SRCS += $(NANOPB_GEN_SRCS)
+
 NANOPB_PROTOC = $(NANOPB_PREFIX)/generator/protoc-gen-nanopb
 
 $(NANOPB_GEN_PATH)/%.$(NANOPB_EXTENSION).c \
@@ -201,16 +204,16 @@ $(PW_RPC_GENERATOR_COMPILED_PROTO): $(PW_RPC_GENERATOR_PROTO)
 	  --python_out=$(PW_RPC_GEN_PATH)/py/pw_protobuf_codegen_protos \
 	  $(PIGWEED_DIR)/pw_protobuf/pw_protobuf_codegen_protos/codegen_options.proto
 
-	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) \
+	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) --protoc=$(PROTOC) \
 	  --out-dir=$(PW_RPC_GEN_PATH)/py/pw_rpc/internal \
-	  --compile-dir=$(dir $<) --sources $(PW_RPC_GENERATOR_PROTO) \
+	  --compile-dir=$(dir $(PW_RPC_GENERATOR_PROTO)) --sources $(PW_RPC_GENERATOR_PROTO) \
 	  --language python \
 	  --no-experimental-editions
 
-	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) \
-	  --out-dir=$(PW_RPC_GEN_PATH)/$(dir $<) \
+	$(V)$(PW_RPC_GENERATOR_CMD) $(PW_RPC_PROTO_GENERATOR) --protoc=$(PROTOC) \
+	  --out-dir=$(PW_RPC_GEN_PATH)/$(dir $(PW_RPC_GENERATOR_PROTO)) \
 	  --plugin-path=$(PIGWEED_DIR)/pw_protobuf/py/pw_protobuf/plugin.py \
-	  --compile-dir=$(dir $<) --sources $(PW_RPC_GENERATOR_PROTO) \
+	  --compile-dir=$(dir $(PW_RPC_GENERATOR_PROTO)) --sources $(PW_RPC_GENERATOR_PROTO) \
 	  --language pwpb \
 	  --no-experimental-editions
 
@@ -236,6 +239,9 @@ endif
 COMMON_CFLAGS += -I$(PW_RPC_GEN_PATH)/$(PROTOBUF_DIR)/src
 
 COMMON_SRCS += $(PW_RPC_GEN_SRCS)
+
+# Ensure we generate PW RPC sources before compiling other files
+COMMON_ORDER_ONLY_SRCS += $(PW_RPC_GEN_SRCS)
 
 # PW RPC library ###############################################################
 

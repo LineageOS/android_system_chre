@@ -22,6 +22,7 @@ import android.hardware.location.ContextHubInfo;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.google.android.chre.test.chqts.ContextHubClientSendMessageTestExecutor;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
 import org.junit.Before;
@@ -42,19 +43,22 @@ public class GtsContextHubClientSendMessageTest extends GtsContextHubTestBase {
     private static final int NUM_CLIENTS = 5;
     private static final int NUM_MESSAGES = 5;
 
-    private final ContextHubClientSendMessageTestExecutor mExecutor;
-
-    public GtsContextHubClientSendMessageTest() {
-        ContextHubInfo contextHubInfo = getContextHubInfo();
-        mExecutor =
-                new ContextHubClientSendMessageTestExecutor(
-                        getContextHubManager(),
-                        contextHubInfo,
-                        createNanoAppBinary(contextHubInfo, "echo_message.napp"));
-    }
+    private ContextHubClientSendMessageTestExecutor mExecutor;
 
     @Before
     public void setUp() throws Exception {
+        ContextHubInfo contextHubInfo = getContextHubInfo();
+
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubClientSendMessageTestExecutor(
+                    getContextHubManager(),
+                    contextHubInfo);
+        } else {
+            mExecutor = new ContextHubClientSendMessageTestExecutor(
+                    getContextHubManager(),
+                    contextHubInfo,
+                    createNanoAppBinary(contextHubInfo, "echo_message.napp"));
+        }
         mExecutor.init();
     }
 

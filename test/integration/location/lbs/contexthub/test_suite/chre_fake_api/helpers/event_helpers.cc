@@ -32,30 +32,30 @@ namespace lbs::contexthub::helpers {
 // is required to avoid memory leaks.
 class ChreEventEmptyClass : public ChreApiEventFunctionsImpl {
  public:
-  static bool SendMessageToHost(void *message, uint32_t messageSize,
+  static bool SendMessageToHost(void* message, uint32_t messageSize,
                                 uint32_t /* messageType */,
-                                MessageFreeFunction *freeCallback) {
+                                MessageFreeFunction* freeCallback) {
     if (freeCallback != nullptr) {
       freeCallback(message, messageSize);
     }
     return true;
   }
 
-  static bool SendMessageToHostEndpoint(void *message, size_t messageSize,
+  static bool SendMessageToHostEndpoint(void* message, size_t messageSize,
                                         uint32_t /* messageType */,
                                         uint16_t /* hostEndpoint */,
-                                        MessageFreeFunction *freeCallback) {
+                                        MessageFreeFunction* freeCallback) {
     if (freeCallback != nullptr) {
       freeCallback(message, messageSize);
     }
     return true;
   }
 
-  static bool SendMessageWithPermissions(void *message, size_t messageSize,
+  static bool SendMessageWithPermissions(void* message, size_t messageSize,
                                          uint32_t /* messageType */,
                                          uint16_t /* hostEndpoint */,
                                          uint32_t /* messagePermissions */,
-                                         MessageFreeFunction *freeCallback) {
+                                         MessageFreeFunction* freeCallback) {
     if (freeCallback != nullptr) {
       freeCallback(message, messageSize);
     }
@@ -63,12 +63,12 @@ class ChreEventEmptyClass : public ChreApiEventFunctionsImpl {
   }
 
   static bool GetNanoappInfoByAppId(uint64_t /* appId */,
-                                    NanoappInfo * /* info */) {
+                                    NanoappInfo* /* info */) {
     return false;
   }
 
   static bool GetNanoappInfoByInstanceId(uint32_t /* instanceId */,
-                                         NanoappInfo * /* info */) {
+                                         NanoappInfo* /* info */) {
     return false;
   }
 
@@ -76,17 +76,15 @@ class ChreEventEmptyClass : public ChreApiEventFunctionsImpl {
 
   static void ConfigureHostSleepStateEvents(bool /* enable */) {}
 
-  static bool IsHostAwake() {
-    return false;
-  }
+  static bool IsHostAwake() { return false; }
 
   static bool ConfigureHostEndpointNotifications(uint16_t /* hostEndpointId */,
                                                  bool /* enable */) {
     return true;
   }
 
-  static bool GetHostEndpointInfo(uint16_t /* hostEndpointId */,
-                                  HostEndpointInfo * /* info */) {
+  static bool GetHostEndpointInfo(uint16_t /*hostEndpointId */,
+                                  HostEndpointInfo* /* info */) {
     return false;
   }
 };
@@ -100,9 +98,7 @@ void SetEmptyEvent() {
 // SetEventHostIsAwake class & function
 class ChreEventHostIsAwake : public ChreApiEventFunctionsImpl {
  public:
-  static bool IsHostAwake() {
-    return true;
-  }
+  static bool IsHostAwake() { return true; }
 };
 
 void SetEventHostIsAwake() {
@@ -114,9 +110,7 @@ void SetEventHostIsAwake() {
 // SetEventHostIsAsleep class & function
 class ChreEventHostIsAsleep : public ChreApiEventFunctionsImpl {
  public:
-  static bool IsHostAwake() {
-    return false;
-  }
+  static bool IsHostAwake() { return false; }
 };
 
 void SetEventHostIsAsleep() {
@@ -127,7 +121,7 @@ void SetEventHostIsAsleep() {
 
 class ChreEventGetNanoappInfoByAppId : public ChreApiEventFunctionsImpl {
  public:
-  static bool GetNanoappInfoByAppId(uint64_t /* appId */, NanoappInfo *info) {
+  static bool GetNanoappInfoByAppId(uint64_t /* appId */, NanoappInfo* info) {
     info->instanceId = INSTANCE_ID;
     return true;
   }

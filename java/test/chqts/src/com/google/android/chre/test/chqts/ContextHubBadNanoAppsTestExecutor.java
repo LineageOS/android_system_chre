@@ -15,13 +15,13 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
 
 import com.google.android.utils.chre.ChreTestUtil;
-
-import org.junit.Assert;
 
 import java.util.Arrays;
 
@@ -68,11 +68,12 @@ public class ContextHubBadNanoAppsTestExecutor {
         Arrays.fill(buffer, (byte) 0xFF);
 
         NanoAppBinary binary = new NanoAppBinary(buffer);
-        Assert.assertFalse("Invalid nanoapp binary (" + numBytes
-                + " bytes) returns true for hasValidHeader()", binary.hasValidHeader());
+        assertWithMessage("Invalid nanoapp binary (" + numBytes
+                + " bytes) returns true for hasValidHeader()")
+                        .that(binary.hasValidHeader()).isFalse();
 
         boolean success = ChreTestUtil.loadNanoApp(mContextHubManager, mContextHubInfo, binary);
-        Assert.assertFalse("Invalid nanoapp binary (" + numBytes + " bytes) successfully loaded",
-                success);
+        assertWithMessage("Invalid nanoapp binary (" + numBytes + " bytes) successfully loaded")
+                .that(success).isFalse();
     }
 }

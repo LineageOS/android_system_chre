@@ -41,6 +41,7 @@
 #include "chpp/services/discovery.h"
 #include "chpp/services/loopback.h"
 #include "chpp/transport.h"
+#include "chpp/transport_signals.h"
 #include "chre/pal/wwan.h"
 
 namespace chpp::test {
@@ -88,6 +89,11 @@ class TransportTests : public testing::TestWithParam<int> {
   }
 
   void TearDown() override {
+    // Shut down the link layer first to stop link threads and prevent them from
+    // calling callbacks (like chppRxDataCb) into the transport/app layers
+    // while they are being stopped and deinitialized.
+    chppPlatformLinkShutdown(&gChppLinuxLinkContext);
+
     chppAppDeinit(&mAppContext);
     chppTransportDeinit(&mTransportContext);
 
@@ -879,5 +885,237 @@ TEST_F(TransportTests, WorkMonitorInvoked) {
 
 INSTANTIATE_TEST_SUITE_P(TransportTestRange, TransportTests,
                          testing::ValuesIn(kChunkSizes));
+
+// --------------------------------------------------------------------------
+// Enable / Disable Tests
+// --------------------------------------------------------------------------
+
+/**
+ * Separate fixture for enable/disable tests that need to re-initialize the
+ * transport with a custom config (e.g. startDisabled=true).
+ */
+class TransportLifecycleTests : public testing::Test {
+ protected:
+  void SetUp() override {
+    SetUpWithConfig(/*startDisabled=*/false);
+  }
+
+  void SetUpWithConfig(bool startDisabled) {
+    chppClearTotalAllocBytes();
+    memset(&mLinkContext, 0, sizeof(mLinkContext));
+    mLinkContext.linkEstablished = true;
+    mLinkContext.isLinkActive = true;
+    const struct ChppLinkApi *linkApi = getLinuxLinkApi();
+
+    struct ChppTransportConfig config = {};
+    config.startDisabled = startDisabled;
+    chppTransportInitWithConfig(&mTransportContext, &mAppContext, &mLinkContext,
+                                linkApi, &config);
+    chppAppInit(&mAppContext, &mTransportContext);
+    mTransportContext.resetState = CHPP_RESET_STATE_NONE;
+  }
+
+  void TearDown() override {
+    if (mLinkContext.linkThreadRunning) {
+      chppPlatformLinkShutdown(&mLinkContext);
+    }
+    chppAppDeinit(&mAppContext);
+    chppTransportDeinit(&mTransportContext);
+    EXPECT_EQ(chppGetTotalAllocBytes(), 0);
+  }
+
+  void ReInit(bool startDisabled) {
+    if (mLinkContext.linkThreadRunning) {
+      chppPlatformLinkShutdown(&mLinkContext);
+    }
+    chppAppDeinit(&mAppContext);
+    chppTransportDeinit(&mTransportContext);
+    memset(&mTransportContext, 0, sizeof(mTransportContext));
+    memset(&mAppContext, 0, sizeof(mAppContext));
+    SetUpWithConfig(startDisabled);
+  }
+
+  ChppTransportState mTransportContext = {};
+  ChppAppState mAppContext = {};
+  struct ChppLinuxLinkState mLinkContext = {};
+};
+
+/**
+ * InitWithConfig with startDisabled=true should set disabled=true and skip
+ * link layer init.
+ */
+TEST_F(TransportLifecycleTests, InitWithConfigStartDisabled) {
+  ReInit(/*startDisabled=*/true);
+
+  EXPECT_TRUE(mTransportContext.disabled);
+  EXPECT_FALSE(mLinkContext.linkThreadRunning);
+}
+
+/**
+ * InitWithConfig with startDisabled=false should behave identically to
+ * chppTransportInit().
+ */
+TEST_F(TransportLifecycleTests, InitWithConfigStartEnabled) {
+  ReInit(/*startDisabled=*/false);
+
+  EXPECT_FALSE(mTransportContext.disabled);
+  EXPECT_TRUE(mLinkContext.linkThreadRunning);
+}
+
+/**
+ * InitWithConfig with NULL config should default to disabled=false.
+ */
+TEST_F(TransportLifecycleTests, InitWithConfigNullConfig) {
+  chppPlatformLinkShutdown(&mLinkContext);
+  chppAppDeinit(&mAppContext);
+  chppTransportDeinit(&mTransportContext);
+  memset(&mTransportContext, 0, sizeof(mTransportContext));
+  memset(&mAppContext, 0, sizeof(mAppContext));
+  memset(&mLinkContext, 0, sizeof(mLinkContext));
+  mLinkContext.linkEstablished = true;
+  mLinkContext.isLinkActive = true;
+
+  chppTransportInitWithConfig(&mTransportContext, &mAppContext, &mLinkContext,
+                              getLinuxLinkApi(), /*config=*/NULL);
+  chppAppInit(&mAppContext, &mTransportContext);
+
+  EXPECT_FALSE(mTransportContext.disabled);
+  EXPECT_TRUE(mLinkContext.linkThreadRunning);
+}
+
+/**
+ * Disable on an enabled transport should set disabled=true and purge TX queue.
+ */
+TEST_F(TransportLifecycleTests, DisableSetsDisabledAndPurgesQueue) {
+  std::thread t1(chppWorkThreadStart, &mTransportContext);
+  waitForLinkSendDone();
+
+  uint8_t *buf = (uint8_t *)chppMalloc(64);
+  memset(buf, 0xAB, 64);
+  EXPECT_TRUE(chppEnqueueTxDatagramOrFail(&mTransportContext, buf, 64));
+  // The RESET datagram from chppWorkThreadStart may still be pending, so the
+  // count could be 1 (our datagram only) or 2 (RESET + our datagram).
+  EXPECT_GT(mTransportContext.txDatagramQueue.pending, 0);
+
+  EXPECT_TRUE(chppTransportDisable(&mTransportContext));
+
+  EXPECT_TRUE(mTransportContext.disabled);
+  EXPECT_EQ(mTransportContext.txDatagramQueue.pending, 0);
+
+  chppWorkThreadStop(&mTransportContext);
+  t1.join();
+}
+
+/**
+ * Disable on an already-disabled transport should be a no-op.
+ */
+TEST_F(TransportLifecycleTests, DisableWhenAlreadyDisabledIsNoop) {
+  ReInit(/*startDisabled=*/true);
+
+  std::thread t1(chppWorkThreadStart, &mTransportContext);
+
+  EXPECT_TRUE(mTransportContext.disabled);
+  EXPECT_TRUE(chppTransportDisable(&mTransportContext));
+  EXPECT_TRUE(mTransportContext.disabled);
+
+  chppWorkThreadStop(&mTransportContext);
+  t1.join();
+}
+
+/**
+ * Enable on a disabled transport should set disabled=false.
+ */
+TEST_F(TransportLifecycleTests, EnableSetsDisabledFalse) {
+  ReInit(/*startDisabled=*/true);
+  EXPECT_TRUE(mTransportContext.disabled);
+
+  std::thread t1(chppWorkThreadStart, &mTransportContext);
+
+  EXPECT_TRUE(chppTransportEnable(&mTransportContext));
+
+  EXPECT_FALSE(mTransportContext.disabled);
+
+  chppWorkThreadStop(&mTransportContext);
+  t1.join();
+}
+
+/**
+ * Enable on an already-enabled transport should be a no-op.
+ */
+TEST_F(TransportLifecycleTests, EnableWhenAlreadyEnabledIsNoop) {
+  std::thread t1(chppWorkThreadStart, &mTransportContext);
+  waitForLinkSendDone();
+
+  EXPECT_FALSE(mTransportContext.disabled);
+  EXPECT_TRUE(chppTransportEnable(&mTransportContext));
+  EXPECT_FALSE(mTransportContext.disabled);
+
+  chppWorkThreadStop(&mTransportContext);
+  t1.join();
+}
+
+/**
+ * A full disable then enable cycle should restore the transport to a working
+ * state.
+ */
+TEST_F(TransportLifecycleTests, DisableThenEnableRoundTrip) {
+  std::thread t1(chppWorkThreadStart, &mTransportContext);
+  waitForLinkSendDone();
+
+  EXPECT_FALSE(mTransportContext.disabled);
+
+  EXPECT_TRUE(chppTransportDisable(&mTransportContext));
+  EXPECT_TRUE(mTransportContext.disabled);
+
+  EXPECT_TRUE(chppTransportEnable(&mTransportContext));
+  EXPECT_FALSE(mTransportContext.disabled);
+
+  chppWorkThreadStop(&mTransportContext);
+  t1.join();
+}
+
+/**
+ * chppRxDataCb should discard data when transport is disabled.
+ */
+TEST_F(TransportLifecycleTests, RxDataDiscardedWhenDisabled) {
+  ReInit(/*startDisabled=*/true);
+  EXPECT_TRUE(mTransportContext.disabled);
+
+  uint8_t data[] = {0x68, 0x43, 0x00, 0x00, 0x00, 0x00};
+  bool result = chppRxDataCb(&mTransportContext, data, sizeof(data));
+  // Returns false when disabled: signals the link layer to stop sending data.
+  EXPECT_FALSE(result);
+  EXPECT_EQ(mTransportContext.rxStatus.state, CHPP_STATE_PREAMBLE);
+}
+
+/**
+ * chppEnqueueTxDatagramOrFail should fail and free the buffer when disabled.
+ */
+TEST_F(TransportLifecycleTests, EnqueueTxFailsWhenDisabled) {
+  ReInit(/*startDisabled=*/true);
+  EXPECT_TRUE(mTransportContext.disabled);
+
+  uint8_t *buf = (uint8_t *)chppMalloc(32);
+  memset(buf, 0xCD, 32);
+  EXPECT_FALSE(chppEnqueueTxDatagramOrFail(&mTransportContext, buf, 32));
+  EXPECT_EQ(mTransportContext.txDatagramQueue.pending, 0);
+}
+
+/**
+ * chppWorkThreadStart with disabled transport should skip the initial reset.
+ */
+TEST_F(TransportLifecycleTests, WorkThreadStartSkipsResetWhenDisabled) {
+  ReInit(/*startDisabled=*/true);
+  EXPECT_TRUE(mTransportContext.disabled);
+
+  std::thread t1(chppWorkThreadStart, &mTransportContext);
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+
+  EXPECT_EQ(mTransportContext.resetState, CHPP_RESET_STATE_NONE);
+  EXPECT_EQ(mTransportContext.txDatagramQueue.pending, 0);
+
+  chppWorkThreadStop(&mTransportContext);
+  t1.join();
+}
 
 }  // namespace chpp::test

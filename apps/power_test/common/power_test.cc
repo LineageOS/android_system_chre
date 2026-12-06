@@ -29,6 +29,7 @@ namespace {
 #endif  // CHRE_NANOAPP_INTERNAL
 
 using chre::power_test::MessageType;
+namespace ptest = ::chre::power_test;
 
 bool nanoappStart() {
   LOGI("App started on platform ID %" PRIx64, chreGetPlatformId());
@@ -41,6 +42,51 @@ bool nanoappStart() {
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
   UNUSED_VAR(senderInstanceId);
+
+  if (eventType >= CHRE_EVENT_SENSOR_DATA_EVENT_BASE &&
+      eventType <= CHRE_EVENT_SENSOR_DATA_EVENT_BASE + 0xFF) {
+    uint8_t sensorType = eventType - CHRE_EVENT_SENSOR_DATA_EVENT_BASE;
+    const auto *header =
+        static_cast<const struct chreSensorDataHeader *>(eventData);
+    const char *sensorName =
+        ptest::EnumNameSensorType(static_cast<ptest::SensorType>(sensorType));
+
+    LOGD("Sensor data received: %s, count %" PRIu16 ", baseTimestamp %" PRIu64,
+         sensorName ? sensorName : "Unknown", header->readingCount,
+         header->baseTimestamp);
+
+    if (sensorType == CHRE_SENSOR_TYPE_ACCELEROMETER ||
+        sensorType == CHRE_SENSOR_TYPE_GYROSCOPE ||
+        sensorType == CHRE_SENSOR_TYPE_UNCALIBRATED_GYROSCOPE ||
+        sensorType == CHRE_SENSOR_TYPE_GEOMAGNETIC_FIELD ||
+        sensorType == CHRE_SENSOR_TYPE_UNCALIBRATED_GEOMAGNETIC_FIELD ||
+        sensorType == CHRE_SENSOR_TYPE_UNCALIBRATED_ACCELEROMETER) {
+      const auto *data =
+          static_cast<const struct chreSensorThreeAxisData *>(eventData);
+      uint64_t currentTimestamp = header->baseTimestamp;
+      for (uint16_t i = 0; i < data->header.readingCount; ++i) {
+        currentTimestamp += data->readings[i].timestampDelta;
+        LOGD("  Reading [%" PRIu16 "]: x=%f, y=%f, z=%f, timestamp=%" PRIu64, i,
+             data->readings[i].x, data->readings[i].y, data->readings[i].z,
+             currentTimestamp);
+      }
+    } else if (sensorType == CHRE_SENSOR_TYPE_LIGHT ||
+               sensorType == CHRE_SENSOR_TYPE_PRESSURE ||
+               sensorType == CHRE_SENSOR_TYPE_PROXIMITY ||
+               sensorType == CHRE_SENSOR_TYPE_ACCELEROMETER_TEMPERATURE ||
+               sensorType == CHRE_SENSOR_TYPE_GYROSCOPE_TEMPERATURE ||
+               sensorType == CHRE_SENSOR_TYPE_GEOMAGNETIC_FIELD_TEMPERATURE) {
+      const auto *data =
+          static_cast<const struct chreSensorFloatData *>(eventData);
+      uint64_t currentTimestamp = header->baseTimestamp;
+      for (uint16_t i = 0; i < data->header.readingCount; ++i) {
+        currentTimestamp += data->readings[i].timestampDelta;
+        LOGD("  Reading [%" PRIu16 "]: value=%f, timestamp=%" PRIu64, i,
+             data->readings[i].value, currentTimestamp);
+      }
+    }
+    return;
+  }
 
   switch (eventType) {
     case CHRE_EVENT_MESSAGE_FROM_HOST: {

@@ -34,7 +34,6 @@ namespace {
 
 using ::chre::TaskManagerSingleton;
 
-const struct chrePalSystemApi *gSystemApi = nullptr;
 const struct chrePalBleCallbacks *gCallbacks = nullptr;
 
 bool gBleEnabled = false;
@@ -240,7 +239,6 @@ bool chrePalBleApiOpen(const struct chrePalSystemApi *systemApi,
 
   bool success = false;
   if (systemApi != nullptr && callbacks != nullptr) {
-    gSystemApi = systemApi;
     gCallbacks = callbacks;
     success = true;
   }

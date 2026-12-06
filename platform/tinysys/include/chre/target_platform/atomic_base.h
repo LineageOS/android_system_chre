@@ -82,7 +82,6 @@ class AtomicBoolBase : public AtomicBase<bool> {
   }
 };
 
-#if CHRE_ATOMIC_UINT8_ENABLED
 /**
  * Base class implementation for the Atomic Uint8 type.
  */
@@ -118,7 +117,6 @@ class AtomicUint8Base : public AtomicBase<uint8_t> {
     return atomic_add_byte(&mValue, ~arg + 1);
   }
 };
-#endif  // CHRE_ATOMIC_UINT8_ENABLED
 
 /**
  * Base class implementation for the Atomic Uint32 type.

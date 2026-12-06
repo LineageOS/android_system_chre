@@ -129,6 +129,8 @@ SendEventTest::SendEventTest() : Test(CHRE_API_VERSION_1_0), mNextNum(0) {}
 
 void SendEventTest::setUp(uint32_t messageSize, const void * /* message */) {
   sInMethod = true;
+  sCallbacksInvoked = 0;
+  mNextNum = 0;
   if (messageSize != 0) {
     EXPECT_FAIL_RETURN("SendEvent message expects 0 additional bytes, got ",
                        &messageSize);

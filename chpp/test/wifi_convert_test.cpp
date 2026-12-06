@@ -43,6 +43,10 @@ void validateScanResult(const ChppWifiScanResult &chppAp,
   EXPECT_EQ(chppAp.radioChain, chreAp.radioChain);
   EXPECT_EQ(chppAp.rssiChain0, chreAp.rssiChain0);
   EXPECT_EQ(chppAp.rssiChain1, chreAp.rssiChain1);
+  EXPECT_EQ(decodeMode ? chreAp.reserved0[0] : chppAp.reserved0[0], 0);
+  EXPECT_EQ(chppAp.venueType, chreAp.venueType);
+  EXPECT_EQ(chppAp.venueGroup, chreAp.venueGroup);
+  EXPECT_EQ(chppAp.venueInfo, chreAp.venueInfo);
 
   for (size_t i = 0;
        i < (decodeMode ? sizeof(chreAp.reserved) : sizeof(chppAp.reserved));
@@ -472,7 +476,14 @@ void validateNanSessionTerminatedEvent(
   chreWifiNanSessionTerminatedEvent *decodedEvent =
       chppWifiNanSessionTerminatedEventToChre(chppEvent, outputSize);
   ASSERT_NE(decodedEvent, nullptr);
-  EXPECT_TRUE(0 == std::memcmp(&event, decodedEvent, sizeof(event)));
+  EXPECT_EQ(chppEvent->id, event.id);
+  EXPECT_EQ(chppEvent->reason, event.reason);
+  EXPECT_EQ(decodedEvent->id, event.id);
+  EXPECT_EQ(decodedEvent->reason, event.reason);
+  for (size_t i = 0; i < sizeof(chppEvent->reserved); i++) {
+    EXPECT_EQ(chppEvent->reserved[i], 0);
+    EXPECT_EQ(decodedEvent->reserved[i], 0);
+  }
 }
 
 }  // anonymous namespace
@@ -514,6 +525,10 @@ TEST(WifiConvert, SingleResult) {
       .radioChain = CHRE_WIFI_RADIO_CHAIN_0 | CHRE_WIFI_RADIO_CHAIN_1,
       .rssiChain0 = -37,
       .rssiChain1 = -42,
+      .reserved0 = {0xA5},
+      .venueType = 2,
+      .venueGroup = 1,
+      .reserved = {0xA5, 0xA5, 0xA5, 0xA5},
   };
   const chreWifiScanEvent chreEvent = {
       .version = 200,  // ignored
@@ -720,8 +735,8 @@ TEST(WifiConvert, NanSessionLostEvent) {
 }
 
 TEST(WifiConvert, NanSessionTerminatedEvent) {
-  struct chreWifiNanSessionTerminatedEvent event = {.id = 0xc001,
-                                                    .reason = CHRE_ERROR};
+  struct chreWifiNanSessionTerminatedEvent event = {
+      .id = 0xc001, .reason = CHRE_ERROR, .reserved = {0xA5, 0xA5, 0xA5}};
   validateNanSessionTerminatedEvent(event);
 }
 
@@ -729,4 +744,56 @@ TEST(WifiConvert, NanRangingParams) {
   struct chreWifiNanRangingParams params = {
       .macAddress = {0x1, 0x2, 0x3, 0x4, 0x5, 0x6}};
   validateNanRangingParams(params);
+}
+
+TEST(WifiConvert, ScanResultEncodeClamp) {
+  chreWifiScanResult chreAp = {.ssidLen = CHRE_WIFI_SSID_MAX_LEN + 1};
+
+  chreWifiScanEvent chreEvent = {
+      .version = CHRE_WIFI_SCAN_EVENT_VERSION,
+      .resultCount = 1,
+      .results = &chreAp,
+  };
+
+  ChppWifiScanEventWithHeader *chppWithHeader = nullptr;
+  size_t outputSize = 0;
+  bool result =
+      chppWifiScanEventFromChre(&chreEvent, &chppWithHeader, &outputSize);
+  ASSERT_TRUE(result);
+  ASSERT_NE(chppWithHeader, nullptr);
+
+  ChppWifiScanEvent *chppEvent = &chppWithHeader->payload;
+  const ChppWifiScanResult *chppAp =
+      (const ChppWifiScanResult *)((const uint8_t *)chppEvent +
+                                   chppEvent->results.offset);
+  EXPECT_EQ(chppAp->ssidLen, CHRE_WIFI_SSID_MAX_LEN);
+  chppFree(chppWithHeader);
+}
+
+TEST(WifiConvert, ScanResultDecodeReject) {
+  chreWifiScanResult chreAp = {.ssidLen = 4};
+
+  chreWifiScanEvent chreEvent = {
+      .version = CHRE_WIFI_SCAN_EVENT_VERSION,
+      .resultCount = 1,
+      .results = &chreAp,
+  };
+
+  ChppWifiScanEventWithHeader *chppWithHeader = nullptr;
+  size_t outputSize = 0;
+  bool result =
+      chppWifiScanEventFromChre(&chreEvent, &chppWithHeader, &outputSize);
+  ASSERT_TRUE(result);
+  ASSERT_NE(chppWithHeader, nullptr);
+
+  ChppWifiScanEvent *chppEvent = &chppWithHeader->payload;
+  ChppWifiScanResult *chppAp =
+      (ChppWifiScanResult *)((uint8_t *)chppEvent + chppEvent->results.offset);
+  chppAp->ssidLen = CHRE_WIFI_SSID_MAX_LEN + 1;  // Set invalid OOB length
+
+  size_t decodeSize = outputSize - sizeof(struct ChppAppHeader);
+  chreWifiScanEvent *decodedEvent =
+      chppWifiScanEventToChre(chppEvent, decodeSize);
+  EXPECT_EQ(decodedEvent, nullptr);
+  chppFree(chppWithHeader);
 }

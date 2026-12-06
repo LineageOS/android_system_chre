@@ -188,6 +188,10 @@ bool PresenceDecoderV1::DecodeDataElements(uint8_t data[], size_t data_size) {
             LOGE("Advertisement has incorrect action length");
             return false;
           }
+          if (num_actions >= kMaxNumActions) {
+            LOGE("Advertisement has too many actions");
+            return false;
+          }
           actions[num_actions] = data[index + de_header->header_length];
           num_actions++;
           break;

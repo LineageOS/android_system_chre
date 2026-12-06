@@ -22,7 +22,9 @@
 #include "chre/util/nanoapp/assert.h"
 #include "chre/util/nanoapp/callbacks.h"
 #include "chre/util/nanoapp/log.h"
+#include "chre/util/pigweed/rpc_common.h"
 #include "chre/util/pigweed/rpc_helper.h"
+#include "pw_rpc/channel.h"
 
 #ifndef LOG_TAG
 #define LOG_TAG "[ChreChannelOutput]"
@@ -73,16 +75,6 @@ pw::Status sendToNanoapp(uint32_t targetInstanceId, uint16_t eventType,
 
 }  // namespace
 
-void ChreServerNanoappChannelOutput::setClient(uint32_t nanoappInstanceId) {
-  if (nanoappInstanceId <= kRpcNanoappMaxId) {
-    mClientInstanceId = static_cast<uint16_t>(nanoappInstanceId);
-  } else {
-    LOGE("Nanoapp instance ID %" PRIu32 " exceeds max %" PRIu32,
-         nanoappInstanceId, kRpcNanoappMaxId);
-    CHRE_ASSERT(false);
-  }
-}
-
 size_t ChreServerNanoappChannelOutput::MaximumTransmissionUnit() {
   return CHRE_MESSAGE_TO_HOST_MAX_SIZE - sizeof(ChrePigweedNanoappMessage);
 }
@@ -92,12 +84,23 @@ pw::Status ChreServerNanoappChannelOutput::Send(
   // The permission is not enforced across nanoapps but we still need to
   // reset the value as it is only applicable to the next message.
   mPermission.getAndReset();
-  if (mClientInstanceId == 0) {
+
+  pw::Result<uint32_t> channelId = pw::rpc::ExtractChannelId(buffer);
+  if (!channelId.ok()) {
+    LOGE("Failed to extract channel ID from RPC buffer");
+    CHRE_ASSERT(false);
+    return PW_STATUS_INVALID_ARGUMENT;
+  }
+
+  uint16_t clientInstanceId =
+      static_cast<uint16_t>(channelId.value() & kRpcClientIdMask);
+
+  if (clientInstanceId == 0) {
     LOGE("Cannot send RPC to undefined nanoapp client");
     CHRE_ASSERT(false);
   }
 
-  return sendToNanoapp(mClientInstanceId, CHRE_EVENT_RPC_RESPONSE, buffer);
+  return sendToNanoapp(clientInstanceId, CHRE_EVENT_RPC_RESPONSE, buffer);
 }
 
 void ChreClientNanoappChannelOutput::setServer(uint32_t instanceId) {
@@ -124,16 +127,22 @@ pw::Status ChreClientNanoappChannelOutput::Send(
   return sendToNanoapp(mServerInstanceId, CHRE_EVENT_RPC_REQUEST, buffer);
 }
 
-void ChreServerHostChannelOutput::setHostEndpoint(uint16_t hostEndpoint) {
-  mEndpointId = hostEndpoint;
-}
-
 size_t ChreServerHostChannelOutput::MaximumTransmissionUnit() {
   return CHRE_MESSAGE_TO_HOST_MAX_SIZE - sizeof(ChrePigweedNanoappMessage);
 }
 
 pw::Status ChreServerHostChannelOutput::Send(pw::span<const std::byte> buffer) {
-  if (mEndpointId == CHRE_HOST_ENDPOINT_UNSPECIFIED) {
+  pw::Result<uint32_t> channelId = pw::rpc::ExtractChannelId(buffer);
+  if (!channelId.ok()) {
+    LOGE("Failed to extract channel ID from RPC buffer");
+    CHRE_ASSERT(false);
+    return PW_STATUS_INVALID_ARGUMENT;
+  }
+
+  uint16_t hostEndpoint =
+      static_cast<uint16_t>(channelId.value() & kRpcClientIdMask);
+
+  if (hostEndpoint == CHRE_HOST_ENDPOINT_UNSPECIFIED) {
     LOGE("Host endpoint must be specified before sending a message");
     CHRE_ASSERT(false);
   }
@@ -149,7 +158,7 @@ pw::Status ChreServerHostChannelOutput::Send(pw::span<const std::byte> buffer) {
     } else {
       memcpy(data, buffer.data(), buffer.size());
       if (!chreSendMessageWithPermissions(
-              data, buffer.size(), CHRE_MESSAGE_TYPE_RPC, mEndpointId,
+              data, buffer.size(), CHRE_MESSAGE_TYPE_RPC, hostEndpoint,
               permission, heapFreeMessageCallback)) {
         returnCode = PW_STATUS_INVALID_ARGUMENT;
       }

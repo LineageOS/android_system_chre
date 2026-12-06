@@ -44,6 +44,7 @@
 
 #include <cinttypes>
 
+#include <chre/util/macros.h>
 #include <chre/util/nanoapp/log.h>
 
 #include <shared/macros.h>
@@ -53,6 +54,38 @@
 #include "chre_api/chre.h"
 
 #define LOG_TAG "[BusyStartup]"
+
+#ifdef CHRE_NANOAPP_INTERNAL
+namespace chre {
+namespace {
+#endif  // CHRE_NANOAPP_INTERNAL
+
+/**
+ * A helper macro to perform an assertion, clean up asynchronous state,
+ * and return from the current function.
+ *
+ * This macro acts as a safe wrapper around EXPECT_FAIL_RETURN. If a failure
+ * occurs while the test host is actively waiting for a result, this macro
+ * cancels the 9-second fallback timer and resets the pending flag to prevent
+ * race conditions or firing callbacks on a terminated app.
+ */
+#define FAIL_AND_RETURN(...)         \
+  do {                               \
+    gHostQueryState.reset();         \
+    EXPECT_FAIL_RETURN(__VA_ARGS__); \
+  } while (0)
+
+/**
+ * A helper macro to perform an assertion with a uint8_t value, clean up
+ * asynchronous state, and return from the current function.
+ *
+ * This acts as a safe wrapper around EXPECT_FAIL_RETURN_UINT8.
+ */
+#define FAIL_AND_RETURN_UINT8(message, value) \
+  do {                                        \
+    gHostQueryState.reset();                  \
+    EXPECT_FAIL_RETURN_UINT8(message, value); \
+  } while (0)
 
 using nanoapp_testing::MessageType;
 
@@ -64,6 +97,40 @@ static bool gInMethod = false;
 static uint32_t gInstanceId;
 static uint32_t gTimerId;
 static uint32_t gSensorHandle;
+static bool gSensorSupported = false;
+
+/**
+ * List of candidate sensors to test, in order of preference.
+ *
+ * This test dynamically selects the first available sensor from this list.
+ * If none of these sensors are supported by the device, the sensor stage
+ * of the test is safely skipped. This ensures compatibility with devices
+ * that lack certain sensors.
+ */
+static const uint8_t kCandidateSensors[] = {
+    CHRE_SENSOR_TYPE_ACCELEROMETER,
+    CHRE_SENSOR_TYPE_GYROSCOPE,
+    CHRE_SENSOR_TYPE_GEOMAGNETIC_FIELD,
+    CHRE_SENSOR_TYPE_PRESSURE,
+};
+
+static uint8_t gSensorType;
+static uint16_t gBiasEventType = 0;
+
+/**
+ * RAII wrapper to automatically manage the gInMethod reentrancy flag.
+ * Sets the flag to true upon creation and guarantees it is set to false
+ * when the object goes out of scope, even if an early return occurs.
+ */
+class ReentrancyGuard {
+ public:
+  ReentrancyGuard() {
+    gInMethod = true;
+  }
+  ~ReentrancyGuard() {
+    gInMethod = false;
+  }
+};
 
 /**
  * Busy startup stages and total number of stages.
@@ -75,95 +142,176 @@ enum BusyStartupStage {
   BUSY_STARTUP_STAGE_COUNT,
 };
 
+/**
+ * Manages the state and fallback timer for the host's query result request.
+ */
+class HostQueryState {
+ public:
+  uint32_t timerHandle = CHRE_TIMER_INVALID;
+
+  /**
+   * Returns true if the host is actively waiting for a result.
+   */
+  bool isPending() const {
+    return timerHandle != CHRE_TIMER_INVALID;
+  }
+
+  /**
+   * Starts the 9-second fallback timer.
+   */
+  void start() {
+    if (!isPending()) {
+      timerHandle = chreTimerSet(9000000000ULL, &timerHandle, true);
+    }
+  }
+
+  /**
+   * Safely cancels the fallback timer and clears the pending state.
+   */
+  void reset() {
+    if (timerHandle != CHRE_TIMER_INVALID) {
+      chreTimerCancel(timerHandle);
+      timerHandle = CHRE_TIMER_INVALID;
+    }
+  }
+};
+
+static HostQueryState gHostQueryState;
+
 //! TestSuccessMarker object to mark success of a stage.
 TestSuccessMarker gTestSuccessMarker =
     TestSuccessMarker(BUSY_STARTUP_STAGE_COUNT);
 
 constexpr uint16_t kEventType = CHRE_EVENT_FIRST_USER_VALUE;
 
+static void sendSuccessResponse() {
+  gHostQueryState.reset();
+  sendSuccessToHost();
+}
+
+static void markStageAndCheckSuccess(BusyStartupStage stage) {
+  gTestSuccessMarker.markStageAndSuccessOnFinish(stage);
+  if (gTestSuccessMarker.isAllFinished()) {
+    gHostQueryState.reset();
+  }
+}
+
 static void checkSelfEvent(uint16_t eventType, const uint32_t *eventData) {
   if (eventType != kEventType) {
     uint32_t e = eventType;
-    EXPECT_FAIL_RETURN("Event from self, bad event type:", &e);
+    FAIL_AND_RETURN("Event from self, bad event type:", &e);
   }
   if (eventData == nullptr) {
-    EXPECT_FAIL_RETURN("Event from self, null data");
+    FAIL_AND_RETURN("Event from self, null data");
   }
   if (*eventData != gInstanceId) {
-    EXPECT_FAIL_RETURN("Event from self, bad data:", eventData);
+    FAIL_AND_RETURN("Event from self, bad data:", eventData);
   }
-  gTestSuccessMarker.markStageAndSuccessOnFinish(BUSY_STARTUP_STAGE_SELF_EVENT);
+
+  markStageAndCheckSuccess(BUSY_STARTUP_STAGE_SELF_EVENT);
 }
 
 static void checkTimerEvent(const uint32_t *eventData) {
   if (eventData == nullptr) {
-    EXPECT_FAIL_RETURN("TimerEvent, null data");
+    FAIL_AND_RETURN("TimerEvent, null data");
   }
   if (*eventData != gInstanceId) {
-    EXPECT_FAIL_RETURN("TimerEvent, bad data:", eventData);
+    FAIL_AND_RETURN("TimerEvent, bad data:", eventData);
   }
-  gTestSuccessMarker.markStageAndSuccessOnFinish(BUSY_STARTUP_STAGE_TIMER);
+
+  markStageAndCheckSuccess(BUSY_STARTUP_STAGE_TIMER);
 }
 
 static void checkSensorEvent(const void *eventData) {
   const chreSensorDataHeader *header =
       static_cast<const chreSensorDataHeader *>(eventData);
   if (header == nullptr) {
-    EXPECT_FAIL_RETURN("sensorEvent, null data");
+    FAIL_AND_RETURN("sensorEvent, null data");
   }
   if (header->sensorHandle != gSensorHandle) {
-    EXPECT_FAIL_RETURN("sensorEvent for wrong handle", &header->sensorHandle);
+    FAIL_AND_RETURN("sensorEvent for wrong handle", &header->sensorHandle);
   }
   if (header->readingCount == 0) {
-    EXPECT_FAIL_RETURN("sensorEvent has readingCount of 0");
+    FAIL_AND_RETURN("sensorEvent has readingCount of 0");
   }
   if (header->reserved != 0) {
-    EXPECT_FAIL_RETURN("sensorEvent has non-zero reserved field");
+    FAIL_AND_RETURN("sensorEvent has non-zero reserved field");
   }
 
   if (chreGetApiVersion() < CHRE_API_VERSION_1_3) {
     if (header->accuracy != 0) {
-      EXPECT_FAIL_RETURN("sensorEvent has non-zero reserved field");
+      FAIL_AND_RETURN("sensorEvent has non-zero reserved field");
     }
   } else if (header->accuracy > CHRE_SENSOR_ACCURACY_HIGH) {
-    EXPECT_FAIL_RETURN_UINT8("Sensor accuracy is not within valid range: ",
-                             header->accuracy);
+    FAIL_AND_RETURN_UINT8("Sensor accuracy is not within valid range: ",
+                          header->accuracy);
   }
 
-  gTestSuccessMarker.markStageAndSuccessOnFinish(BUSY_STARTUP_STAGE_SENSOR);
+  markStageAndCheckSuccess(BUSY_STARTUP_STAGE_SENSOR);
 }
 
 void nanoappHandleEvent(uint32_t senderInstanceId, uint16_t eventType,
                         const void *eventData) {
   if (gInMethod) {
-    EXPECT_FAIL_RETURN("CHRE reentered nanoapp");
+    FAIL_AND_RETURN("CHRE reentered nanoapp");
   }
-  gInMethod = true;
+  ReentrancyGuard guard;
   const uint32_t *intData = static_cast<const uint32_t *>(eventData);
   if (senderInstanceId == gInstanceId) {
     checkSelfEvent(eventType, intData);
 
   } else if (senderInstanceId == CHRE_INSTANCE_ID) {
-    if (eventType == CHRE_EVENT_TIMER) {
-      checkTimerEvent(intData);
-    } else if (eventType == CHRE_EVENT_SENSOR_ACCELEROMETER_DATA) {
+    if (eventType == CHRE_EVENT_MESSAGE_FROM_HOST) {
+      auto *msg = static_cast<const chreMessageFromHostData *>(eventData);
+      if (msg->messageType ==
+          static_cast<uint32_t>(nanoapp_testing::MessageType::kQueryResult)) {
+        if (gHostQueryState.isPending()) {
+          LOGW("Host query already pending, ignoring");
+        } else {
+          if (gTestSuccessMarker.isAllFinished()) {
+            sendSuccessResponse();
+          } else {
+            gHostQueryState.start();
+          }
+        }
+      } else {
+        LOGE("Unexpected message type 0x%" PRIx32, msg->messageType);
+      }
+    } else if (eventType == CHRE_EVENT_TIMER) {
+      if (eventData == &gHostQueryState.timerHandle) {
+        gHostQueryState.reset();
+        if (!gTestSuccessMarker.isAllFinished()) {
+          LOGE(
+              "Busy Startup Timeout! Stages complete: Self=%d, Timer=%d, "
+              "Sensor=%d",
+              gTestSuccessMarker.isStageMarked(BUSY_STARTUP_STAGE_SELF_EVENT),
+              gTestSuccessMarker.isStageMarked(BUSY_STARTUP_STAGE_TIMER),
+              gTestSuccessMarker.isStageMarked(BUSY_STARTUP_STAGE_SENSOR));
+          nanoapp_testing::sendFailureToHost(
+              "Timeout waiting for busy startup stages");
+        }
+      } else {
+        checkTimerEvent(intData);
+      }
+    } else if (gSensorSupported &&
+               eventType == CHRE_EVENT_SENSOR_DATA_EVENT_BASE + gSensorType) {
       checkSensorEvent(eventData);
     } else if (eventType == CHRE_EVENT_SENSOR_SAMPLING_CHANGE ||
-               eventType == CHRE_EVENT_SENSOR_ACCELEROMETER_BIAS_INFO) {
+               (gSensorSupported && gBiasEventType != 0 &&
+                eventType == gBiasEventType)) {
       // This could have been generated when we configured the
       // sensor.  We just ignore it.
     } else {
       uint32_t e = eventType;
-      EXPECT_FAIL_RETURN("Unexpected event from CHRE:", &e);
+      FAIL_AND_RETURN("Unexpected event from CHRE:", &e);
     }
   } else {
-    EXPECT_FAIL_RETURN("Unexpected senderInstanceId", &senderInstanceId);
+    FAIL_AND_RETURN("Unexpected senderInstanceId", &senderInstanceId);
   }
-  gInMethod = false;
 }
 
 bool nanoappStart(void) {
-  gInMethod = true;
+  ReentrancyGuard guard;
   void *ptr = chreHeapAlloc(15);
   if (ptr == nullptr) {
     // TODO(b/32326854): We're not able to send messages from
@@ -197,36 +345,69 @@ bool nanoappStart(void) {
   // calling other methods.
   chreHeapFree(ptr);
 
-  // Confirm we can find and configure a sensor.
-  if (!chreSensorFindDefault(CHRE_SENSOR_TYPE_ACCELEROMETER, &gSensorHandle)) {
-    LOGE("Failed sensorFindDefault in start");
-    return false;
+  // Dynamically find a supported sensor
+  gSensorSupported = false;
+  for (size_t i = 0; i < ARRAY_SIZE(kCandidateSensors); ++i) {
+    uint8_t sensorType = kCandidateSensors[i];
+    if (chreSensorFindDefault(sensorType, &gSensorHandle)) {
+      gSensorType = sensorType;
+      gSensorSupported = true;
+
+      // Set the corresponding bias event ID to ignore later
+      if (sensorType == CHRE_SENSOR_TYPE_ACCELEROMETER) {
+        gBiasEventType = CHRE_EVENT_SENSOR_ACCELEROMETER_BIAS_INFO;
+      } else if (sensorType == CHRE_SENSOR_TYPE_GYROSCOPE) {
+        gBiasEventType = CHRE_EVENT_SENSOR_GYROSCOPE_BIAS_INFO;
+      } else if (sensorType == CHRE_SENSOR_TYPE_GEOMAGNETIC_FIELD) {
+        gBiasEventType = CHRE_EVENT_SENSOR_GEOMAGNETIC_FIELD_BIAS_INFO;
+      }
+
+      LOGI("Selected sensor type %" PRIu8 " for test", gSensorType);
+      break;
+    }
   }
 
-  // Configure accel request at 50 Hz (reasonable rate, e.g. for AR)
-  // TODO: Add a way to find the range of possible sample rates
-  if (!chreSensorConfigure(gSensorHandle, CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
-                           20 * nanoapp_testing::kOneMillisecondInNanoseconds,
-                           CHRE_SENSOR_LATENCY_ASAP)) {
-    LOGE("Failed sensorConfigure in start");
-    return false;
+  if (gSensorSupported) {
+    // Configure sensor request at 50 Hz (reasonable rate, e.g. for AR)
+    // TODO(b/517651843): Add a way to find the range of possible sample rates
+    if (!chreSensorConfigure(gSensorHandle,
+                             CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
+                             20 * nanoapp_testing::kOneMillisecondInNanoseconds,
+                             CHRE_SENSOR_LATENCY_ASAP)) {
+      LOGE("Failed sensorConfigure in start");
+      return false;
+    }
+  } else {
+    LOGW("No candidate sensors supported, skipping sensor stage");
+    markStageAndCheckSuccess(BUSY_STARTUP_STAGE_SENSOR);
   }
 
   // TODO(b/32326854): Confirm we can send a message to the host.
 
-  gInMethod = false;
   return true;
 }
 
 void nanoappEnd(void) {
-  if (!chreSensorConfigureModeOnly(gSensorHandle,
-                                   CHRE_SENSOR_CONFIGURE_MODE_DONE)) {
-    EXPECT_FAIL_RETURN("Unable to configure sensor mode to DONE");
+  if (gSensorSupported && !chreSensorConfigureModeOnly(
+                              gSensorHandle, CHRE_SENSOR_CONFIGURE_MODE_DONE)) {
+    FAIL_AND_RETURN("Unable to configure sensor mode to DONE");
   }
 
   if (gInMethod) {
     // This message won't be noticed by the host; but hopefully the
     // fatal failure prevents a clean unload of the app and fails the test.
-    EXPECT_FAIL_RETURN("nanoappEnd called in reentrant manner");
+    FAIL_AND_RETURN("nanoappEnd called in reentrant manner");
   }
 }
+
+#ifdef CHRE_NANOAPP_INTERNAL
+}  // anonymous namespace
+}  // namespace chre
+
+#include "chre/platform/static_nanoapp_init.h"
+#include "chre/util/nanoapp/app_id.h"
+#include "chre/util/system/napp_permissions.h"
+
+CHRE_STATIC_NANOAPP_INIT(BusyStartup, 0x476f6f6754fffffc, 0x00000000,
+                         chre::NanoappPermissions::CHRE_PERMS_NONE);
+#endif  // CHRE_NANOAPP_INTERNAL

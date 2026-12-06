@@ -15,7 +15,7 @@
  */
 package com.google.android.chre.test.chqts;
 
-import org.junit.Assert;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 /**
  * These values come from nanoapps/general_test/test_names.h and
@@ -326,6 +326,16 @@ public class ContextHubTestConstants {
         SERVICE_MESSAGE(0x0406),
 
         /**
+         * Explicit command to query a cached test result from a nanoapp.
+         *
+         * Used primarily for static nanoapps that perform their workload during
+         * boot and cache the result for the Host to query later. The nanoapp
+         * must respond to this message with a definitive test result:
+         * SUCCESS, FAILURE, or SKIPPED.
+         */
+        QUERY_RESULT(0x0407),
+
+        /**
          * Explicit command to tear down a statically loaded test nanoapp.
          *
          * Sent by the Host during deinit() so the static nanoapp can reset
@@ -369,8 +379,8 @@ public class ContextHubTestConstants {
                 }
             }
 
-            Assert.fail("Unknown MessageType (" + value + ") from "
-                        + errorMessage);
+            assertWithMessage("Unknown MessageType (" + value + ") from "
+                        + errorMessage).fail();
             // Will never get here.
             return MessageType.INVALID_MESSAGE_TYPE;
         }

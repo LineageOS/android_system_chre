@@ -43,13 +43,17 @@ PlatformNanoapp::~PlatformNanoapp() {
   }
 }
 
+bool PlatformNanoappBase::initNanoapp() {
+  return mIsStatic || dlinit(mDsoHandle) == 0;
+}
+
 bool PlatformNanoapp::start() {
   // Invoke the start entry point after successfully opening the app
   if (!isUimgApp()) {
     slpiForceBigImage();
   }
 
-  return openNanoapp() && mAppInfo->entryPoints.start();
+  return openNanoapp() && initNanoapp() && mAppInfo->entryPoints.start();
 }
 
 void PlatformNanoapp::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
@@ -79,7 +83,9 @@ void PlatformNanoapp::invokeEventFreeCallback(
 void PlatformNanoapp::invokeMessageFreeCallback(
     chreMessageFreeFunction *function, void *message,
     const size_t messageSize) const {
-  function(message, messageSize);
+  if (function != nullptr) {
+    function(message, messageSize);
+  }
 }
 
 bool PlatformNanoappBase::setAppInfo(uint64_t appId, uint32_t appVersion,
@@ -150,8 +156,10 @@ bool PlatformNanoappBase::copyNanoappFragment(const void *buffer,
 
 void PlatformNanoappBase::loadStatic(const struct chreNslNanoappInfo *appInfo) {
   CHRE_ASSERT(!isLoaded());
+  CHRE_ASSERT(appInfo != nullptr);
   mIsStatic = true;
   mAppInfo = appInfo;
+  mIsUimgApp = appInfo->isTcmNanoapp;
 }
 
 bool PlatformNanoappBase::isLoaded() const {
@@ -174,21 +182,19 @@ void PlatformNanoappBase::closeNanoapp() {
   }
 }
 
-#if CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 bool PlatformNanoapp::isOpen() const {
-  return mIsStatic || (mDsoHandle != nullptr);
+  // Note: mDsoHandle and mAppBinary will always be nullptr for static nanoapps
+  return mIsStatic || mDsoHandle != nullptr;
 }
 
 bool PlatformNanoapp::openNanoapp() {
-  if (isOpen()) return true;
-#else
-bool PlatformNanoappBase::openNanoapp() {
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
+  if (isOpen()) {
+    return true;
+  }
+
   bool success = false;
 
-  if (mIsStatic) {
-    success = true;
-  } else if (mAppBinary != nullptr) {
+  if (mAppBinary != nullptr) {
     success = openNanoappFromBuffer();
   } else if (mAppFilename != nullptr) {
     success = openNanoappFromFile();
@@ -221,10 +227,14 @@ bool PlatformNanoappBase::openNanoappFromBuffer() {
 
   mDsoHandle = dlopenbuf(filename, static_cast<const char *>(mAppBinary),
                          static_cast<int>(mAppBinaryLen), RTLD_NOW);
+
+  bool success = verifyNanoappInfo();
+
+  dlclosebinary(mDsoHandle);
   memoryFreeBigImage(mAppBinary);
   mAppBinary = nullptr;
 
-  return verifyNanoappInfo();
+  return success;
 }
 
 bool PlatformNanoappBase::openNanoappFromFile() {

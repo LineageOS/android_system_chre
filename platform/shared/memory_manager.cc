@@ -17,6 +17,7 @@
 #include "chre/platform/memory_manager.h"
 
 #include "chre/platform/assert.h"
+#include "chre/util/macros.h"
 #include "chre/util/system/debug_dump.h"
 
 namespace chre {
@@ -117,6 +118,12 @@ void MemoryManager::logStateToBuffer(DebugDumpWrapper &debugDump) const {
       "\nNanoapp heap usage: %zu bytes allocated, %zu peak bytes"
       " allocated, count %zu\n",
       getTotalAllocatedBytes(), getPeakAllocatedBytes(), getAllocationCount());
+
+  logPlatformStateToBuffer(debugDump);
 }
+
+WEAK_SYMBOL
+void MemoryManager::logPlatformStateToBuffer(
+    DebugDumpWrapper & /* debugDump */) const {}
 
 }  // namespace chre

@@ -22,9 +22,29 @@
 #include "chre/core/timer_pool.h"
 #include "chre/platform/atomic.h"
 #include "chre/platform/platform_sensor.h"
+#include "chre/util/dynamic_vector.h"
 #include "chre/util/optional.h"
 
 namespace chre {
+
+/**
+ * Specifies the intent of a sensor request modification.
+ */
+enum class SensorRequestAction : uint8_t {
+  Add = 0,
+  Update,
+  Remove,
+};
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+/**
+ * Specifies the processing state of an asynchronous sensor request.
+ */
+enum class SensorAsyncRequestState : uint8_t {
+  Pending = 0,
+  InFlight,
+};
+#endif
 
 /**
  * Represents a sensor in the system that is exposed to nanoapps in CHRE.
@@ -152,6 +172,11 @@ class Sensor : public PlatformSensor {
   void cancelPendingFlushRequestTimer();
 
   /**
+   * Cancels the pending timeout timer associated with a configure request.
+   */
+  void cancelPendingConfigureRequestTimer();
+
+  /**
    * Sets the timer handle used to time out an active flush request for this
    * sensor.
    *
@@ -159,6 +184,16 @@ class Sensor : public PlatformSensor {
    */
   void setFlushRequestTimerHandle(TimerHandle handle) {
     mFlushRequestTimerHandle = handle;
+  }
+
+  /**
+   * Sets the timer handle used to time out an active configure request for this
+   * sensor.
+   *
+   * @param handle Timer handle for the current configure request.
+   */
+  void setConfigureRequestTimerHandle(TimerHandle handle) {
+    mConfigureRequestTimerHandle = handle;
   }
 
   /**
@@ -209,7 +244,8 @@ class Sensor : public PlatformSensor {
    * @param status A non-null pointer to chreSensorSamplingStatus to populate
    * @return true if the sampling status has been successfully obtained.
    */
-  bool getSamplingStatus(struct chreSensorSamplingStatus *status) const;
+  bool getSamplingStatus(struct chreSensorSamplingStatus *status) const
+      CHRE_EXCLUDES(mSamplingStatusMutex);
 
   /**
    * Sets the current status of this sensor in the CHRE API format.
@@ -218,11 +254,116 @@ class Sensor : public PlatformSensor {
    *
    * @param status The current sampling status.
    */
-  void setSamplingStatus(const struct chreSensorSamplingStatus &status);
+  void setSamplingStatus(const struct chreSensorSamplingStatus &status)
+      CHRE_EXCLUDES(mSamplingStatusMutex);
 
   const char *getSensorTypeName() const {
     return SensorTypeHelpers::getSensorTypeName(getSensorType());
   }
+
+  /**
+   * @return The timestamp of the last sample received for this sensor.
+   */
+  uint64_t getLastSampleTimestamp() const {
+    return mLastSampleTimestamp;
+  }
+
+  /**
+   * Sets the timestamp of the last sample received for this sensor.
+   *
+   * @param timestamp The timestamp of the last sample.
+   */
+  void setLastSampleTimestamp(uint64_t timestamp) {
+    mLastSampleTimestamp = timestamp;
+  }
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  /**
+   * A wrapper for a SensorRequest that also contains a cookie, state, and
+   * intent.
+   */
+  struct SensorRequestWithCookie {
+    SensorRequestWithCookie(SensorRequest requestInput, const void *cookieInput)
+        : request(requestInput),
+          cookie(cookieInput),
+          state(SensorAsyncRequestState::Pending),
+          action(SensorRequestAction::Add) {}
+
+    //! The requested parameters for this modification.
+    SensorRequest request;
+    //! An opaque cookie provided by the nanoapp.
+    const void *cookie;
+    //! The processing state of this request.
+    SensorAsyncRequestState state;
+    //! The sensor's previous aggregated maximal request before this
+    //! modification.
+    Optional<SensorRequest> prevSensorMaximalRequest;
+    //! The nanoapp's previous request before this modification (used for update
+    //! rollbacks).
+    Optional<SensorRequest> prevNanoappRequest;
+    //! The intent of this modification.
+    SensorRequestAction action;
+  };
+
+  /**
+   * Marks the front pending request as in-flight.
+   *
+   * @param prevRequest The previous sensor request to roll back if needed.
+   * @param action The action intent of this request.
+   * @param prevNanoappRequest The previous nanoapp request if this is an
+   * update.
+   */
+  void markNextRequestInFlight(
+      const SensorRequest &prevRequest, SensorRequestAction action,
+      const Optional<SensorRequest> &prevNanoappRequest =
+          Optional<SensorRequest>());
+
+  /**
+   * @return A pointer to the in-flight request, or nullptr if there is none.
+   */
+  const SensorRequestWithCookie *getInFlightRequest() const {
+    return (!mPendingSensorRequests.empty() &&
+            mPendingSensorRequests.front().state ==
+                SensorAsyncRequestState::InFlight)
+               ? &mPendingSensorRequests.front()
+               : nullptr;
+  }
+
+  /**
+   * @return true if there is an in-flight asynchronous configuration request.
+   */
+  bool isRequestInFlight() const {
+    return !mPendingSensorRequests.empty() &&
+           mPendingSensorRequests.front().state ==
+               SensorAsyncRequestState::InFlight;
+  }
+
+  bool addSensorRequest(SensorRequest request, const void *cookie) {
+    if (!mPendingSensorRequests.emplace_back(std::move(request), cookie)) {
+      LOG_OOM();
+      return false;
+    }
+    return true;
+  }
+
+  /**
+   * @return true if there are pending asynchronous sensor requests in the
+   * queue.
+   */
+  bool hasPendingRequests() const {
+    return !mPendingSensorRequests.empty();
+  }
+
+  /**
+   * @return The next pending request.
+   */
+  SensorRequestWithCookie getNextPendingRequest();
+
+  /**
+   * Pops the next pending request from the queue.
+   */
+  void popNextPendingRequest();
+#endif
 
  private:
   size_t getLastEventSize() {
@@ -237,7 +378,8 @@ class Sensor : public PlatformSensor {
   static Mutex mSamplingStatusMutex;
 
   //! The latest sampling status provided by the sensor.
-  struct chreSensorSamplingStatus mSamplingStatus = {};
+  struct chreSensorSamplingStatus mSamplingStatus
+      CHRE_GUARDED_BY(mSamplingStatusMutex) = {};
 
   //! Set to true only when this sensor is currently active and we have a copy
   //! of the most recent event in lastEvent.
@@ -254,8 +396,19 @@ class Sensor : public PlatformSensor {
   //! The timeout timer handle for the current flush request.
   TimerHandle mFlushRequestTimerHandle = CHRE_TIMER_INVALID;
 
+  //! The timeout timer handle for the current configure request.
+  TimerHandle mConfigureRequestTimerHandle = CHRE_TIMER_INVALID;
+
   //! True if a flush request is pending for this sensor.
   AtomicBool mFlushRequestPending;
+
+  //! The timestamp of the last sample received.
+  uint64_t mLastSampleTimestamp = 0;
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  //! A queue of sensor requests that are awaiting to be applied asynchronously.
+  DynamicVector<SensorRequestWithCookie> mPendingSensorRequests;
+#endif
 };
 
 }  // namespace chre

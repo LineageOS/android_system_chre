@@ -21,7 +21,6 @@
 #include "chre_api/chre/re.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_re_fake.h"
-// #include "util/gtl/flat_set.h"
 
 // This file provides helper time-related functions that overrides re CHRE API
 // calls with their common uses in unit tests.

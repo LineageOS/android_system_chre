@@ -28,7 +28,7 @@ static_assert(CHRE_PLATFORM_ID <= UINT64_MAX,
               "Platform ID must fit in 64 bits");
 
 extern "C" DLL_EXPORT const uint16_t _chrePatchVersion
-    __attribute__((section(".unstable_id"))) __attribute__((aligned(8))) =
+    CHRE_SECTION_UNSTABLE_ID __attribute__((aligned(8))) =
         CHRE_PATCH_VERSION;
 
 DLL_EXPORT uint32_t chreGetApiVersion(void) {

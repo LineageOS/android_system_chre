@@ -19,6 +19,11 @@
 #include <shared/macros.h>
 #include <shared/send_message.h>
 
+#ifndef NANOAPP_ID
+#define NANOAPP_ID 0x476f6f6754000000
+#define NANOAPP_VERSION 0x00000000
+#endif
+
 using nanoapp_testing::sendFailureToHost;
 
 namespace general_test {

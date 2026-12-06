@@ -20,6 +20,9 @@ import static android.Manifest.permission.BLUETOOTH_CONNECT;
 import static android.Manifest.permission.BLUETOOTH_PRIVILEGED;
 import static android.Manifest.permission.BLUETOOTH_SCAN;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.Manifest;
 import android.app.Instrumentation;
 import android.content.Context;
@@ -53,8 +56,6 @@ import com.google.android.chre.nanoapp.proto.ChreTestCommon;
 import com.google.android.utils.chre.BleHostClientUtil;
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.protobuf.InvalidProtocolBufferException;
-
-import org.junit.Assert;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -285,7 +286,7 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
                 // Add a short delay to make sure the stop command did not cause issues.
                 Thread.sleep(10000);
             } catch (InterruptedException e) {
-                Assert.fail(e.getMessage());
+                assertWithMessage(e.getMessage()).fail();
             }
         }
 
@@ -325,21 +326,23 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
         sendMessageToNanoApp(message);
 
         boolean success = mCountDownLatch.await(30, TimeUnit.SECONDS);
-        Assert.assertTrue("Timeout waiting for signal: wifi scan monitor restart test", success);
+        assertWithMessage("Timeout waiting for signal: wifi scan monitor restart test")
+                .that(success).isTrue();
 
         if ((mCapabilities.getWifi() & WIFI_CAPABILITIES_SCAN_MONITORING) != 0) {
             WifiManager manager =
                     (WifiManager)
                             mInstrumentation.getContext().getSystemService(Context.WIFI_SERVICE);
-            Assert.assertNotNull(manager);
+            assertThat(manager).isNotNull();
 
             mWifiScanMonitorTriggered.set(false);
             mCountDownLatch = new CountDownLatch(1);
-            Assert.assertTrue(manager.startScan());
+            assertThat(manager.startScan()).isTrue();
 
             success = mCountDownLatch.await(30, TimeUnit.SECONDS);
-            Assert.assertTrue("Timeout waiting for signal: trigger scan monitor", success);
-            Assert.assertTrue(mWifiScanMonitorTriggered.get());
+            assertWithMessage("Timeout waiting for signal: trigger scan monitor")
+                    .that(success).isTrue();
+            assertThat(mWifiScanMonitorTriggered.get()).isTrue();
             checkTestFailure();
         }
 
@@ -351,7 +354,7 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
         try {
             Thread.sleep(1000);
         } catch (InterruptedException e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
     }
 
@@ -364,7 +367,8 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
         mInstrumentation.getUiAutomation().adoptShellPermissionIdentity(BLUETOOTH_SCAN,
                 BLUETOOTH_CONNECT, BLUETOOTH_PRIVILEGED, ACCESS_FINE_LOCATION);
         BleHostClientUtil bleClient = new BleHostClientUtil(mInstrumentation.getContext());
-        Assert.assertTrue("BLE capabilities are available", bleClient.isBleAvailable());
+        assertWithMessage("BLE capabilities are available")
+                .that(bleClient.isBleAvailable()).isTrue();
 
         while (true) {
             mCountDownLatch = new CountDownLatch(1);
@@ -386,7 +390,7 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
         }
 
         if (mChreReset.get()) {
-            Assert.fail("CHRE reset during the test");
+            assertWithMessage("CHRE reset during the test").fail();
         }
     }
 
@@ -407,7 +411,7 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
     private void sendMessageToNanoApp(NanoAppMessage message) {
         int result = mContextHubClient.sendMessageToNanoApp(message);
         if (result != ContextHubTransaction.RESULT_SUCCESS) {
-            Assert.fail("Failed to send message: result = " + result);
+            assertWithMessage("Failed to send message: result = " + result).fail();
         }
     }
 
@@ -415,10 +419,10 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
         if (mTestResult.get() != null
                 && mTestResult.get().getCode() == ChreTestCommon.TestResult.Code.FAILED) {
             if (mTestResult.get().hasErrorMessage()) {
-                Assert.fail(new String(mTestResult.get().getErrorMessage().toByteArray(),
-                        StandardCharsets.UTF_8));
+                assertWithMessage(new String(mTestResult.get().getErrorMessage().toByteArray(),
+                        StandardCharsets.UTF_8)).fail();
             } else {
-                Assert.fail("Stress test failed");
+                assertWithMessage("Stress test failed").fail();
             }
         }
     }
@@ -499,7 +503,7 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
     private void runApWifiScanLoad() {
         WifiManager wm =
                 (WifiManager) mInstrumentation.getContext().getSystemService(Context.WIFI_SERVICE);
-        Assert.assertNotNull("WifiManager not found", wm);
+        assertWithMessage("WifiManager not found").that(wm).isNotNull();
 
         Log.i(TAG, "[AP_LOAD] Starting WiFi Scan load...");
         while (!mStopApStress.get() && !Thread.currentThread().isInterrupted()) {
@@ -520,7 +524,7 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
         LocationManager lm =
                 (LocationManager)
                         mInstrumentation.getContext().getSystemService(Context.LOCATION_SERVICE);
-        Assert.assertNotNull("LocationManager not found", lm);
+        assertWithMessage("LocationManager not found").that(lm).isNotNull();
 
         LocationListener listener =
                 new LocationListener() {
@@ -580,7 +584,7 @@ public class ContextHubStressTestExecutor extends ContextHubClientCallback {
         SensorManager sm =
                 (SensorManager)
                         mInstrumentation.getContext().getSystemService(Context.SENSOR_SERVICE);
-        Assert.assertNotNull("SensorManager not found", sm);
+        assertWithMessage("SensorManager not found").that(sm).isNotNull();
 
         Log.i(TAG, "[AP_LOAD] Starting AP Sensor load");
         List<Sensor> sensors = sm.getSensorList(Sensor.TYPE_ALL);

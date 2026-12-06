@@ -14,10 +14,11 @@
  * limitations under the License.
  */
 
-#include <cstdint>
-
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+
+#include <cstdint>
+
 #include "location/lbs/contexthub/test_suite/chre_fake_api/helpers/gnss_helpers.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/helpers/re_helpers.h"
 #include "location/lbs/contexthub/test_suite/chre_unit_test.h"
@@ -38,9 +39,7 @@ void callGetTimeTwice() {
   chreGetTime();
 }
 
-bool canRunGnss() {
-  return chreGnssGetCapabilities() != 0;
-}
+bool canRunGnss() { return chreGnssGetCapabilities() != 0; }
 
 // Defines a test case named TestCaseOne that belongs to the SomeNanoappTest
 // suite, automatically handling the CHRE test fixture setup. This Macro

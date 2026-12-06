@@ -16,6 +16,8 @@
 
 package com.google.android.chre.test.crossvalidator;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubClient;
 import android.hardware.location.ContextHubClientCallback;
 import android.hardware.location.ContextHubInfo;
@@ -44,6 +46,8 @@ abstract class ChreCrossValidatorBase {
     protected final ContextHubClient mContextHubClient;
     private final ContextHubInfo mContextHubInfo;
     protected final NanoAppBinary mNappBinary;
+    protected final boolean mIsStatic;
+    protected final long mNanoAppId;
 
     protected CountDownLatch mAwaitDataLatch = new CountDownLatch(1);
 
@@ -51,8 +55,14 @@ abstract class ChreCrossValidatorBase {
     protected AtomicBoolean mCollectingData = new AtomicBoolean(false);
 
     /**
-    * Construct ChreCrossValidatorBase object with configuration that will parse messages back from
-    * the nanoapp assuming they are datapoints to compare against AP data.
+     * Subclasses must provide their specific protocol buffer's teardown message type.
+     */
+    protected abstract int getTeardownMessageType();
+
+    /**
+    * Constructs a ChreCrossValidatorBase object for dynamic mode,
+    * that will parse messages back from the nanoapp assuming they are datapoints
+    * to compare against AP data.
     *
     * @param contextHubManager The manager of the system context hub.
     * @param contextHubInfo The info of the context hub that will be used.
@@ -62,13 +72,58 @@ abstract class ChreCrossValidatorBase {
     /*package*/
     ChreCrossValidatorBase(ContextHubManager contextHubManager, ContextHubInfo contextHubInfo,
               NanoAppBinary nanoAppBinary) {
+        this(contextHubManager,
+                contextHubInfo,
+                nanoAppBinary,
+                nanoAppBinary.getNanoAppId(),
+                false);
+    }
+
+    /**
+     * Constructs a ChreCrossValidatorBase object for static mode.
+     * Parses messages back from a baked-in firmware nanoapp, assuming they are
+     * datapoints to compare against AP data.
+     *
+     * @param nanoAppId The 64-bit ID of the statically loaded cross-validator nanoapp that will
+     * be used to request CHRE side data.
+     */
+    /*package*/
+    ChreCrossValidatorBase(ContextHubManager contextHubManager, ContextHubInfo contextHubInfo,
+              long nanoAppId) {
+        this(contextHubManager,
+                contextHubInfo,
+                null,
+                nanoAppId,
+                true);
+    }
+
+    private ChreCrossValidatorBase(ContextHubManager contextHubManager,
+                ContextHubInfo contextHubInfo, NanoAppBinary nanoAppBinary,
+                        long nanoAppId, boolean isStatic) {
         mContextHubManager = contextHubManager;
         mContextHubInfo = contextHubInfo;
         mNappBinary = nanoAppBinary;
-        ContextHubClientCallback callback = new ContextHubClientCallback() {
+        mNanoAppId = nanoAppId;
+        mIsStatic = isStatic;
+
+        mContextHubClient = mContextHubManager.createClient(mContextHubInfo, createCallback());
+    }
+
+    /**
+     * Creates a ContextHubClientCallback to handle incoming events from the Context Hub.
+     *
+     * This callback listens for messages from the target nanoapp (identified by mNanoAppId)
+     * and routes them for parsing when data collection is active. It also intercepts
+     * hub reset events and flags an error, which will safely abort the
+     * current cross-validation sequence.
+     *
+     * @return A configured ContextHubClientCallback instance.
+     */
+    private ContextHubClientCallback createCallback() {
+        return new ContextHubClientCallback() {
             @Override
             public void onMessageFromNanoApp(ContextHubClient client, NanoAppMessage message) {
-                if (mCollectingData.get() && message.getNanoAppId() == mNappBinary.getNanoAppId()) {
+                if (mCollectingData.get() && message.getNanoAppId() == mNanoAppId) {
                     parseDataFromNanoAppMessage(message);
                 }
             }
@@ -78,7 +133,6 @@ abstract class ChreCrossValidatorBase {
                 setErrorStr("Context Hub reset occurred");
             }
         };
-        mContextHubClient = mContextHubManager.createClient(mContextHubInfo, callback);
     }
 
     /**
@@ -87,8 +141,12 @@ abstract class ChreCrossValidatorBase {
      * needed. Should be called in @Before methods of tests.
      */
     public void init() throws AssertionError {
-        // Load cross validator nanoapp
-        ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNappBinary);
+        if (!mIsStatic) {
+            ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo, mNappBinary);
+        } else {
+            ChreTestUtil.assertNanoAppLoaded(mContextHubManager, mContextHubInfo, mNanoAppId);
+            sendTeardownMessage();
+        }
     }
 
     /**
@@ -104,9 +162,12 @@ abstract class ChreCrossValidatorBase {
     */
     public void deinit() throws AssertionError {
         mCollectingData.set(false);
-        // Unload cross validator nanoapp
-        ChreTestUtil.unloadNanoAppAssertSuccess(
-                mContextHubManager, mContextHubInfo, mNappBinary.getNanoAppId());
+        if (!mIsStatic) {
+            ChreTestUtil.unloadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mNanoAppId);
+        } else {
+            sendTeardownMessage();
+        }
         closeContextHubConnection();
         unregisterApDataListener();
     }
@@ -153,10 +214,30 @@ abstract class ChreCrossValidatorBase {
      * Reloads the cross-validation nanoapp.
      */
     protected void reloadNanoApp() {
-        ChreTestUtil.unloadNanoAppAssertSuccess(
-                mContextHubManager, mContextHubInfo, mNappBinary.getNanoAppId());
-        ChreTestUtil.loadNanoAppAssertSuccess(
-                mContextHubManager, mContextHubInfo, mNappBinary);
+        if (!mIsStatic) {
+            ChreTestUtil.unloadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mNanoAppId);
+            ChreTestUtil.loadNanoAppAssertSuccess(
+                    mContextHubManager, mContextHubInfo, mNappBinary);
+        } else {
+            sendTeardownMessage();
+        }
+    }
+
+    /**
+     * Sends the teardown message to reset a static nanoapp's internal state.
+     */
+    private void sendTeardownMessage() {
+        NanoAppMessage teardownMessage = NanoAppMessage.createMessageToNanoApp(
+                mNanoAppId,
+                getTeardownMessageType(),
+                new byte[0]
+        );
+
+        int result = mContextHubClient.sendMessageToNanoApp(teardownMessage);
+        assertWithMessage("Failed to send teardown message to static nanoapp")
+                .that(result)
+                .isEqualTo(ContextHubTransaction.RESULT_SUCCESS);
     }
 
     // Methods below implemented by concrete subclasses

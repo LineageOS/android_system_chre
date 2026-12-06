@@ -42,6 +42,7 @@ class TestAllocator : public pw::Allocator {
 
   MOCK_METHOD(void *, DoAllocate, (Layout layout), (override));
   MOCK_METHOD(void, DoDeallocate, (void *ptr), (override));
+  MOCK_METHOD(bool, DoResize, (void *ptr, size_t new_size), (override));
 };
 
 TEST(pwAllocatorProviderTest, TestAllocate) {

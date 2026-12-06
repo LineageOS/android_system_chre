@@ -324,12 +324,13 @@ bool MessageRouter::unregisterMessageHub(MessageHubId fromMessageHubId) {
     }
 
     bool success = false;
-    for (MessageHubRecord &messageHubRecord : mMessageHubs) {
-      if (messageHubRecord.info.id == fromMessageHubId) {
-        mMessageHubs.erase(&messageHubRecord);
+    for (size_t i = 0; i < mMessageHubs.size();) {
+      if (mMessageHubs[i].info.id == fromMessageHubId) {
+        mMessageHubs.erase(&mMessageHubs[i]);
         success = true;
       } else {
-        hubsToNotify.push_back(messageHubRecord.callback);
+        hubsToNotify.push_back(mMessageHubs[i].callback);
+        ++i;
       }
     }
     if (!success) {
@@ -598,10 +599,6 @@ bool MessageRouter::onEndpointRegistrationStateChanged(
   }
 
   for (const MessageHubRecord &messageHubRecord : *messageHubRecords) {
-    if (messageHubRecord.info.id == messageHubId) {
-      continue;
-    }
-
     if (isRegistered) {
       messageHubRecord.callback->onEndpointRegistered(messageHubId, endpointId);
     } else {
@@ -688,8 +685,8 @@ bool MessageRouter::checkIfEndpointExists(
 SessionId MessageRouter::getNextSessionIdLocked() {
   constexpr size_t kMaxIterations = 10;
 
-  if (mNextSessionId >= kReservedSessionId) {
-    mNextSessionId = 0;
+  if (mNextSessionId == SESSION_ID_INVALID || mNextSessionId >= kReservedSessionId) {
+    mNextSessionId = 1;
   }
 
   bool foundSessionIdConflict;
@@ -699,8 +696,8 @@ SessionId MessageRouter::getNextSessionIdLocked() {
     for (const Session &session : mSessions) {
       if (session.sessionId == mNextSessionId) {
         ++mNextSessionId;
-        if (mNextSessionId >= kReservedSessionId) {
-          mNextSessionId = 0;
+        if (mNextSessionId == SESSION_ID_INVALID || mNextSessionId >= kReservedSessionId) {
+          mNextSessionId = 1;
         }
         foundSessionIdConflict = true;
         break;
@@ -749,7 +746,7 @@ void MessageRouter::reportDataFlowSinkUnregistered(
   {
     LockGuard<Mutex> lock(mMutex);
     callback = getCallbackFromMessageHubIdLocked<MessageHubCallbackV2>(
-        unregistration.endpoint.messageHubId, /* minVersion= */ 2);
+        unregistration.dataFlowId.hubId, /* minVersion= */ 2);
   }
 
   if (callback != nullptr) {

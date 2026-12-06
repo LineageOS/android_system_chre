@@ -46,20 +46,24 @@
 
 namespace chpp::test {
 
-/**
- * Validates a ChppTestResponse. Since the error field within the
- * ChppAppHeader struct is optional (and not used for common services), this
- * function returns the error field to be checked if desired, depending on the
- * service.
- *
- * @param buf Buffer containing response.
- * @param ackSeq Ack sequence to be verified.
- * @param handle Handle number to be verified
- * @param transactionID Transaction ID to be verified.
- *
- * @return The error field within the ChppAppHeader struct that is used by some
- * but not all services.
- */
+void waitForResponse(struct ChppLinuxLinkState &chppLinuxLinkContext) {
+  struct ChppTransportHeader *rxHeader =
+      (struct ChppTransportHeader *)&chppLinuxLinkContext
+          .buf[CHPP_PREAMBLE_LEN_BYTES];
+  while (rxHeader->length == 0) {
+    if (!waitForLinkSendDone()) {
+      break;
+    }
+  }
+}
+
+void clearRxResponseLength(struct ChppLinuxLinkState &chppLinuxLinkContext) {
+  struct ChppTransportHeader *rxHeader =
+      (struct ChppTransportHeader *)&chppLinuxLinkContext
+          .buf[CHPP_PREAMBLE_LEN_BYTES];
+  rxHeader->length = 0;
+}
+
 uint8_t validateChppTestResponse(void *buf, uint8_t ackSeq, uint8_t handle,
                                  uint8_t transactionID) {
   struct ChppTestResponse response = *(ChppTestResponse *)buf;
@@ -81,11 +85,6 @@ uint8_t validateChppTestResponse(void *buf, uint8_t ackSeq, uint8_t handle,
   return response.appHeader.error;
 }
 
-/**
- * Aborts a packet and validates state.
- *
- * @param transportcontext Maintains status for each transport layer instance.
- */
 void endAndValidatePacket(struct ChppTransportState *transportContext) {
   chppRxPacketCompleteCb(transportContext);
   EXPECT_EQ(transportContext->rxStatus.state, CHPP_STATE_PREAMBLE);
@@ -93,30 +92,11 @@ void endAndValidatePacket(struct ChppTransportState *transportContext) {
   EXPECT_EQ(transportContext->rxDatagram.length, 0);
 }
 
-/**
- * Adds a preamble to a certain location in a buffer, and increases the location
- * accordingly, to account for the length of the added preamble.
- *
- * @param buf Buffer.
- * @param location Location to add the preamble, which its value will be
- * increased accordingly.
- */
 void addPreambleToBuf(uint8_t *buf, size_t *location) {
   buf[(*location)++] = kChppPreamble0;
   buf[(*location)++] = kChppPreamble1;
 }
 
-/**
- * Adds a transport header (with default values) to a certain location in a
- * buffer, and increases the location accordingly, to account for the length of
- * the added transport header.
- *
- * @param buf Buffer.
- * @param location Location to add the transport header, which its value will be
- * increased accordingly.
- *
- * @return Pointer to the added transport header (e.g. to modify its fields).
- */
 ChppTransportHeader *addTransportHeaderToBuf(uint8_t *buf, size_t *location) {
   size_t oldLoc = *location;
 
@@ -135,17 +115,6 @@ ChppTransportHeader *addTransportHeaderToBuf(uint8_t *buf, size_t *location) {
   return (ChppTransportHeader *)&buf[oldLoc];
 }
 
-/**
- * Adds an app header (with default values) to a certain location in a buffer,
- * and increases the location accordingly, to account for the length of the
- * added app header.
- *
- * @param buf Buffer.
- * @param location Location to add the app header, which its value will be
- * increased accordingly.
- *
- * @return Pointer to the added app header (e.g. to modify its fields).
- */
 ChppAppHeader *addAppHeaderToBuf(uint8_t *buf, size_t *location) {
   size_t oldLoc = *location;
 
@@ -163,15 +132,6 @@ ChppAppHeader *addAppHeaderToBuf(uint8_t *buf, size_t *location) {
   return (ChppAppHeader *)&buf[oldLoc];
 }
 
-/**
- * Adds a transport footer to a certain location in a buffer, and increases the
- * location accordingly, to account for the length of the added preamble.
- *
- * @param buf Buffer.
- * @param location Location to add the footer. The value of location will be
- * increased accordingly.
- *
- */
 void addTransportFooterToBuf(uint8_t *buf, size_t *location) {
   uint32_t *checksum = (uint32_t *)&buf[*location];
 
@@ -181,17 +141,6 @@ void addTransportFooterToBuf(uint8_t *buf, size_t *location) {
   *location += sizeof(ChppTransportFooter);
 }
 
-/**
- * Opens a service and checks to make sure it was opened correctly.
- *
- * @param transportContext Transport layer context.
- * @param buf Buffer.
- * @param ackSeq Ack sequence of the packet to be sent out
- * @param seq Sequence number of the packet to be sent out.
- * @param handle Handle of the service to be opened.
- * @param transactionID Transaction ID for the open request.
- * @param command Open command.
- */
 void openService(ChppTransportState *transportContext, uint8_t *buf,
                  uint8_t ackSeq, uint8_t seq, uint8_t handle,
                  uint8_t transactionID, uint16_t command,
@@ -211,6 +160,8 @@ void openService(ChppTransportState *transportContext, uint8_t *buf,
 
   addTransportFooterToBuf(buf, &len);
 
+  clearRxResponseLength(chppLinuxLinkContext);
+
   // Send header + payload (if any) + footer
   EXPECT_TRUE(chppRxDataCb(transportContext, buf, len));
 
@@ -220,7 +171,7 @@ void openService(ChppTransportState *transportContext, uint8_t *buf,
   EXPECT_EQ(transportContext->rxStatus.state, CHPP_STATE_PREAMBLE);
 
   // Wait for response
-  waitForLinkSendDone();
+  waitForResponse(chppLinuxLinkContext);
 
   // Validate common response fields
   EXPECT_EQ(validateChppTestResponse(chppLinuxLinkContext.buf, nextSeq, handle,
@@ -235,17 +186,6 @@ void openService(ChppTransportState *transportContext, uint8_t *buf,
             sizeof(ChppTestResponse) + sizeof(ChppTransportFooter));
 }
 
-/**
- * Sends a command to a service and checks for errors.
- *
- * @param transportContext Transport layer context.
- * @param buf Buffer.
- * @param ackSeq Ack sequence of the packet to be sent out
- * @param seq Sequence number of the packet to be sent out.
- * @param handle Handle of the service to be opened.
- * @param transactionID Transaction ID for the open request.
- * @param command Command to be sent.
- */
 void sendCommandToService(ChppTransportState *transportContext, uint8_t *buf,
                           uint8_t ackSeq, uint8_t seq, uint8_t handle,
                           uint8_t transactionID, uint16_t command,
@@ -265,6 +205,8 @@ void sendCommandToService(ChppTransportState *transportContext, uint8_t *buf,
 
   addTransportFooterToBuf(buf, &len);
 
+  clearRxResponseLength(chppLinuxLinkContext);
+
   // Send header + payload (if any) + footer
   EXPECT_TRUE(chppRxDataCb(transportContext, buf, len));
 
@@ -274,7 +216,7 @@ void sendCommandToService(ChppTransportState *transportContext, uint8_t *buf,
   EXPECT_EQ(transportContext->rxStatus.state, CHPP_STATE_PREAMBLE);
 
   // Wait for response
-  waitForLinkSendDone();
+  waitForResponse(chppLinuxLinkContext);
 
   // Validate common response fields
   EXPECT_EQ(validateChppTestResponse(chppLinuxLinkContext.buf, nextSeq, handle,
@@ -282,15 +224,6 @@ void sendCommandToService(ChppTransportState *transportContext, uint8_t *buf,
             CHPP_APP_ERROR_NONE);
 }
 
-/**
- * Find service handle by name.
- *
- * @param appContext App context.
- * @param name Service name.
- * @param handle Output service handle if found.
- *
- * @return True if service found, false otherwise.
- */
 bool findServiceHandle(ChppAppState *appContext, const char *name,
                        uint8_t *handle) {
   for (uint8_t i = 0; i < appContext->registeredServiceCount; i++) {

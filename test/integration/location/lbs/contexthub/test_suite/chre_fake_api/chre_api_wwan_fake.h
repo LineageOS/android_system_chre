@@ -19,8 +19,6 @@
 
 #include <cstdint>
 
-#include "chre/core/wwan_request_manager.h"
-
 namespace lbs {
 namespace contexthub {
 
@@ -34,7 +32,7 @@ class ChreApiWwanFunctions {
   // These APIs are defined at
   // chre_api/include/chre_api/chre/wwan.h
   virtual uint32_t GetCapabilities();
-  virtual bool GetCellInfoAsync(const void *cookie);
+  virtual bool GetCellInfoAsync(const void* cookie);
 };
 
 }  // namespace contexthub

@@ -24,6 +24,7 @@
 #include "chre/platform/linux/task_util/task_manager.h"
 #include "chre/platform/linux/thread_context.h"
 #include "chre/platform/shared/init.h"
+#include "chre/platform/shared/init_ble_socket.h"
 #include "chre/util/time.h"
 #include "chre_api/chre/version.h"
 #include "inc/test_util.h"

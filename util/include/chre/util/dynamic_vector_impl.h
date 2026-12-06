@@ -195,6 +195,34 @@ bool DynamicVector<ElementType, AllocatorProviderT>::reserve(
 }
 
 template <typename ElementType, typename AllocatorProviderT>
+void DynamicVector<ElementType, AllocatorProviderT>::shrink_to_fit() {
+  if constexpr (canUseDynamicVectorBase()) {
+    DynamicVectorBase::doShrinkToFit(sizeof(ElementType));
+    return;
+  }
+
+  if (mSize == mCapacity) {
+    return;
+  }
+
+  if (mSize == 0) {
+    AllocatorProviderT::deallocate(data());
+    mData = nullptr;
+    mCapacity = 0;
+  } else {
+    ElementType *newData = static_cast<ElementType *>(
+        AllocatorProviderT::template allocateArray<ElementType>(mSize));
+    if (newData != nullptr) {
+      uninitializedMoveOrCopy(data(), mSize, newData);
+      destroy(data(), mSize);
+      AllocatorProviderT::deallocate(data());
+      mData = newData;
+      mCapacity = mSize;
+    }
+  }
+}
+
+template <typename ElementType, typename AllocatorProviderT>
 bool DynamicVector<ElementType, AllocatorProviderT>::resize(size_type newSize) {
   // Remove elements from the back to minimize move operations.
   while (mSize > newSize) {
@@ -305,6 +333,7 @@ void DynamicVector<ElementType, AllocatorProviderT>::swap(size_type index0,
     uninitializedMoveOrCopy(&data()[index0], 1, &temp);
     moveOrCopyAssign(data()[index0], data()[index1]);
     moveOrCopyAssign(data()[index1], temp);
+    temp.~ElementType();
   }
 }
 

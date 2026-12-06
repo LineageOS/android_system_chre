@@ -42,7 +42,9 @@ void WifiCapabilitiesTest::setUp(uint32_t messageSize,
     if (mApiVersion >= CHRE_API_VERSION_1_6) {
       allCapabilities |= CHRE_WIFI_CAPABILITIES_NAN_SUB;
     }
-
+    if (mApiVersion >= CHRE_API_VERSION_1_12) {
+      allCapabilities |= CHRE_WIFI_CAPABILITIES_VENUE_INFO;
+    }
     // Call the new API
     uint32_t capabilities = chreWifiGetCapabilities();
 

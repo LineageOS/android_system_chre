@@ -16,15 +16,18 @@
 
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 
+#include <gmock/gmock.h>
+
 #include <memory>
 
-#include <gmock/gmock.h>
 #include "absl/base/no_destructor.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_audio_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_ble_fake.h"
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_event_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_detector.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_gnss_fake.h"
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_msg_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_re_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_sensor_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_wifi_fake.h"
@@ -34,84 +37,92 @@ namespace lbs {
 namespace contexthub {
 
 // static
-FakeChreApiProvider *FakeChreApiProvider::GetInstance() {
+FakeChreApiProvider* FakeChreApiProvider::GetInstance() {
   static absl::NoDestructor<FakeChreApiProvider> api;
   return api.get();
 }
 
-ChreApiReFunctions *FakeChreApiProvider::GetChreApiReFunctions() {
-  ChreApiReFunctions *overridden_functions = api_re_calls_.get();
+ChreApiReFunctions* FakeChreApiProvider::GetChreApiReFunctions() {
+  ChreApiReFunctions* overridden_functions = api_re_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_re_calls_;
 }
 
-ChreApiGnssFunctions *FakeChreApiProvider::GetChreApiGnssFunctions() {
-  ChreApiGnssFunctions *overridden_functions = api_gnss_calls_.get();
+ChreApiGnssFunctions* FakeChreApiProvider::GetChreApiGnssFunctions() {
+  ChreApiGnssFunctions* overridden_functions = api_gnss_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_gnss_calls_;
 }
 
-ChreApiWifiFunctions *FakeChreApiProvider::GetChreApiWifiFunctions() {
-  ChreApiWifiFunctions *overridden_functions = api_wifi_calls_.get();
+ChreApiWifiFunctions* FakeChreApiProvider::GetChreApiWifiFunctions() {
+  ChreApiWifiFunctions* overridden_functions = api_wifi_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_wifi_calls_;
 }
 
-ChreApiAudioFunctions *FakeChreApiProvider::GetChreApiAudioFunctions() {
-  ChreApiAudioFunctions *overridden_functions = api_audio_calls_.get();
+ChreApiAudioFunctions* FakeChreApiProvider::GetChreApiAudioFunctions() {
+  ChreApiAudioFunctions* overridden_functions = api_audio_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_audio_calls_;
 }
 
-ChreApiBleFunctions *FakeChreApiProvider::GetChreApiBleFunctions() {
-  ChreApiBleFunctions *overridden_functions = api_ble_calls_.get();
+ChreApiBleFunctions* FakeChreApiProvider::GetChreApiBleFunctions() {
+  ChreApiBleFunctions* overridden_functions = api_ble_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_ble_calls_;
 }
 
-ChreApiWwanFunctions *FakeChreApiProvider::GetChreApiWwanFunctions() {
-  ChreApiWwanFunctions *overridden_functions = api_wwan_calls_.get();
+ChreApiWwanFunctions* FakeChreApiProvider::GetChreApiWwanFunctions() {
+  ChreApiWwanFunctions* overridden_functions = api_wwan_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_wwan_calls_;
 }
 
-ChreApiSensorFunctions *FakeChreApiProvider::GetChreApiSensorFunctions() {
-  ChreApiSensorFunctions *overridden_functions = api_sensor_calls_.get();
+ChreApiSensorFunctions* FakeChreApiProvider::GetChreApiSensorFunctions() {
+  ChreApiSensorFunctions* overridden_functions = api_sensor_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_sensor_calls_;
 }
 
-ChreApiEventFunctions *FakeChreApiProvider::GetChreApiEventFunctions() {
-  ChreApiEventFunctions *overridden_functions = api_event_calls_.get();
+ChreApiEventFunctions* FakeChreApiProvider::GetChreApiEventFunctions() {
+  ChreApiEventFunctions* overridden_functions = api_event_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_event_calls_;
 }
 
-ChreApiMsgFunctions *FakeChreApiProvider::GetChreApiMsgFunctions() {
-  ChreApiMsgFunctions *overridden_functions = api_msg_calls_.get();
+ChreApiMsgFunctions* FakeChreApiProvider::GetChreApiMsgFunctions() {
+  ChreApiMsgFunctions* overridden_functions = api_msg_calls_.get();
   if (overridden_functions) {
     return overridden_functions;
   }
   return &default_api_msg_calls_;
 }
 
-testing::NiceMock<ChreApiDetector> *FakeChreApiProvider::GetFakeDetector() {
+ChreApiDataFlowFunctions* FakeChreApiProvider::GetChreApiDataFlowFunctions() {
+  ChreApiDataFlowFunctions* overridden_functions = api_data_flow_calls_.get();
+  if (overridden_functions) {
+    return overridden_functions;
+  }
+  return &default_api_data_flow_calls_;
+}
+
+testing::NiceMock<ChreApiDetector>* FakeChreApiProvider::GetFakeDetector() {
   if (chre_api_fake_detector_ == nullptr) {
     chre_api_fake_detector_ =
         std::make_unique<testing::NiceMock<ChreApiDetector>>();
@@ -132,6 +143,7 @@ void FakeChreApiProvider::ResetInstance() {
   ResetSensorInstance();
   ResetEventInstance();
   ResetMsgInstance();
+  ResetDataFlowInstance();
 }
 
 // static
@@ -177,6 +189,12 @@ void FakeChreApiProvider::ResetEventInstance() {
 // static
 void FakeChreApiProvider::ResetMsgInstance() {
   GetInstance()->SetChreApiFunctions(std::unique_ptr<ChreApiMsgFunctions>());
+}
+
+// static
+void FakeChreApiProvider::ResetDataFlowInstance() {
+  GetInstance()->SetChreApiFunctions(
+      std::unique_ptr<ChreApiDataFlowFunctions>());
 }
 
 }  // namespace contexthub

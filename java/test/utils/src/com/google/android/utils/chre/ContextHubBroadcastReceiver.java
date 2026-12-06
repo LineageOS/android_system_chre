@@ -16,14 +16,14 @@
 
 package com.google.android.utils.chre;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubIntentEvent;
 import android.util.Log;
-
-import org.junit.Assert;
 
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -47,11 +47,11 @@ public class ContextHubBroadcastReceiver extends BroadcastReceiver {
         try {
             event = ContextHubIntentEvent.fromIntent(intent);
         } catch (IllegalArgumentException e) {
-            Assert.fail("Exception while parsing intent event: " + e.getMessage());
+            assertWithMessage("Exception while parsing intent event: " + e.getMessage()).fail();
         }
         Log.d(TAG, "Received intent event: " + event);
 
-        Assert.assertEquals("Received too many Intent events", /* expected= */ 0, sQueue.size());
+        assertWithMessage("Received too many Intent events").that(sQueue.size()).isEqualTo(0);
         sQueue.add(event);
     }
 
@@ -75,32 +75,29 @@ public class ContextHubBroadcastReceiver extends BroadcastReceiver {
         try {
             event = sQueue.poll(timeout, unit);
         } catch (InterruptedException e) {
-            Assert.fail("InterruptedException while waiting for Intent event");
+            assertWithMessage("InterruptedException while waiting for Intent event").fail();
         }
         if (event == null) {
-            Assert.fail("Timed out while waiting for Intent event");
+            assertWithMessage("Timed out while waiting for Intent event").fail();
         }
 
         if (event.getEventType() != eventType) {
-            Assert.fail(
-                    "Received unexpected event type, expected "
+            assertWithMessage("Received unexpected event type, expected "
                             + eventType
                             + " received "
-                            + event.getEventType());
+                            + event.getEventType()).fail();
         }
         if (!event.getContextHubInfo().equals(contextHubInfo)) {
-            Assert.fail(
-                    "Received unexpected ContextHubInfo, expected "
+            assertWithMessage("Received unexpected ContextHubInfo, expected "
                             + contextHubInfo
                             + " received "
-                            + event.getContextHubInfo());
+                            + event.getContextHubInfo()).fail();
         }
         if (event.getNanoAppId() != nanoAppId) {
-            Assert.fail(
-                    "Received unexpected nanoapp ID, expected "
+            assertWithMessage("Received unexpected nanoapp ID, expected "
                             + nanoAppId
                             + " received "
-                            + event.getNanoAppId());
+                            + event.getNanoAppId()).fail();
         }
 
         return event;
@@ -117,9 +114,9 @@ public class ContextHubBroadcastReceiver extends BroadcastReceiver {
         try {
             event = sQueue.poll(timeout, unit);
         } catch (InterruptedException e) {
-            Assert.fail("InterruptedException while waiting for Intent event");
+            assertWithMessage("InterruptedException while waiting for Intent event").fail();
         }
 
-        Assert.assertNull("Received unexpected intent event " + event, event);
+        assertWithMessage("Received unexpected intent event " + event).that(event).isNull();
     }
 }

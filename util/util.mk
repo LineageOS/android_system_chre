@@ -4,49 +4,14 @@
 
 # Location of various Pigweed modules  #########################################
 
-PIGWEED_DIR = $(ANDROID_BUILD_TOP)/external/pigweed
-PIGWEED_CHRE_DIR = $(ANDROID_BUILD_TOP)/system/chre/external/pigweed
+include $(CHRE_PREFIX)/build/pigweed.mk
 
 # Common Compiler Flags ########################################################
 
 # Include paths.
 COMMON_CFLAGS += -I$(CHRE_PREFIX)/core/include
 COMMON_CFLAGS += -I$(CHRE_PREFIX)/util/include
-
-# Pigweed ######################################################################
-
-COMMON_CFLAGS += -I$(PIGWEED_CHRE_DIR)/pw_log_nanoapp/public_overrides
-COMMON_CFLAGS += -I$(PIGWEED_CHRE_DIR)/pw_assert_nanoapp/public_overrides
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_allocator/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_allocator/block/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_assert/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_bytes/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_containers/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_function/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_intrusive_ptr/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_log/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_memory/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v1_adapter/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_multibuf/v2/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_numeric/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_polyfill/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_preprocessor/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_result/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_span/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_status/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_stream/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/pw_toolchain/public
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/third_party/fuchsia/repo/sdk/lib/fit/include
-COMMON_CFLAGS += -I$(PIGWEED_DIR)/third_party/fuchsia/repo/sdk/lib/stdcompat/include
-
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/allocator.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/block_allocator.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/block/basic.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/fragmentation.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_allocator/managed_ptr.cc
-COMMON_SRCS += $(PIGWEED_DIR)/pw_containers/intrusive_item.cc
+GOOGLETEST_CFLAGS += -I$(CHRE_PREFIX)/util/tests/include
 
 # Common Source Files ##########################################################
 
@@ -67,6 +32,8 @@ COMMON_SRCS += $(CHRE_PREFIX)/util/system/event_callbacks.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/debug_dump.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/message_hub.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/message_router.cc
+COMMON_SRCS += $(CHRE_PREFIX)/util/message_proxy.cc
+COMMON_SRCS += $(CHRE_PREFIX)/util/message_proxy_transport.cc
 COMMON_SRCS += $(CHRE_PREFIX)/util/system/service_helpers.cc
 
 # GoogleTest Source Files ######################################################
@@ -75,18 +42,26 @@ GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/array_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/atomic_spsc_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/blocking_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/buffer_test.cc
+ifeq ($(NANOPB_INCLUDE_LIBRARY),true)
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/chre_channel_output_test.cc
+endif
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/copyable_fixed_size_vector_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/debug_dump_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/default_allocator_provider_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/default_pw_allocator_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/duplicate_message_detector_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/dynamic_memory_pool_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/dynamic_vector_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/fragmentation_manager_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/fixed_size_vector_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/fixed_string_builder_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/test_util.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/heap_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/intrusive_list_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/lock_guard_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/memory_pool_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/memory_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/message_proxy_transport_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/optional_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/priority_queue_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/pw_allocator_provider_test.cc
@@ -98,6 +73,7 @@ GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/singleton_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/stats_container_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/synchronized_expandable_memory_pool_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/synchronized_memory_pool_test.cc
+GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/test_util.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/time_test.cc
 GOOGLETEST_SRCS += $(CHRE_PREFIX)/util/tests/unique_ptr_test.cc
 
@@ -108,3 +84,10 @@ PIGWEED_UTIL_SRCS += $(CHRE_PREFIX)/util/pigweed/permission.cc
 PIGWEED_UTIL_SRCS += $(CHRE_PREFIX)/util/pigweed/rpc_client.cc
 PIGWEED_UTIL_SRCS += $(CHRE_PREFIX)/util/pigweed/rpc_helper.cc
 PIGWEED_UTIL_SRCS += $(CHRE_PREFIX)/util/pigweed/rpc_server.cc
+
+PIGWEED_UTIL_SRCS += $(PIGWEED_DIR)/pw_protobuf/decoder.cc
+PIGWEED_UTIL_SRCS += $(PIGWEED_DIR)/pw_protobuf/encoder.cc
+PIGWEED_UTIL_SRCS += $(PIGWEED_DIR)/pw_protobuf/find.cc
+PIGWEED_UTIL_SRCS += $(PIGWEED_DIR)/pw_protobuf/stream_decoder.cc
+PIGWEED_UTIL_SRCS += $(PIGWEED_DIR)/pw_stream/memory_stream.cc
+PIGWEED_UTIL_SRCS += $(PIGWEED_DIR)/pw_varint/varint.cc

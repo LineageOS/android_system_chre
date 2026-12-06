@@ -77,6 +77,11 @@ class MessageServiceTests : public testing::Test {
   }
 
   void TearDown() override {
+    // Shut down the link layer first to stop link threads and prevent them from
+    // calling callbacks (like chppRxDataCb) into the transport/app layers
+    // while they are being stopped and deinitialized.
+    chppPlatformLinkShutdown(&gChppLinuxLinkContext);
+
     chppAppDeinit(&mAppContext);
     chppTransportDeinit(&mTransportContext);
 
@@ -116,8 +121,8 @@ static IChppMsgEndpointCallbacks *gTestCallbacks;
 
 class TestChppMsgEndpointApi : public IChppMsgEndpointApi {
   //! @see IChppEndpointApi
-  bool publishServices(const struct chreMsgServiceInfo *services,
-                       size_t numServices) override;
+  bool publishService(const struct chreMsgServiceInfo *service) override;
+  bool registerEndpoint() override;
   bool configureEndpointReadyEvents(uint64_t fromEndpointId, uint64_t hubId,
                                     uint64_t endpointId, bool enable) override;
   bool configureServiceReadyEvents(uint64_t fromEndpointId, uint64_t hubId,
@@ -130,14 +135,27 @@ class TestChppMsgEndpointApi : public IChppMsgEndpointApi {
   bool sendMessage(pw::UniquePtr<std::byte[]> &&data, uint32_t messageType,
                    uint32_t messagePermissions, uint16_t sessionId,
                    uint64_t fromEndpointId) override;
+  void handleEndpointReset() override;
 } gTestChppMsgEndpointApi;
 
-bool TestChppMsgEndpointApi::publishServices(
-    const struct chreMsgServiceInfo *services, size_t numServices) {
-  CHPP_LOGI("%s not yet implemented", __func__);
-  // TODO(b/453756093) implement this
-  UNUSED_VAR(services);
-  UNUSED_VAR(numServices);
+bool TestChppMsgEndpointApi::publishService(
+    const struct chreMsgServiceInfo *service) {
+  CHPP_LOGI("%s", __func__);
+  UNUSED_VAR(service);
+  return true;
+}
+
+bool TestChppMsgEndpointApi::registerEndpoint() {
+  CHPP_LOGI("%s", __func__);
+  struct chreMsgEndpointInfo info = {};
+  info.hubId = 0;
+  info.endpointId = 0;
+  info.type = CHRE_MSG_ENDPOINT_TYPE_GENERIC;
+  info.version = 1;
+  info.requiredPermissions = 0;
+  info.maxMessageSize = 1000;
+  std::strncpy(info.name, "Test", sizeof(info.name));
+  gTestCallbacks->onEndpointInitialized(info);
   return true;
 }
 
@@ -246,6 +264,10 @@ bool TestChppMsgEndpointApi::sendMessage(pw::UniquePtr<std::byte[]> &&data,
   return result;
 }
 
+void TestChppMsgEndpointApi::handleEndpointReset() {
+  CHPP_LOGI("%s", __func__);
+}
+
 void chrePalMsgSendNotification(ChppMsgCommands command,
                                 const char *serviceDescriptor) {
   // echo back to client
@@ -271,7 +293,7 @@ void chrePalMsgSendNotification(ChppMsgCommands command,
   }
 }
 
-IChppMsgEndpointApi *registerChppMsgEndpoint(
+IChppMsgEndpointApi *createChppMsgEndpoint(
     struct ChppAppState *appContext, IChppMsgEndpointCallbacks *callbacks) {
   CHPP_LOGI("%s", __func__);
   UNUSED_VAR(appContext);

@@ -43,7 +43,8 @@
 namespace chre {
 
 /**
- * AOC-specific implementation of a BT socket.
+ * Implementation of a BT socket that directly uses the pw_bluetooth_proxy
+ * module as the underlying implementation.
  */
 class PlatformBtSocketBase : public NonCopyable {
  public:
@@ -53,7 +54,13 @@ class PlatformBtSocketBase : public NonCopyable {
 #ifdef CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
   PlatformBtSocketBase(const BtRfcommChannelSocketData &socketData,
                        PlatformBtSocketResources &platformBtSocketResources);
-#endif
+#endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
+
+  ~PlatformBtSocketBase() {
+#if CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+    onSocketCreatedOrDestroyed(/*created=*/false);
+#endif  // CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+  }
 
   /**
    * Callback to be invoked on Rx SDUs.
@@ -76,6 +83,15 @@ class PlatformBtSocketBase : public NonCopyable {
    * and DramVoteClient::decrementDramVoteCount() around use of this function.
    */
   void handleL2capSocketEvent(pw::bluetooth::proxy::L2capChannelEvent event);
+
+#if CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+  /**
+   * Platform-specific hook called when a BT socket is created or destroyed.
+   *
+   * @param created True if the socket is being created, false if destroyed.
+   */
+  static void onSocketCreatedOrDestroyed(bool created);
+#endif  // CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
 
 #ifdef CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
   /**
@@ -139,12 +155,23 @@ class PlatformBtSocketBase : public NonCopyable {
 #ifdef CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
   // PW RFCOMM Channel utility used for interacting with the BT socket.
   std::optional<pw::bluetooth::proxy::rfcomm::RfcommChannel> mRfcommChannel;
-#endif
+#endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
 
   std::array<std::byte, kTxMultiBufMetaDataSize> mTxMultibufMetaData{};
 
   pw::allocator::FirstFitAllocator<pw::allocator::FirstFitBlock<uintptr_t>>
       mTxFirstFitAllocator{mTxMultibufMetaData};
+
+ private:
+  /**
+   * Internal delegating constructor.
+   */
+  PlatformBtSocketBase(uint64_t id, SocketType socketType)
+      : mId(id), mSocketType(socketType) {
+#if CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+    onSocketCreatedOrDestroyed(/*created=*/true);
+#endif  // CHRE_PLATFORM_BT_SOCKET_CREATE_DESTROY_HOOK_ENABLED
+  }
 };
 
 }  // namespace chre

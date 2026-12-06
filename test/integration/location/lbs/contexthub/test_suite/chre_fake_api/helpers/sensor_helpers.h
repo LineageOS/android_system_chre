@@ -31,19 +31,19 @@ namespace lbs::contexthub::helpers {
 
 class ChreSensorEmptyClass : public ChreApiSensorFunctions {
   bool SensorFindDefault(uint8_t /* sensorType */,
-                         uint32_t * /* handle */) override {
+                         uint32_t* /* handle */) override {
     return false;
   }
   bool SensorFind(uint8_t /* sensorType */, uint8_t /* sensorIndex */,
-                  uint32_t * /* handle */) override {
+                  uint32_t* /* handle */) override {
     return false;
   }
   bool SensorGetInfo(uint32_t /* sensorHandle */,
-                     SensorInfo * /* info */) override {
+                     SensorInfo* /* info */) override {
     return false;
   }
   bool SensorGetSamplingStatus(uint32_t /* sensorHandle */,
-                               SamplingStatus * /* status */) override {
+                               SamplingStatus* /* status */) override {
     return false;
   }
   bool SensorConfigure(uint32_t /* sensorHandle */,
@@ -56,11 +56,11 @@ class ChreSensorEmptyClass : public ChreApiSensorFunctions {
     return false;
   }
   bool SensorGetThreeAxisBias(uint32_t /* sensorHandle */,
-                              ThreeAxisData * /* bias */) override {
+                              ThreeAxisData* /* bias */) override {
     return false;
   }
   bool SensorFlushAsync(uint32_t /* sensorHandle */,
-                        const void * /* cookie */) override {
+                        const void* /* cookie */) override {
     return false;
   }
 };
@@ -73,12 +73,12 @@ inline void SetEmptySensor() {
 }
 
 class ChreSensorTestClass : public ChreApiSensorFunctions {
-  bool SensorFindDefault(uint8_t /* sensorType */, uint32_t *handle) override {
+  bool SensorFindDefault(uint8_t /* sensorType */, uint32_t* handle) override {
     *handle = 0;
     return true;
   }
   bool SensorFind(uint8_t /* sensorType */, uint8_t /* sensorIndex */,
-                  uint32_t * /* handle */) override {
+                  uint32_t* /* handle */) override {
     return true;
   }
   bool SensorConfigure(uint32_t /* sensorHandle */,
@@ -87,7 +87,7 @@ class ChreSensorTestClass : public ChreApiSensorFunctions {
     return true;
   }
   bool SensorGetSamplingStatus(uint32_t /* sensorHandle*/,
-                               SamplingStatus * /* status*/) override {
+                               SamplingStatus* /* status*/) override {
     return true;
   }
 };
@@ -110,22 +110,22 @@ class ChreSensorFunctions : public ChreApiSensorFunctions {
   // value of SensorFlushAsync. These pointers are not owned by the class and
   // must outlive it.
   explicit ChreSensorFunctions(
-      const absl::flat_hash_map<uint8_t, std::optional<uint32_t>>
-          &sensor_type_to_handle,
-      const bool *sensor_configure_result,
-      const bool *sensor_flush_async_result);
+      const absl::flat_hash_map<uint8_t, std::optional<uint32_t>>&
+          sensor_type_to_handle,
+      const bool* sensor_configure_result,
+      const bool* sensor_flush_async_result);
 
-  bool SensorFindDefault(uint8_t sensor_type, uint32_t *handle) override;
+  bool SensorFindDefault(uint8_t sensor_type, uint32_t* handle) override;
 
   bool SensorConfigure(uint32_t sensorHandle, SensorConfigureMode mode,
                        uint64_t interval, uint64_t latency) override;
 
-  bool SensorFlushAsync(uint32_t sensorHandle, const void *cookie) override;
+  bool SensorFlushAsync(uint32_t sensorHandle, const void* cookie) override;
 
  private:
   absl::flat_hash_map<uint8_t, std::optional<uint32_t>> sensor_type_to_handle_;
-  const bool *sensor_configure_result_;
-  const bool *sensor_flush_async_result_;
+  const bool* sensor_configure_result_;
+  const bool* sensor_flush_async_result_;
 };
 
 }  // namespace lbs::contexthub::helpers

@@ -33,11 +33,11 @@ namespace testing {
 using std::byte;
 
 std::vector<SafeChreMessageFromHostData> FragmentHostMessage(
-    const uint8_t message_id, const SafeChreMessageFromHostData &original) {
+    const uint8_t message_id, const SafeChreMessageFromHostData& original) {
   bool finished = false;
   int remaining_msg_size = original.messageSize;
   int read_from_index = 0;
-  auto byte_message = static_cast<const byte *>(original.message);
+  auto byte_message = static_cast<const byte*>(original.message);
 
   std::vector<SafeChreMessageFromHostData> fragments;
   while (!finished) {
@@ -50,7 +50,7 @@ std::vector<SafeChreMessageFromHostData> FragmentHostMessage(
     remaining_msg_size -= (allocation_size - header_size);
     finished = (remaining_msg_size == 0);
 
-    auto curr_fragment = static_cast<byte *>(malloc(allocation_size));
+    auto curr_fragment = static_cast<byte*>(malloc(allocation_size));
 
     // fragment header
     FragmentHeader fh{
@@ -101,7 +101,7 @@ SafeChreMessageFromHostData CombineHostMessageFragments(
     absl::Span<const SafeChreMessageFromHostData> fragments) {
   SafeChreMessageFromHostData combined;
   FirstFragmentHeader ffh;
-  auto message = static_cast<const byte *>(fragments[0].message);
+  auto message = static_cast<const byte*>(fragments[0].message);
   memcpy(&ffh, message + kGeneralHeaderSize, kFirstHeaderSize);
 
   combined.messageType = (ffh.message_type_msb << 8) + ffh.message_type_lsb;
@@ -112,19 +112,19 @@ SafeChreMessageFromHostData CombineHostMessageFragments(
   // each message except contains an extra kGeneralHeaderSize bytes of for the
   // header. The first fragment has an extra kFristHeaderSize as well. These
   // have to be removed to get the actual message size.
-  for (const auto &fragment : fragments)
+  for (const auto& fragment : fragments)
     combined.messageSize += fragment.messageSize - kGeneralHeaderSize;
   combined.messageSize -= kFirstHeaderSize;
 
-  auto final_message = static_cast<byte *>(malloc(combined.messageSize));
+  auto final_message = static_cast<byte*>(malloc(combined.messageSize));
   int final_message_index = 0;
 
-  for (const auto &fragment : fragments) {
+  for (const auto& fragment : fragments) {
     auto start_at_byte =
         kGeneralHeaderSize + (final_message_index == 0 ? kFirstHeaderSize : 0);
     auto bytes_to_copy = fragment.messageSize - start_at_byte;
     memcpy(final_message + final_message_index,
-           static_cast<const byte *>(fragment.message) + start_at_byte,
+           static_cast<const byte*>(fragment.message) + start_at_byte,
            bytes_to_copy);
 
     final_message_index += bytes_to_copy;
@@ -134,8 +134,8 @@ SafeChreMessageFromHostData CombineHostMessageFragments(
   return combined;
 }
 
-void FillFragmentHeader(const SafeChreMessageFromHostData &fragment,
-                        FragmentHeader *header) {
+void FillFragmentHeader(const SafeChreMessageFromHostData& fragment,
+                        FragmentHeader* header) {
   memcpy(header, fragment.message, kGeneralHeaderSize);
 }
 

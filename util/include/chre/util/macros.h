@@ -117,6 +117,12 @@
 //! Marks a symbol as weak, so that it may be overridden at link time
 #define WEAK_SYMBOL __attribute__((weak))
 
+#if defined(__APPLE__)
+#define CHRE_SECTION_UNSTABLE_ID __attribute__((section("__TEXT,.unstable_id")))
+#else
+#define CHRE_SECTION_UNSTABLE_ID __attribute__((section(".unstable_id")))
+#endif
+
 #else
 
 #warning "Missing compiler-specific macros"

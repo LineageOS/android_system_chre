@@ -17,10 +17,12 @@
 #include "gtest/gtest.h"
 
 #include "chre/util/blocking_segmented_queue.h"
+#include "chre/util/dynamic_vector.h"
 #include "chre/util/system/fixed_size_blocking_queue.h"
 #include "chre/util/unique_ptr.h"
 
 using chre::BlockingSegmentedQueue;
+using chre::DynamicVector;
 using chre::FixedSizeBlockingQueue;
 using chre::MakeUnique;
 using chre::UniquePtr;
@@ -72,6 +74,45 @@ TEST(BlockingQueue, PushPopMove) {
   ASSERT_TRUE(blockingQueue.push(std::move(ptr)));
   ASSERT_TRUE(ptr.isNull());
   ASSERT_EQ(*(blockingQueue.pop()), kVal);
+}
+
+TEST(FixedSizeBlockingQueue, RemoveMatched) {
+  FixedSizeBlockingQueue<int, 4> q;
+  q.push(1);
+  q.push(2);
+  q.push(3);
+
+  auto matchEven = [](const int &element, void * /*data*/) -> bool {
+    return element % 2 == 0;
+  };
+
+  DynamicVector<int> removed;
+  EXPECT_TRUE(q.removeMatched(matchEven, nullptr, &removed));
+  EXPECT_EQ(removed.size(), 1);
+  EXPECT_EQ(removed[0], 2);
+
+  EXPECT_EQ(q.size(), 2);
+  EXPECT_EQ(q[0], 1);
+  EXPECT_EQ(q[1], 3);
+}
+
+TEST(FixedSizeBlockingQueue, PopWithCallback) {
+  FixedSizeBlockingQueue<int, 4> q;
+  q.push(42);
+
+  bool callbackInvoked = false;
+  int poppedValue = 0;
+
+  auto callback = [&](const int &element) {
+    callbackInvoked = true;
+    poppedValue = element;
+  };
+
+  int result = q.pop(callback);
+  EXPECT_TRUE(callbackInvoked);
+  EXPECT_EQ(poppedValue, 42);
+  EXPECT_EQ(result, 42);
+  EXPECT_TRUE(q.empty());
 }
 
 TEST(BlockingSegmentedQueue, InitState) {

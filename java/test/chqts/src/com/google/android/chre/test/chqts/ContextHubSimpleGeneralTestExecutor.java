@@ -23,10 +23,16 @@ import android.hardware.location.NanoAppBinary;
  * A class that can execute the CHQTS simple "general" nanoapp tests.
  */
 public class ContextHubSimpleGeneralTestExecutor extends ContextHubGeneralTestExecutor {
+    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public ContextHubSimpleGeneralTestExecutor(ContextHubManager manager, ContextHubInfo info,
             NanoAppBinary binary, ContextHubTestConstants.TestNames testName) {
         super(manager, info, new GeneralTestNanoApp(binary, testName));
+    }
+
+    public ContextHubSimpleGeneralTestExecutor(ContextHubManager manager, ContextHubInfo info,
+            ContextHubTestConstants.TestNames testName) {
+        super(manager, info, new GeneralTestNanoApp(GENERAL_TEST_NANOAPP_ID, testName));
     }
 
     @Override

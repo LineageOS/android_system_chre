@@ -16,40 +16,72 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
 import android.util.Log;
 
+import androidx.test.runner.AndroidJUnit4;
+
+import com.google.android.chre.test.chqts.ContextHubSimpleGeneralTestExecutor;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
 import com.google.android.utils.chre.ChreTestUtil;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
+import org.junit.After;
+import org.junit.Before;
 import org.junit.Rule;
-public class GtsContextHubSimpleBasicAccelerometerNanoAppTest
-        extends GtsContextHubSimpleNanoAppTestBase {
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
+/**
+ * Checks that the simple basic accelerometer functionality works.
+ */
+@RunWith(AndroidJUnit4.class)
+public class GtsContextHubSimpleBasicAccelerometerNanoAppTest extends GtsContextHubTestBase {
     private static final String TAG = "GtsContextHubSimpleBasicAccelerometerNanoAppTest";
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    @Override
-    protected TestNames[] getTestNames() {
-        return new TestNames[] {TestNames.BASIC_ACCELEROMETER};
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+
+    private final ContextHubSimpleGeneralTestExecutor mExecutor;
+
+    private static final long TIMEOUT_SECONDS = 5;
+    private static final long RESTRICT_SENSORS_WAIT_MS = 500;
+
+    public GtsContextHubSimpleBasicAccelerometerNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    TestNames.BASIC_ACCELEROMETER);
+        } else {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"),
+                    TestNames.BASIC_ACCELEROMETER);
+        }
     }
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        return BASIC_SENSOR_TIMEOUT;
-    }
-
-    @Override
-    protected void loadAndStart() {
+    @Before
+    public void setUp() throws InterruptedException {
         Log.d(TAG, "restrict sensors for BASIC_ACCELEROMETER test");
         ChreTestUtil.restrictSensors("com.google.android.gts.locationcontext"
-                    + ".GtsContextHubSimpleBasicAccelerometerNanoAppTest");
-        sleep(RESTRICT_SENSORS_WAIT);
-        super.loadAndStart();
+                + ".GtsContextHubSimpleBasicAccelerometerNanoAppTest");
+        Thread.sleep(RESTRICT_SENSORS_WAIT_MS);
+        mExecutor.init();
     }
 
-    @Override
-    protected void unload() {
-        super.unload();
+    @Test
+    public void testBasicAccelerometer() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
+    }
+
+    @After
+    public void tearDown() {
+        if (mExecutor != null) {
+            mExecutor.deinit();
+        }
         ChreTestUtil.unrestrictSensors();
     }
 }

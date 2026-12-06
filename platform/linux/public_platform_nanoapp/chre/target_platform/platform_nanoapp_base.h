@@ -53,6 +53,11 @@ class PlatformNanoappBase {
    */
   bool isLoaded() const;
 
+  /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
  protected:
   //! The app ID we received in the metadata alongside the nanoapp binary. This
   //! is also included in (and checked against) mAppInfo.
@@ -69,16 +74,6 @@ class PlatformNanoappBase {
   //! If this is a pre-loaded, but non-static nanoapp (i.e. loaded from
   //! loadFromFile), this will be set to the filename string to pass to dlopen()
   std::string mFilename;
-
-#if !CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
-  /**
-   * Calls through to openNanoappFromFile if the nanoapp was loaded from a
-   * shared object or returns true if the nanoapp is static.
-   *
-   * @return true if the nanoapp was loaded successfully.
-   */
-  bool openNanoapp();
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 
   /**
    * Calls dlopen on the app filename, and fetches and validates the app info

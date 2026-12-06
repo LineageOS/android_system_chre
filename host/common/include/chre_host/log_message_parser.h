@@ -167,6 +167,9 @@ class LogMessageParser : public INanoappLoadListener {
   //! The number of logs dropped since CHRE start.
   uint32_t mNumLogsDropped = 0;
 
+  // True if the image header size is set.
+  bool mNanoappImageHeaderSizeSet = false;
+
   //! Log detokenizer used for CHRE system logs.
   std::unique_ptr<Detokenizer> mSystemDetokenizer;
 

@@ -54,11 +54,9 @@ void *workThread(void *transportState) {
   return nullptr;
 }
 
-#define TEST_UUID                                                           \
-  {                                                                         \
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
-        0x00, 0x00, 0x00, 0x12                                              \
-  }
+#define TEST_UUID                                  \
+  {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, \
+   0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x12}
 
 enum class Commands : uint16_t {
   kOk,
@@ -364,6 +362,12 @@ class AppReqRespParamTest : public testing::TestWithParam<ChppMessageType> {
   }
 
   void TearDown() {
+    // Shut down the link layer first to stop link threads and prevent them from
+    // calling callbacks (like chppRxDataCb) into the transport/app layers
+    // while they are being stopped and deinitialized.
+    chppPlatformLinkShutdown(&mClientLinkState);
+    chppPlatformLinkShutdown(&mServiceLinkState);
+
     chppNotifierDeinit(&mClientState.common.notifier);
     chppNotifierDeinit(&mServiceState.common.notifier);
     chppWorkThreadStop(&mClientTransportState);

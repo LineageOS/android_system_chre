@@ -33,6 +33,10 @@ public class ContextHubBleConcurrencyTestExecutor extends ContextHubBleTestExecu
         super(nanoapp);
     }
 
+    public ContextHubBleConcurrencyTestExecutor() {
+        super(CHRE_API_TEST_NANOAPP_ID);
+    }
+
     /**
      * Runs the test.
      */

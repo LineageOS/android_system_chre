@@ -24,12 +24,15 @@
 
 #include "chre/util/macros.h"
 #include "chre/util/nanoapp/callbacks.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreCrossValidatorSensor]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/time.h"
 #include "chre_api/chre.h"
 #include "send_message.h"
-
-#define LOG_TAG "[ChreCrossValidator]"
 
 namespace chre::cross_validator_sensor {
 
@@ -84,8 +87,8 @@ void Manager::cleanup() {
       mCrossValidatorState->crossValidatorType == CrossValidatorType::SENSOR &&
       !chreSensorConfigureModeOnly(mCrossValidatorState->sensorHandle,
                                    CHRE_SENSOR_CONFIGURE_MODE_DONE)) {
-    LOGE("Sensor cleanup failed to set mode to DONE. handle=%" PRIu32,
-         mCrossValidatorState->sensorHandle);
+    TLOGE("Sensor cleanup failed to set mode to DONE. handle=%" PRIu32,
+          mCrossValidatorState->sensorHandle);
   }
 }
 
@@ -133,8 +136,8 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
       // Ignore sampling state changes
       break;
     default:
-      LOGE("Got unknown event type %" PRIu16 " from senderInstanceId %" PRIu32,
-           eventType, senderInstanceId);
+      TLOGE("Got unknown event type %" PRIu16 " from senderInstanceId %" PRIu32,
+            eventType, senderInstanceId);
   }
 }
 
@@ -341,17 +344,17 @@ bool Manager::handleStartSensorMessage(
   uint32_t handle;
   if (!getSensor(sensorType, sensorIndex, &handle)) {
     // TODO(b/146052784): Test other sensor configure modes
-    LOGE("Could not find default sensor for sensorType %" PRIu8
-         " index %" PRIu32,
-         sensorType, sensorIndex);
+    TLOGE("Could not find default sensor for sensorType %" PRIu8
+          " index %" PRIu32,
+          sensorType, sensorIndex);
     return false;
   }
 
-  LOGI("Starting x-validation for sensor type %" PRIu8 " index %" PRIu32,
-       sensorType, sensorIndex);
+  TLOGI("Starting x-validation for sensor type %" PRIu8 " index %" PRIu32,
+        sensorType, sensorIndex);
   chreSensorInfo sensorInfo{};
   if (!chreGetSensorInfo(handle, &sensorInfo)) {
-    LOGE("Error getting sensor info for sensor");
+    TLOGE("Error getting sensor info for sensor");
     return false;
   }
 
@@ -365,12 +368,12 @@ bool Manager::handleStartSensorMessage(
       mCrossValidatorState->hostEndpoint, isContinuous);
   if (!chreSensorConfigure(handle, CHRE_SENSOR_CONFIGURE_MODE_CONTINUOUS,
                            intervalInNs, latencyInNs)) {
-    LOGE("Error configuring sensor with sensorType %" PRIu8
-         ", interval %" PRIu64 "ns, and latency %" PRIu64 "ns",
-         sensorType, intervalInNs, latencyInNs);
+    TLOGE("Error configuring sensor with sensorType %" PRIu8
+          ", interval %" PRIu64 "ns, and latency %" PRIu64 "ns",
+          sensorType, intervalInNs, latencyInNs);
     return false;
   }
-  LOGD("Sensor with type %" PRIu8 " is configured", sensorType);
+  TLOGD("Sensor with type %" PRIu8 " is configured", sensorType);
   return true;
 }
 
@@ -395,7 +398,7 @@ void Manager::handleStartMessage(uint16_t hostEndpoint,
       chre_cross_validation_sensor_StartCommand_init_default;
   if (!pb_decode(&istream, chre_cross_validation_sensor_StartCommand_fields,
                  &startCommand)) {
-    LOGE("Could not decode start command");
+    TLOGE("Could not decode start command");
   } else {
     switch (startCommand.which_command) {
       case chre_cross_validation_sensor_StartCommand_startSensorCommand_tag:
@@ -403,8 +406,8 @@ void Manager::handleStartMessage(uint16_t hostEndpoint,
             handleStartSensorMessage(startCommand.command.startSensorCommand);
         break;
       default:
-        LOGE("Unknown start command type %" PRIu8,
-             static_cast<uint8_t>(startCommand.which_command));
+        TLOGE("Unknown start command type %" PRIu8,
+              static_cast<uint8_t>(startCommand.which_command));
     }
   }
   // If error occurred in validation setup then resetting mCrossValidatorState
@@ -429,11 +432,11 @@ void Manager::handleInfoMessage(uint16_t hostEndpoint,
   if (!pb_decode(&istream,
                  chre_cross_validation_sensor_SensorInfoCommand_fields,
                  &infoCommand)) {
-    LOGE("Could not decode info command");
+    TLOGE("Could not decode info command");
     sendInfoResponse(hostEndpoint, infoResponse);
     return;
   }
-  LOGI("Global sensor name: %s", mSensorNameArray);
+  TLOGI("Global sensor name: %s", mSensorNameArray);
 
   struct SensorNameCallbackData nameData{};
   uint32_t handle;
@@ -450,10 +453,10 @@ void Manager::handleInfoMessage(uint16_t hostEndpoint,
        i++) {
     struct chreSensorInfo info{};
     if (!chreGetSensorInfo(handle, &info)) {
-      LOGE("Failed to get sensor info");
+      TLOGE("Failed to get sensor info");
       continue;
     }
-    LOGI("Found sensor %" PRIu8 ". name: %s", i, info.sensorName);
+    TLOGI("Found sensor %" PRIu8 ". name: %s", i, info.sensorName);
     bool hasValidSensor =
         !supportsMultiSensors || strcmp(info.sensorName, mSensorNameArray) == 0;
     if (hasValidSensor) {
@@ -473,7 +476,7 @@ void Manager::handleInfoMessage(uint16_t hostEndpoint,
 void Manager::handleMessageFromHost(uint32_t senderInstanceId,
                                     const chreMessageFromHostData *hostData) {
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
     return;
   }
   uint16_t hostEndpoint;
@@ -491,8 +494,8 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
       handleInfoMessage(hostEndpoint, hostData);
       break;
     default:
-      LOGE("Unknown message type %" PRIu32 " for host message",
-           hostData->messageType);
+      TLOGE("Unknown message type %" PRIu32 " for host message",
+            hostData->messageType);
   }
 }
 
@@ -633,12 +636,12 @@ void Manager::sendInfoResponse(
 bool Manager::processSensorData(const chreSensorDataHeader &header,
                                 uint8_t sensorType) {
   if (!mCrossValidatorState.has_value()) {
-    LOGE("Start message not received or invalid when data received");
+    TLOGE("Start message not received or invalid when data received");
   } else if (!isValidHeader(header)) {
-    LOGE("Invalid data being thrown away");
+    TLOGE("Invalid data being thrown away");
   } else if (!sensorTypeIsValid(sensorType)) {
-    LOGE("Unexpected sensor data type %" PRIu8 ", expected %" PRIu8, sensorType,
-         mCrossValidatorState->sensorType);
+    TLOGE("Unexpected sensor data type %" PRIu8 ", expected %" PRIu8,
+          sensorType, mCrossValidatorState->sensorType);
   } else {
     return true;
   }
@@ -655,9 +658,9 @@ bool Manager::getSensor(uint32_t sensorType, uint32_t sensorIndex,
 
   bool supportsMultiSensor = (chreGetApiVersion() >= CHRE_API_VERSION_1_5);
   if (sensorIndex > UINT8_MAX) {
-    LOGE("CHRE only supports max of 255 sensor indices");
+    TLOGE("CHRE only supports max of 255 sensor indices");
   } else if (!supportsMultiSensor && sensorIndex != 0) {
-    LOGW("CHRE API does not support multi-sensors");
+    TLOGW("CHRE API does not support multi-sensors");
   } else {
     success = chreSensorFind(static_cast<uint8_t>(sensorType),
                              static_cast<uint8_t>(sensorIndex), handle);

@@ -527,6 +527,9 @@ void ContextHub::debugDumpFinish() {
   if (checkDebugFd()) {
     const std::string &dump = mEventLogger.dump();
     writeToDebugFile(dump.c_str());
+    if (mV4Impl.has_value()) {
+      mV4Impl->dump(getDebugFd());
+    }
     writeToDebugFile("\n-- End of CHRE/ASH debug info --\n");
     invalidateDebugFd();
   }

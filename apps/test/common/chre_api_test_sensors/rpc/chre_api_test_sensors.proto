@@ -1,0 +1,48 @@
+syntax = "proto3";
+
+package chre.rpc;
+
+import "google/protobuf/empty.proto";
+
+option java_package = "dev.chre.rpc.proto";
+
+// Service to validate CHRE Sensor APIs.
+service ChreApiTestSensorsService {
+  // Finds the default sensor of the specified type.
+  // Wraps chreSensorFindDefault.
+  rpc ChreSensorFindDefault(ChreSensorFindDefaultSensorInput)
+      returns (ChreSensorFindDefaultSensorOutput) {}
+
+  // Configures a sensor and synchronously waits for configuration completion.
+  // Note: This RPC exercises the asynchronous CHRE API
+  // (chreSensorConfigureModeAsync), not the synchronous chreSensorConfigure
+  // API. However, it is exposed as a synchronous ("Sync") RPC to the host by
+  // keeping the Pigweed server stream open until the asynchronous CHRE
+  // completion event (CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE) is received, at
+  // which point the event is written to the stream and the stream is finished.
+  rpc ChreSensorConfigureSync(ChreSensorConfigureAsyncInput)
+      returns (ChreSensorConfigureCompleteEvent) {}
+}
+
+message ChreSensorFindDefaultSensorInput {
+  uint32 sensorType = 1;
+}
+
+message ChreSensorFindDefaultSensorOutput {
+  bool foundSensor = 1;
+  uint32 sensorHandle = 2;
+}
+
+message ChreSensorConfigureAsyncInput {
+  uint32 sensorHandle = 1;
+  uint32 mode = 2;
+  uint64 interval = 3;
+  uint64 latency = 4;
+}
+
+// Completion event for asynchronous configure requests.
+// Sent when CHRE delivers CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE.
+message ChreSensorConfigureCompleteEvent {
+  uint32 sensorHandle = 1;
+  uint32 errorCode = 2;
+}

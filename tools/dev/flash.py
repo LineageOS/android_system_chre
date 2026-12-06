@@ -132,27 +132,30 @@ if __name__ == "__main__":
     root(bash)
   elif os.getenv("QUICK_FLASH_COMMAND"):
     run(os.getenv("QUICK_FLASH_COMMAND"))
-  elif target_type == "nanoapp" and re.search(
-      "chre_aidl_hal_client\r\n",
-      run("adb shell ls /vendor/bin/chre_aidl_hal_client"),
-  ):
-    run(
-        "adb shell /vendor/bin/chre_aidl_hal_client unload 0x{}".format(
-            get_nanoapp_id(header_file)
-        ),
-        show_output=True,
-    )
-    run(
-        "adb shell /vendor/bin/chre_aidl_hal_client load {}".format(
-            Path(so_file).stem
-        ),
-        show_output=True,
-    )
+  elif target_type == "nanoapp":
+    cli_tool = None
+    if re.search("contexthub_cli\r\n", run("adb shell ls /vendor/bin/contexthub_cli", show_output=False)):
+      cli_tool = "contexthub_cli"
+    elif re.search("chre_aidl_hal_client\r\n", run("adb shell ls /vendor/bin/chre_aidl_hal_client", show_output=False)):
+      cli_tool = "chre_aidl_hal_client"
+
+    if cli_tool:
+      run(
+          f"adb shell /vendor/bin/{cli_tool} unload 0x{get_nanoapp_id(header_file)}",
+          show_output=True,
+      )
+      run(
+          f"adb shell /vendor/bin/{cli_tool} load {Path(so_file).stem}",
+          show_output=True,
+      )
+    else:
+      is_flashed = False
   else:
     is_flashed = False
-    warning("Please reboot the device to complete the installation")
 
   if is_flashed:
     if target_type == "nanoapp":
       verify_nanoapp(bash, header_file)
     print("Installation is complete")
+  else:
+    warning("Please reboot the device to complete the installation")

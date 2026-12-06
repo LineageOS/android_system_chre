@@ -200,6 +200,37 @@ struct ChppMsgSessionNotification {
 CHPP_PACKED_END
 
 /**
+ * Data structures used by publish service request.
+ */
+CHPP_PACKED_START
+struct ChppMsgServiceInfo {
+  uint32_t majorVersion;
+  uint32_t minorVersion;
+  uint32_t serviceFormat;
+  char serviceDescriptor[CHRE_MSG_MAX_SERVICE_DESCRIPTOR_LEN];
+} CHPP_PACKED_ATTR;
+CHPP_PACKED_END
+
+CHPP_PACKED_START
+struct ChppMsgPublishServiceRequest {
+  struct ChppAppHeader header;
+  struct ChppMsgServiceInfo params;
+} CHPP_PACKED_ATTR;
+CHPP_PACKED_END
+
+CHPP_PACKED_START
+struct ChppMsgPublishServiceResponse {
+  struct ChppAppHeader header;
+} CHPP_PACKED_ATTR;
+CHPP_PACKED_END
+
+CHPP_PACKED_START
+struct ChppMsgRegisterEndpointResponse {
+  struct ChppAppHeader header;
+} CHPP_PACKED_ATTR;
+CHPP_PACKED_END
+
+/**
  * Commands used by the Message Service.
  */
 enum ChppMsgCommands {
@@ -209,10 +240,11 @@ enum ChppMsgCommands {
   //! Deinitializes the service.
   CHPP_MESSAGE_CLOSE = 0x0001,
 
-  CHPP_MESSAGE_UNUSED_2 = 0x0002,
+  //! Register an endpoint.
+  CHPP_MESSAGE_REGISTER_ENDPOINT = 0x0002,
 
-  //! Publish services.
-  CHPP_MESSAGE_PUBLISH_SERVICES = 0x0003,
+  //! Publish a service.
+  CHPP_MESSAGE_PUBLISH_SERVICE = 0x0003,
 
   //! Open a session.
   CHPP_MESSAGE_CONFIGURE_ENDPOINT_READY_EVENTS = 0x0004,

@@ -312,9 +312,8 @@ public class ContextHubMultiDeviceBleBeaconTestExecutor extends ContextHubBleTes
         long startTime = System.currentTimeMillis();
 
         synchronized (mScanResults) {
-            Long nowTime = System.currentTimeMillis();
-            while ((nowTime - startTime) < timeoutMillis
-                                            && gathered.size() < maxEvents) {
+            while ((System.currentTimeMillis() - startTime) < timeoutMillis
+                    && gathered.size() < maxEvents) {
 
                 while (!mScanResults.isEmpty() && gathered.size() < maxEvents) {
                     ScanResult result = mScanResults.remove(0);
@@ -324,7 +323,7 @@ public class ContextHubMultiDeviceBleBeaconTestExecutor extends ContextHubBleTes
                     break;
                 }
 
-                long timeLeft = timeoutMillis - (nowTime - startTime);
+                long timeLeft = timeoutMillis - (System.currentTimeMillis() - startTime);
                 if (timeLeft > 0) {
                     try {
                         mScanResults.wait(timeLeft);

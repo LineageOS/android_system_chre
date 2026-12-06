@@ -122,7 +122,6 @@ bool RpcServer::handleMessageFromHost(const void *eventData) {
     mConnectedHosts.push_back(hostMessage->hostEndpoint);
   }
 
-  mHostOutput.setHostEndpoint(hostMessage->hostEndpoint);
   pw::Status status = mServer.OpenChannel(result.value(), mHostOutput);
   if (status != pw::OkStatus() && status != pw::Status::AlreadyExists()) {
     LOGE("Failed to open channel: %" PRIu8, static_cast<uint8_t>(status.code()));
@@ -158,7 +157,6 @@ bool RpcServer::handleMessageFromNanoapp(uint32_t senderInstanceId,
 
   chreConfigureNanoappInfoEvents(true);
 
-  mNanoappOutput.setClient(senderInstanceId);
   pw::Status status = mServer.OpenChannel(result.value(), mNanoappOutput);
   if (status != pw::OkStatus() && status != pw::Status::AlreadyExists()) {
     LOGE("Failed to open channel: %" PRIu8, static_cast<uint8_t>(status.code()));

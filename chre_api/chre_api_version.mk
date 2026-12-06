@@ -9,9 +9,9 @@ PRINT_CURRENT_CHRE_API_VERSION_SRCS = $(CHRE_PREFIX)/build/print_current_chre_ap
 PRINT_CURRENT_CHRE_API_VERSION_BIN = $(OUT)/print_current_chre_api_version
 CURRENT_CHRE_API_VERSION_MK = $(OUT)/current_chre_api_version.mk
 
-$(PRINT_CURRENT_CHRE_API_VERSION_BIN): $(PRINT_CURRENT_CHRE_API_VERSION_SRCS)
+$(PRINT_CURRENT_CHRE_API_VERSION_BIN): $(PRINT_CURRENT_CHRE_API_VERSION_SRCS) $(CHRE_PREFIX)/chre_api/include/chre_api/chre/version.h
 	$(V)mkdir -p $(OUT)
-	$(V)$(CHRE_HOST_CC) -I$(CHRE_PREFIX)/chre_api/include/chre_api $^ -o $@
+	$(V)$(CHRE_HOST_CC) -I$(CHRE_PREFIX)/chre_api/include/chre_api $< -o $@
 
 $(CURRENT_CHRE_API_VERSION_MK): $(PRINT_CURRENT_CHRE_API_VERSION_BIN)
 	$(V)$< > $@

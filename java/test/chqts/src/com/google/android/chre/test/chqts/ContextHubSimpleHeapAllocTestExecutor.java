@@ -15,6 +15,8 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.NanoAppBinary;
@@ -34,6 +36,7 @@ import android.hardware.location.NanoAppBinary;
  */
 public class ContextHubSimpleHeapAllocTestExecutor extends ContextHubGeneralTestExecutor {
     private boolean mFirstMessage = true;
+    private static final long GENERAL_TEST_NANOAPP_ID = 0x476f6f6754000000L;
 
     public ContextHubSimpleHeapAllocTestExecutor(ContextHubManager manager, ContextHubInfo info,
             NanoAppBinary binary) {
@@ -41,20 +44,28 @@ public class ContextHubSimpleHeapAllocTestExecutor extends ContextHubGeneralTest
                 ContextHubTestConstants.TestNames.SIMPLE_HEAP_ALLOC));
     }
 
+    public ContextHubSimpleHeapAllocTestExecutor(ContextHubManager manager, ContextHubInfo info) {
+        super(manager, info, new GeneralTestNanoApp(GENERAL_TEST_NANOAPP_ID,
+                ContextHubTestConstants.TestNames.SIMPLE_HEAP_ALLOC));
+    }
+
     @Override
     protected void handleMessageFromNanoApp(long nanoAppId,
             ContextHubTestConstants.MessageType type, byte[] data) {
-        if (type != ContextHubTestConstants.MessageType.CONTINUE) {
-            fail("Unexpected message type " + type);
-            return;
-        }
+        assertWithMessage("Unexpected message type " + type)
+                .that(type)
+                .isEqualTo(ContextHubTestConstants.MessageType.CONTINUE);
 
-        assertTrue("Multiple CONTINUE messages from nanoapp",
-                mFirstMessage);
+        assertWithMessage("Multiple CONTINUE messages from nanoapp")
+                .that(mFirstMessage)
+                .isTrue();
         mFirstMessage = false;
-        assertEquals("Expected 0 bytes data from nanoapp CONTINUE; "
-                        + "got " + data.length + " bytes",
-                0, data.length);
+        assertWithMessage(
+                        "Expected 0 bytes data from nanoapp CONTINUE; got "
+                                + data.length
+                                + " bytes")
+                .that(data.length)
+                .isEqualTo(0);
 
         byte[] emptyData = new byte[0];
         sendMessageToNanoAppOrFail(nanoAppId, ContextHubTestConstants.MessageType.CONTINUE.asInt(),

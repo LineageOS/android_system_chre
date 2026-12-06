@@ -25,6 +25,7 @@ import android.util.Log;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.google.android.chre.test.chqts.ContextHubReliableMessageTestExecutor;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
 import org.junit.Before;
@@ -51,9 +52,14 @@ public class GtsContextHubReliableMessageNanoAppTest extends GtsContextHubTestBa
 
     public GtsContextHubReliableMessageNanoAppTest() {
         mContextHubInfo = getContextHubInfo();
-        mExecutor = new ContextHubReliableMessageTestExecutor(
-                getContextHubManager(), mContextHubInfo,
-                createNanoAppBinary(mContextHubInfo, "chre_reliable_message_test.napp"));
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubReliableMessageTestExecutor(
+                    getContextHubManager(), mContextHubInfo);
+        } else {
+            mExecutor = new ContextHubReliableMessageTestExecutor(
+                    getContextHubManager(), mContextHubInfo,
+                    createNanoAppBinary(mContextHubInfo, "chre_reliable_message_test.napp"));
+        }
     }
 
     @Before

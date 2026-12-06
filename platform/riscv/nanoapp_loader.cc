@@ -34,16 +34,30 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
       // of ".rela.dyn" section header. We actually need to use the sh_offset
       // which is usually the same, but on occasions can be different.
       SectionHeader *dynamicRelaTablePtr = getSectionHeader(".rela.dyn");
-      CHRE_ASSERT(dynamicRelaTablePtr != nullptr);
+      if (dynamicRelaTablePtr == nullptr ||
+          dynamicRelaTablePtr->sh_offset > mBinaryLen ||
+          dynamicRelaTablePtr->sh_size >
+              mBinaryLen - dynamicRelaTablePtr->sh_offset) {
+        LOGE("Failed to find valid .rela.dyn section");
+        return false;
+      }
       auto *reloc =
           reinterpret_cast<ElfRela *>(mBinary + dynamicRelaTablePtr->sh_offset);
       size_t relocSize = dynamicRelaTablePtr->sh_size;
       size_t nRelocs = relocSize / sizeof(ElfRela);
       LOGV("Relocation %zu entries in DT_RELA table", nRelocs);
 
+      bool success = true;
       for (size_t i = 0; i < nRelocs; ++i) {
         ElfRela *curr = &reloc[i];
         int relocType = ELFW_R_TYPE(curr->r_info);
+
+        if (!mMapping.isValidVa(curr->r_offset) ||
+            !mMapping.isValidVa(curr->r_offset + sizeof(ElfAddr) - 1)) {
+          LOGE("r_offset OOB: %zu", static_cast<size_t>(curr->r_offset));
+          success = false;
+          continue;
+        }
 
         switch (relocType) {
           case R_RISCV_RELATIVE:
@@ -60,9 +74,13 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
             LOGV("Resolving RISCV_32 at offset %lx",
                  static_cast<long unsigned int>(curr->r_offset));
             size_t posInSymbolTable = ELFW_R_SYM(curr->r_info);
-            auto *dynamicSymbolTable =
-                reinterpret_cast<ElfSym *>(mDynamicSymbolTablePtr);
-            ElfSym *sym = &dynamicSymbolTable[posInSymbolTable];
+            ElfSym *sym = getDynamicSymbol(posInSymbolTable);
+            if (sym == nullptr) {
+              LOGE("Failed to resolve symbol(%zu) at offset 0x%x", i,
+                   curr->r_offset);
+              success = false;
+              continue;
+            }
             mMapping.replace(curr->r_offset,
                              mMapping.getPhyAddrOf(sym->st_value));
             break;
@@ -70,10 +88,11 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
 
           default:
             LOGE("Unsupported relocation type %u", relocType);
+            success = false;
             break;
         }
       }
-      return true;
+      return success;
     }
     case DT_REL:
       // Not required for RISC-V
@@ -86,13 +105,24 @@ bool NanoappLoader::relocateTable(DynamicHeader *dyn, int tag) {
 }
 
 bool NanoappLoader::resolveGot() {
-  auto *reloc = reinterpret_cast<ElfRela *>(
-      mMapping.getPhyAddrOf(getDynEntry(getDynamicHeader(), DT_JMPREL)));
+  ElfAddr jmprelOffset = getDynEntry(getDynamicHeader(), DT_JMPREL);
+  size_t relocSize = getDynEntry(getDynamicHeader(), DT_PLTRELSZ);
+
+  if (relocSize != 0) {
+    if (jmprelOffset == 0 || !mMapping.isValidVa(jmprelOffset) ||
+        relocSize > ~static_cast<ElfAddr>(0) - jmprelOffset ||
+        !mMapping.isValidVa(jmprelOffset + relocSize - 1)) {
+      LOGE("GOT relocation table out of bounds");
+      return false;
+    }
+  }
+
+  auto *reloc =
+      reinterpret_cast<ElfRela *>(mMapping.getPhyAddrOf(jmprelOffset));
   if (reloc == nullptr) {
     LOGE("Unable to find the JMPREL relocation section");
     return false;
   }
-  size_t relocSize = getDynEntry(getDynamicHeader(), DT_PLTRELSZ);
   size_t nRelocs = relocSize / sizeof(ElfRela);
   LOGV("Resolving GOT with %zu relocations", nRelocs);
 
@@ -101,6 +131,13 @@ bool NanoappLoader::resolveGot() {
   for (size_t i = 0; i < nRelocs; ++i) {
     ElfRela *curr = &reloc[i];
     int relocType = ELFW_R_TYPE(curr->r_info);
+
+    if (!mMapping.isValidVa(curr->r_offset) ||
+        !mMapping.isValidVa(curr->r_offset + sizeof(ElfAddr) - 1)) {
+      LOGE("r_offset OOB: %zu", static_cast<size_t>(curr->r_offset));
+      success = false;
+      continue;
+    }
 
     switch (relocType) {
       case R_RISCV_JUMP_SLOT: {

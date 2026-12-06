@@ -16,6 +16,8 @@
 
 #include "chre/util/system/synchronized_memory_pool.h"
 
+#include <utility>
+
 #include "gtest/gtest.h"
 
 using chre::SynchronizedMemoryPool;
@@ -60,4 +62,31 @@ TEST(SynchronizedMemoryPool, FreeBlockCheck) {
   for (int i = 0; i < maxSize - blankSpace; ++i) {
     testMemoryPool.deallocate(tempDataPtrs[i]);
   }
+}
+
+class MoveOnly {
+ public:
+  MoveOnly(int val) : value(val) {}
+  MoveOnly(const MoveOnly &) = delete;
+  MoveOnly &operator=(const MoveOnly &) = delete;
+  MoveOnly(MoveOnly &&other) : value(other.value) {
+    other.value = -1;
+  }
+  MoveOnly &operator=(MoveOnly &&other) {
+    value = other.value;
+    other.value = -1;
+    return *this;
+  }
+
+  int value;
+};
+
+TEST(SynchronizedMemoryPool, MoveOnlyTypeAllocation) {
+  SynchronizedMemoryPool<MoveOnly, 2> testMemoryPool;
+  MoveOnly item(42);
+  MoveOnly *allocated = testMemoryPool.allocate(std::move(item));
+  ASSERT_NE(allocated, nullptr);
+  EXPECT_EQ(allocated->value, 42);
+  EXPECT_EQ(item.value, -1);
+  testMemoryPool.deallocate(allocated);
 }

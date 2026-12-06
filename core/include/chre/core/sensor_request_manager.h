@@ -105,12 +105,15 @@ class SensorRequestManager : public NonCopyable {
    * @param sensorHandle The sensor handle for which this sensor request is
    *        directed at.
    * @param request The new sensor request for this nanoapp.
+   * @param isAsyncRequest A boolean indicating whether the configuration is
+   *        asynchronous.
    * @return true if the request was set successfully. If the sensorHandle is
    *         out of range or the platform sensor fails to update to the new
    *         request false will be returned.
    */
   bool setSensorRequest(Nanoapp *nanoapp, uint32_t sensorHandle,
-                        const SensorRequest &sensorRequest);
+                        const SensorRequest &sensorRequest,
+                        bool isAsyncRequest = false);
 
   /**
    * Populates the supplied info struct if the sensor handle exists.
@@ -244,6 +247,20 @@ class SensorRequestManager : public NonCopyable {
    */
   void handleBiasEvent(uint32_t sensorHandle, void *biasData);
 
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  /**
+   * Invoked by the PlatformSensorManager when an async sensor configure request
+   * has completed. This method can be invoked from any thread, and defers
+   * processing the event to the main CHRE event loop.
+   *
+   * @param sensorHandle The sensor handle that was configured.
+   * @param errorCode An error code from enum chreError.
+   */
+  void handleSensorConfigureAsyncEvent(uint32_t sensorHandle,
+                                       uint32_t configureRequestId,
+                                       uint8_t errorCode);
+#endif
+
   /**
    * Helper functions to log sensor manager state to debug dump.
    *
@@ -253,6 +270,9 @@ class SensorRequestManager : public NonCopyable {
   void logCurrentSensorStateToBuffer(DebugDumpWrapper &debugDump) const;
   void logSensorRequestLogsToBuffer(DebugDumpWrapper &debugDump) const;
   void logSensorSamplingStatusLogsToBuffer(DebugDumpWrapper &debugDump) const;
+  void logSensorLastSampleTimestampsToBuffer(DebugDumpWrapper &debugDump) const;
+  void logSensorCurrentSamplingConfigToBuffer(
+      DebugDumpWrapper &debugDump) const;
 
   /**
    * Prints state in a string buffer. Must only be called from the context of
@@ -262,6 +282,16 @@ class SensorRequestManager : public NonCopyable {
    *     into one of the buffers.
    */
   void logStateToBuffer(DebugDumpWrapper &debugDump) const;
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  /**
+   * Handles a sensor configure async event. See handleSensorConfigureAsyncEvent
+   * which may be called from any thread. This method is intended to be invoked
+   * on the CHRE event loop thread.
+   */
+  void handleSensorConfigureAsyncEventSync(uint32_t sensorHandle,
+                                           uint8_t errorCode);
+#endif
 
   /**
    * Releases the sensor data event back to the platform.
@@ -314,6 +344,31 @@ class SensorRequestManager : public NonCopyable {
    * @return The number of subscriptions disabled.
    */
   uint32_t disableAllSubscriptions(Nanoapp *nanoapp);
+
+  /**
+   * Returns the capabilities of the platform sensor implementation.
+   *
+   * @return The capabilities of the platform sensor implementation.
+   */
+  uint32_t getCapabilities();
+
+  /**
+   * Configures a sensor asynchronously.
+   *
+   * @param nanoapp A non-null pointer to the nanoapp making this request.
+   * @param sensorHandle The handle of the sensor to enable.
+   * @param mode The mode to configure the sensor in.
+   * @param interval The interval to configure the sensor in.
+   * @param latency The latency to configure the sensor in.
+   * @param cookie An opaque pointer to data that will be used in the
+   *        chreSensorConfigureAsyncCompleteEvent.
+   *
+   * @return true if the configuration was successful.
+   */
+  bool configureSensorAsync(Nanoapp *nanoapp, uint32_t sensorHandle,
+                            enum chreSensorConfigureMode mode,
+                            uint64_t interval, uint64_t latency,
+                            const void *cookie);
 
  private:
   //! An internal structure to store incoming sensor flush requests
@@ -451,9 +506,12 @@ class SensorRequestManager : public NonCopyable {
    * @param requestChanged A non-null pointer to a bool to indicate that the
    *        net request made to the sensor has changed. This boolean is always
    *        assigned to the status of the request changing (true or false).
+   * @param isAsyncRequest A boolean indicating whether the configuration is
+   *        asynchronous.
    * @return true if the remove operation was successful.
    */
-  bool removeRequest(Sensor &sensor, size_t removeIndex, bool *requestChanged);
+  bool removeRequest(Sensor &sensor, size_t removeIndex, bool *requestChanged,
+                     bool isAsyncRequest);
 
   /**
    * Adds a new sensor request to the given list of requests.
@@ -463,10 +521,12 @@ class SensorRequestManager : public NonCopyable {
    * @param requestChanged A non-null pointer to a bool to indicate that the
    *        net request made to the sensor has changed. This boolean is always
    *        assigned to the status of the request changing (true or false).
+   * @param isAsyncRequest A boolean indicating whether the configuration is
+   *        asynchronous.
    * @return true if the add operation was successful.
    */
   bool addRequest(Sensor &sensor, const SensorRequest &request,
-                  bool *requestChanged);
+                  bool *requestChanged, bool isAsyncRequest);
 
   /**
    * Updates a sensor request in the given list of requests. The provided index
@@ -479,10 +539,13 @@ class SensorRequestManager : public NonCopyable {
    * @param requestChanged A non-null pointer to a bool to indicate that the
    *        net request made to the sensor has changed. This boolean is always
    *        assigned to the status of the request changing (true or false).
+   * @param isAsyncRequest A boolean indicating whether the configuration is
+   *        asynchronous.
    * @return true if the update operation was successful.
    */
   bool updateRequest(Sensor &sensor, size_t updateIndex,
-                     const SensorRequest &request, bool *requestChanged);
+                     const SensorRequest &request, bool *requestChanged,
+                     bool isAsyncRequest);
 
   /**
    * Posts an event to a nanoapp indicating the completion of a flush request.
@@ -574,11 +637,102 @@ class SensorRequestManager : public NonCopyable {
    * @param sensor The sensor that will be configured.
    * @param prevSensorRequest The previous sensor request that was made for the
    *     given sensor.
+   * @param isAsyncRequest A boolean indicating whether the configuration is
+   *        asynchronous.
    * @return true if both configuring the platform for bias updates and for
    *     sensor data succeeded.
    */
-  bool configurePlatformSensor(Sensor &sensor,
-                               const SensorRequest &prevSensorRequest);
+  bool configurePlatformSensor(
+      Sensor &sensor, const SensorRequest &prevSensorRequest,
+      bool isAsyncRequest,
+      SensorRequestAction action = SensorRequestAction::Add,
+      const Optional<SensorRequest> &prevNanoappRequest =
+          Optional<SensorRequest>());
+
+  /**
+   * Handles the successful removal of a sensor request for a nanoapp.
+   *
+   * @param nanoapp The nanoapp whose request was removed.
+   * @param sensor The sensor from which the request was removed.
+   * @param sensorHandle The handle of the sensor.
+   */
+  void onSensorRequestRemoveSuccess(Nanoapp *nanoapp, Sensor &sensor,
+                                    uint32_t sensorHandle);
+
+  /**
+   * Handles the successful addition of a sensor request for a nanoapp.
+   *
+   * @param nanoapp The nanoapp that added the request.
+   * @param sensor The sensor to which the request was added.
+   * @param request The sensor request that was added.
+   */
+  void onSensorRequestAddSuccess(Nanoapp *nanoapp, Sensor &sensor,
+                                 const SensorRequest &request);
+
+#if CHRE_ASYNC_SENSOR_CONFIG_ENABLED
+  /**
+   * Dispatches the next pending sensor request for a given sensor.
+   *
+   * @param sensor The sensor to dispatch a new request for.
+   * @param sensorHandle The handle of the sensor.
+   */
+  void dispatchNextSensorRequest(Sensor &sensor, uint32_t sensorHandle);
+
+  /**
+   * Sets the timeout timer for an in-flight asynchronous configure request.
+   *
+   * @param sensorHandle The handle of the sensor.
+   */
+  void setConfigureTimeoutTimer(uint32_t sensorHandle);
+
+  /**
+   * Posts a CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE event to a nanoapp.
+   *
+   * @param sensorHandle The handle of the sensor.
+   * @param errorCode An error code from enum chreError.
+   * @param cookie The cookie provided by the nanoapp in the request.
+   * @param instanceId The instance ID of the nanoapp to post the event to.
+   * @param targetGroupMask The target group mask to use for the event.
+   */
+  void postConfigureCompleteEvent(uint32_t sensorHandle, uint8_t errorCode,
+                                  const void *cookie, uint16_t instanceId,
+                                  uint16_t targetGroupMask);
+
+  /**
+   * Helper function to handle sensor bias configuration.
+   *
+   * @param sensor The sensor being configured.
+   * @param newMaxRequest The new maximal request.
+   * @param oldMaxRequest The old maximal request.
+   * @return true if bias configuration succeeded.
+   */
+  bool handleSensorBiasConfiguration(Sensor &sensor,
+                                     const SensorRequest &newMaxRequest,
+                                     const SensorRequest &oldMaxRequest);
+
+  /**
+   * Helper function to handle sensor configuration failure rollbacks.
+   *
+   * @param sensor The sensor being configured.
+   * @param inFlightReq The in-flight request.
+   * @param initialConfigureSuccess Whether the initial platform configuration
+   *        succeeded.
+   */
+  void handleSensorConfigureFailure(
+      Sensor &sensor, const Sensor::SensorRequestWithCookie *inFlightReq,
+      bool initialConfigureSuccess);
+
+  /**
+   * Helper function to handle successful sensor configuration bookkeeping.
+   *
+   * @param sensor The sensor being configured.
+   * @param sensorHandle The handle of the sensor.
+   * @param inFlightReq The in-flight request.
+   */
+  void handleSensorConfigureSuccess(
+      Sensor &sensor, uint32_t sensorHandle,
+      const Sensor::SensorRequestWithCookie *inFlightReq);
+#endif
 
   /**
    * @param nanoappInstanceId The instance ID of the nanoapp to check.

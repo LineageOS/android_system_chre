@@ -15,13 +15,14 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.hardware.location.ContextHubManager;
 import android.hardware.location.ContextHubMessage;
 import android.hardware.location.NanoApp;
 import android.util.Log;
 
 import org.junit.After;
-import org.junit.Assert;
 import org.junit.Before;
 import org.junit.Test;
 
@@ -104,7 +105,8 @@ public abstract class GtsContextHubNanoAppTestBase {
         // signaled, we'll fail.
         boolean inTime = mTestDone.await(getTestTimeoutSeconds(), TimeUnit.SECONDS);
         if (!inTime) {
-            Assert.fail("Test took longer than " + getTestTimeoutSeconds() + " seconds.");
+            assertWithMessage("Test took longer than " + getTestTimeoutSeconds() + " seconds.")
+                    .fail();
         }
         if (mAssertion != null) {
             // Our test failed due to an assertion.  We'll throw it here.
@@ -199,8 +201,9 @@ public abstract class GtsContextHubNanoAppTestBase {
         app.setPublisher(NANO_APP_PUBLISHER);
 
         int nanoAppHandle = mContextHubManager.loadNanoApp(app);
-        Assert.assertTrue("Unable to load nanoapp " + appName,
-                          nanoAppHandle != -1);
+        assertWithMessage("Unable to load nanoapp " + appName)
+                .that(nanoAppHandle != -1)
+                .isTrue();
 
         return nanoAppHandle;
     }
@@ -216,8 +219,9 @@ public abstract class GtsContextHubNanoAppTestBase {
      */
     protected void unloadNanoApp(String appName, int nanoAppHandle) {
         int result = mContextHubManager.unloadNanoApp(nanoAppHandle);
-        Assert.assertEquals("Failed to unload nanoapp " + appName,
-                            0, result);
+        assertWithMessage("Failed to unload nanoapp " + appName)
+                .that(result)
+                .isEqualTo(0);
     }
 
     /**

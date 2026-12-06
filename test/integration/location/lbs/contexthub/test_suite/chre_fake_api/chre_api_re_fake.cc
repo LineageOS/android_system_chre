@@ -84,7 +84,7 @@ DLL_EXPORT uint32_t chreGetInstanceId(void) {
       ->GetInstanceId();
 }
 
-DLL_EXPORT uint32_t chreTimerSet(uint64_t duration, const void *cookie,
+DLL_EXPORT uint32_t chreTimerSet(uint64_t duration, const void* cookie,
                                  bool one_shot) {
   FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreTimerSet(
       /*duration=*/duration, /*cookie=*/cookie, /*oneShot=*/one_shot);
@@ -102,19 +102,19 @@ DLL_EXPORT bool chreTimerCancel(uint32_t timer_id) {
 
 // chreHeapAlloc and chreHeapFree should not be overridden, as it they can lead
 // to test failures during test setup, such as in b/134640303.
-DLL_EXPORT void *chreHeapAlloc(uint32_t bytes) {
+DLL_EXPORT void* chreHeapAlloc(uint32_t bytes) {
   FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreHeapAlloc(
       /*bytes=*/bytes);
   return malloc(bytes);
 }
 
-DLL_EXPORT void chreHeapFree(void *ptr) {
+DLL_EXPORT void chreHeapFree(void* ptr) {
   FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreHeapFree(
       /*ptr=*/ptr);
   free(ptr);
 }
 
-DLL_EXPORT void chreDebugDumpLog(const char *format_str, ...) {
+DLL_EXPORT void chreDebugDumpLog(const char* format_str, ...) {
   va_list arg_list;
   va_start(arg_list, format_str);
   va_list arg_copy;
@@ -155,9 +155,7 @@ namespace contexthub {
 // Create the functions that perform what would actually be run in the linux
 // simulator.
 
-void ChreApiReFunctions::Abort(uint32_t /*abortCode*/) {
-  abort();
-}
+void ChreApiReFunctions::Abort(uint32_t /*abortCode*/) { abort(); }
 
 uint32_t ChreApiReFunctions::GetCapabilities() {
   return CHRE_CAPABILITIES_RELIABLE_MESSAGES |
@@ -202,31 +200,29 @@ int64_t ChreApiReFunctions::GetEstimatedHostTimeOffset() {
 }
 
 uint64_t ChreApiReFunctions::GetAppId() {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return nanoapp->getAppId();
 }
 
 uint32_t ChreApiReFunctions::GetInstanceId() {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return nanoapp->getInstanceId();
 }
 
-uint32_t ChreApiReFunctions::TimerSet(uint64_t duration, const void *cookie,
+uint32_t ChreApiReFunctions::TimerSet(uint64_t duration, const void* cookie,
                                       bool one_shot) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getTimerPool().setNanoappTimer(
       nanoapp, chre::Nanoseconds(duration), cookie, one_shot);
 }
 
 bool ChreApiReFunctions::TimerCancel(uint32_t timer_id) {
-  chre::Nanoapp *nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  chre::Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
   return EventLoopManagerSingleton::get()->getTimerPool().cancelNanoappTimer(
       nanoapp, timer_id);
 }
 
-uint32_t ChreApiReFunctions::GetApiVersion() {
-  return CHRE_API_VERSION;
-}
+uint32_t ChreApiReFunctions::GetApiVersion() { return CHRE_API_VERSION; }
 
 uint32_t ChreApiReFunctions::GetVersion() {
   // API version is in upper two bytes, lower two bytes is platform-defined

@@ -130,12 +130,16 @@ class HalClientManagerForTest : public HalClientManager {
       : HalClientManager(std::move(deadClientUnlinker), clientIdMappingFilePath,
                          reservedClientIds) {}
 
-  const std::vector<Client> getClients() {
+  const std::vector<Client> getClients() NO_THREAD_SAFETY_ANALYSIS {
+    // Single-threaded test environment; thread safety evaluation is not
+    // required.
     return mClients;
   }
 
-  bool createClientForTest(const std::string &uuid, pid_t pid) {
-    // No need to hold the lock during a unit test which is single-threaded
+  bool createClientForTest(const std::string &uuid,
+                           pid_t pid) NO_THREAD_SAFETY_ANALYSIS {
+    // Single-threaded test environment; thread safety evaluation is not
+    // required.
     std::shared_ptr<ContextHubCallbackForTest> callback =
         ContextHubCallbackForTest::make<ContextHubCallbackForTest>(
             kSystemServerUuid);
@@ -143,7 +147,9 @@ class HalClientManagerForTest : public HalClientManager {
                         /* deathRecipientCookie= */ nullptr);
   }
 
-  HalClientId getNextClientId() {
+  HalClientId getNextClientId() NO_THREAD_SAFETY_ANALYSIS {
+    // Single-threaded test environment; thread safety evaluation is not
+    // required.
     return mNextClientId;
   }
 

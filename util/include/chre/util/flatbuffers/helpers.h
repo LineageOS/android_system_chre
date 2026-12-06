@@ -20,6 +20,10 @@
 #include "chre/util/container_support.h"
 #include "chre/util/dynamic_vector.h"
 
+#ifndef CHRE_IS_NANOAPP_BUILD
+#include "chre/platform/fatal_error.h"
+#endif
+
 #include "flatbuffers/flatbuffers.h"
 
 namespace chre {
@@ -29,7 +33,18 @@ namespace chre {
 class FlatBufferAllocator : public flatbuffers::Allocator {
  public:
   uint8_t *allocate(size_t size) override {
-    return static_cast<uint8_t *>(memoryAlloc(size));
+    auto *ptr = static_cast<uint8_t *>(memoryAlloc(size));
+    if (ptr == nullptr) {
+      // FlatBuffers doesn't support graceful handling of allocation failure,
+      // and in most cases the message we'd send is critical anyways, so always
+      // abort.
+#if defined(CHRE_IS_NANOAPP_BUILD)
+      chreAbort(UINT32_MAX);
+#else
+      FATAL_ERROR_OOM();
+#endif
+    }
+    return ptr;
   }
 
   void deallocate(uint8_t *p, size_t) override {

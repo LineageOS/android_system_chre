@@ -77,6 +77,9 @@ struct ChppLinuxLinkState {
   //! However this might lead to deadlock situation and is better used for
   //! debugging only.
   bool rxInRemoteEndpointWorker;
+
+  //! A flag to indicate if the link thread is running.
+  bool linkThreadRunning;
 };
 
 /**
@@ -85,12 +88,17 @@ struct ChppLinuxLinkState {
 const struct ChppLinkApi *getLinuxLinkApi(void);
 
 /**
- * Waits for chppLinkSendDoneCb to invoked, indicating that a previously
- * enqueued TX packet has been sent over the link API.
- *
- * It is not valid to call this function when no packets are pending.
+ * Stops the link threads for the given link context.
  */
-void waitForLinkSendDone(void);
+void chppPlatformLinkShutdown(struct ChppLinuxLinkState *context);
+
+/**
+ * Blocks until the link layer has finished sending the current packet or times
+ * out.
+ *
+ * @return True if the link layer finished sending, false on timeout.
+ */
+bool waitForLinkSendDone(void);
 
 #ifdef __cplusplus
 }

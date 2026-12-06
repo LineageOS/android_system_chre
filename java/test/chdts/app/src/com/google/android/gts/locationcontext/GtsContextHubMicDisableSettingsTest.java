@@ -37,14 +37,18 @@ import org.junit.runner.RunWith;
 public class GtsContextHubMicDisableSettingsTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubMicDisableSettingsTestExecutor mExecutor =
-            new ContextHubMicDisableSettingsTestExecutor(
-                    ContextHubHostTestUtil.createNanoAppBinary(
-                            getContextHubInfo(), "chre_settings_test.napp"));
+    private ContextHubMicDisableSettingsTestExecutor mExecutor;
     private boolean mSupportsMicToggle = false;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubMicDisableSettingsTestExecutor();
+        } else {
+            mExecutor = new ContextHubMicDisableSettingsTestExecutor(
+                    ContextHubHostTestUtil.createNanoAppBinary(
+                            getContextHubInfo(), "chre_settings_test.napp"));
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             SensorPrivacyManager sensorPrivacyManager =
                     getContext().getSystemService(SensorPrivacyManager.class);

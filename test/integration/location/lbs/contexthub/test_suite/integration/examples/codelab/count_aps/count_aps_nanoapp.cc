@@ -37,13 +37,13 @@ namespace chre {
 namespace {
 #endif  //  SIMULATION_LOAD_STATIC
 
-bool nanoappStart(void) {
+bool nanoappStart() {
   LOGD("Nanoapp successfully started.");
   chreWifiConfigureScanMonitorAsync(true, &cookie_nb);
   return true;
 }
 
-void nanoappEnd(void) { LOGD("NanoappEnd triggered."); }
+void nanoappEnd() { LOGD("NanoappEnd triggered."); }
 
 void nanoappHandleEvent(uint32_t /* sender_instance_id */, uint16_t event_type,
                         const void* event_data) {

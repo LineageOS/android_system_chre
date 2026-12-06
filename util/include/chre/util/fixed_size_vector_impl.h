@@ -160,6 +160,7 @@ void FixedSizeVector<ElementType, kCapacity>::swap(size_t index0,
     uninitializedMoveOrCopy(&data()[index0], 1, &temp);
     moveOrCopyAssign(data()[index0], data()[index1]);
     moveOrCopyAssign(data()[index1], temp);
+    temp.~ElementType();
   }
 }
 

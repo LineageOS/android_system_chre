@@ -25,7 +25,7 @@ namespace chre {
 namespace {
 // Note: thread_local may not be well-supported on all platforms, so beware of
 // its usage outside this linux impl.
-thread_local EventLoop *gEventLoop = nullptr;
+[[maybe_unused]] thread_local EventLoop *gEventLoop = nullptr;
 }  // anonymous namespace
 
 bool inEventLoopThread() {

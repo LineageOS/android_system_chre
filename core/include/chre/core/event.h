@@ -43,10 +43,6 @@ constexpr uint16_t kInvalidInstanceId = kBroadcastInstanceId;
 //! registered for it.
 constexpr uint16_t kDefaultTargetGroupMask = 0;
 
-static_assert(!(CHRE_MULTI_THREADING_ENABLED && !CHRE_ATOMIC_UINT8_ENABLED),
-              "CHRE_ATOMIC_UINT8_ENABLED must be enabled when "
-              "CHRE_MULTI_THREADING_ENABLED is enabled.");
-
 class Event : public NonCopyable {
  public:
   Event() = delete;

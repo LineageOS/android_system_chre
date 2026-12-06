@@ -354,6 +354,8 @@ pw_add_library(chre.platform.shared.host_protocol_chre STATIC
     chre_third_party.flatbuffers
   SOURCES
     host_protocol_chre.cc
+    host_protocol_chre_decoder.cc
+    host_message_handlers.cc
     host_link.cc
   PRIVATE_DEPS
     chre.core

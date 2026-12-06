@@ -17,37 +17,16 @@
 #ifndef CHRE_PLATFORM_ANDROID_LOG_H_
 #define CHRE_PLATFORM_ANDROID_LOG_H_
 
-#include "chre/platform/system_time.h"
+#include "chre/platform/android/platform_log.h"
 #include "chre_api/chre/re.h"
 
-#ifndef __FILENAME__
-#define __FILENAME__ __FILE__
-#endif
-
-#include <cinttypes>
-
-#include "chre/platform/android/platform_log.h"
-
-#define CHRE_ANDROID_LOG(logLevel, levelStr, color, fmt, ...)                  \
-  {                                                                            \
-    uint64_t timeMs =                                                          \
-        chre::SystemTime::getMonotonicTime().toRawNanoseconds() / 1000000;     \
-    uint64_t secondsPart = timeMs / 1000;                                      \
-    uint64_t millisPart = timeMs % 1000;                                       \
-    ::chre::PlatformLog::log(logLevel,                                         \
-                             "\e[" color "m%s %s:%d\t@ %" PRIu64 ".%03" PRIu64 \
-                             ": " fmt "\e[0m",                                 \
-                             levelStr, __FILENAME__, __LINE__, secondsPart,    \
-                             millisPart, ##__VA_ARGS__);                       \
-  }
-
 #define LOGE(fmt, ...) \
-  CHRE_ANDROID_LOG(CHRE_LOG_ERROR, "E", "91", fmt, ##__VA_ARGS__)
+  ::chre::PlatformLog::log(CHRE_LOG_ERROR, fmt, ##__VA_ARGS__)
 #define LOGW(fmt, ...) \
-  CHRE_ANDROID_LOG(CHRE_LOG_WARN, "W", "93", fmt, ##__VA_ARGS__)
+  ::chre::PlatformLog::log(CHRE_LOG_WARN, fmt, ##__VA_ARGS__)
 #define LOGI(fmt, ...) \
-  CHRE_ANDROID_LOG(CHRE_LOG_INFO, "I", "96", fmt, ##__VA_ARGS__)
+  ::chre::PlatformLog::log(CHRE_LOG_INFO, fmt, ##__VA_ARGS__)
 #define LOGD(fmt, ...) \
-  CHRE_ANDROID_LOG(CHRE_LOG_DEBUG, "D", "97", fmt, ##__VA_ARGS__)
+  ::chre::PlatformLog::log(CHRE_LOG_DEBUG, fmt, ##__VA_ARGS__)
 
 #endif  // CHRE_PLATFORM_ANDROID_LOG_H_

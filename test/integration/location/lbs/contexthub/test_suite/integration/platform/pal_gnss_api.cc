@@ -27,15 +27,18 @@
 
 namespace lbs::contexthub::testing {
 
-bool openGnss(const struct chrePalSystemApi * /* systemApi */,
-              const struct chrePalGnssCallbacks *callbacks) {
+bool openGnss(const struct chrePalSystemApi* /* systemApi */,
+              const struct chrePalGnssCallbacks* callbacks) {
   // we always use our own systemApi.
-  Simulator::GetInstance()->gnss_callbacks_ = callbacks;
+  auto sim = Simulator::GetInstance();
+  sim->setGnssCallbacks(callbacks);
+
   return true;
 }
 
 void closeGnss() {
-  Simulator::GetInstance()->gnss_callbacks_ = nullptr;
+  auto sim = Simulator::GetInstance();
+  sim->setGnssCallbacks(nullptr);
 }
 
 uint32_t getCapabilitiesGnss() {
@@ -45,7 +48,6 @@ uint32_t getCapabilitiesGnss() {
 bool controlLocationSessionGnss(bool enable, uint32_t minIntervalMs,
                                 uint32_t minTimeToNextFixMs) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeControlLocationSessionGnss);
 
@@ -80,20 +82,20 @@ bool controlLocationSessionGnss(bool enable, uint32_t minIntervalMs,
   }
 
   // respond back to CHRE so it knows the request was accepted.
-  sim->gnss_callbacks_->locationStatusChangeCallback(enable, CHRE_ERROR_NONE);
+  sim->getGnssCallbacks()->locationStatusChangeCallback(enable,
+                                                        CHRE_ERROR_NONE);
   return true;
 }
 
-void releaseLocationEventGnss(struct chreGnssLocationEvent *event) {
+void releaseLocationEventGnss(struct chreGnssLocationEvent* event) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (event == sim->gnss_location_container_.get())
     sim->gnss_location_container_.reset();
 }
 
 bool controlMeasurementSessionGnss(bool enable, uint32_t minIntervalMs) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(sim->current_time_.load(),
                                  kRequestTypeControlMeasurementSessionGnss);
 
@@ -117,21 +119,20 @@ bool controlMeasurementSessionGnss(bool enable, uint32_t minIntervalMs) {
   }
 
   // respond back to CHRE so it knows the request was accepted.
-  sim->gnss_callbacks_->measurementStatusChangeCallback(enable,
-                                                        CHRE_ERROR_NONE);
+  sim->getGnssCallbacks()->measurementStatusChangeCallback(enable,
+                                                           CHRE_ERROR_NONE);
   return true;
 }
 
-void releaseMeasurementDataEventGnss(struct chreGnssDataEvent *event) {
+void releaseMeasurementDataEventGnss(struct chreGnssDataEvent* event) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (event == sim->gnss_data_event_container_.get())
     sim->gnss_data_event_container_.reset();
 }
 
 bool configurePassiveLocationListenerGnss(bool enable) {
   auto sim = Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
   sim->AddNanoappPlatformRequest(
       sim->current_time_.load(),
       kRequestTypeConfigurePassiveLocationListenerGnss);
@@ -160,9 +161,9 @@ bool configurePassiveLocationListenerGnss(bool enable) {
 
 }  // namespace lbs::contexthub::testing
 
-const struct chrePalGnssApi *chrePalGnssGetApi(uint32_t requestedApiVersion) {
+const struct chrePalGnssApi* chrePalGnssGetApi(uint32_t requestedApiVersion) {
   auto sim = lbs::contexthub::testing::Simulator::GetInstance();
-  absl::MutexLock lock(&sim->guard_);
+  absl::MutexLock lock(sim->guard_);
   if (sim->chre_pal_gnss_api_) return sim->chre_pal_gnss_api_.get();
 
   sim->chre_pal_gnss_api_ = std::make_unique<chrePalGnssApi>(chrePalGnssApi{

@@ -27,8 +27,7 @@ extern "C" {
 namespace chre {
 
 void PowerControlManagerBase::onHostWakeSuspendEvent(bool awake) {
-  if (mHostIsAwake != awake) {
-    mHostIsAwake = awake;
+  if (mHostIsAwake.exchange(awake) != awake) {
     if (!awake) {
       EventLoopManagerSingleton::get()
           ->getHostCommsManager()

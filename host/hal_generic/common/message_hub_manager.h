@@ -56,6 +56,36 @@ using ::aidl::android::hardware::contexthub::Service;
  */
 class MessageHubManager {
  public:
+  // A wrapper for std::shared_ptr<IEndpointCallback> that uses Clang Thread Safety
+  // Analysis to ensure that callback methods are not invoked while holding mLock.
+  class SafeEndpointCallback {
+   public:
+    SafeEndpointCallback(std::shared_ptr<IEndpointCallback> callback,
+                         MessageHubManager &manager)
+        : mCallback(std::move(callback)), mManager(&manager) {}
+
+    SafeEndpointCallback() : mCallback(nullptr), mManager(nullptr) {}
+
+    bool isNull() const { return mCallback == nullptr; }
+    explicit operator bool() const { return mCallback != nullptr; }
+
+    IEndpointCallback* operator->() const EXCLUDES(mManager->mLock) {
+      return mCallback.get();
+    }
+    IEndpointCallback* get() const EXCLUDES(mManager->mLock) {
+      return mCallback.get();
+    }
+
+    std::shared_ptr<IEndpointCallback> get_shared_ptr() const
+        EXCLUDES(mManager->mLock) {
+      return mCallback;
+    }
+
+   private:
+    std::shared_ptr<IEndpointCallback> mCallback;
+    MessageHubManager *mManager;
+  };
+
   /**
    * Represents a host-side MessageHub. Clients of the IContextHub (V4+)
    * interface each get a HostHub instance.
@@ -245,6 +275,22 @@ class MessageHubManager {
       return kInfo.hubId;
     }
 
+    /**
+     * Gets the embedded endpoint ID of the input session..
+     *
+     * @param sessionId The session ID to query.
+     * @return The embedded endpoint ID of this session.
+     */
+    pw::Result<EndpointId> getSessionEmbeddedEndpoint(uint16_t sessionId);
+
+    /**
+     * Gets the host endpoint ID of the input session.
+     *
+     * @param sessionId The session ID to query.
+     * @return The host endpoint ID of this session.
+     */
+    pw::Result<EndpointId> getSessionHostEndpoint(uint16_t sessionId);
+
    private:
     friend class MessageHubManager;
     friend class MessageHubManagerTest;
@@ -310,8 +356,8 @@ class MessageHubManager {
         REQUIRES(mManager.mLock);
 
     MessageHubManager &mManager;
-    std::shared_ptr<IEndpointCallback> mCallback;  // Callback to client.
-    DeathRecipientCookie *mCookie;  // Death cookie associated with mCallback.
+    SafeEndpointCallback mCallback;  // Callback to client.
+    DeathRecipientCookie *mCookie = nullptr;  // Death cookie associated with mCallback.
     const HubInfo kInfo;            // Details of this hub.
 
     // Used to lookup a host endpoint.
@@ -500,6 +546,9 @@ class MessageHubManager {
         const std::shared_ptr<IEndpointCallback> &callback,
         HostHub::DeathRecipientCookie *cookie) = 0;
 
+    virtual bool isRemote(
+        const std::shared_ptr<IEndpointCallback> &callback) = 0;
+
    protected:
     DeathRecipient() = default;
   };
@@ -519,6 +568,9 @@ class MessageHubManager {
         const std::shared_ptr<IEndpointCallback> &callback,
         HostHub::DeathRecipientCookie *cookie) override;
 
+    bool isRemote(
+        const std::shared_ptr<IEndpointCallback> &callback) override;
+
    private:
     ndk::ScopedAIBinder_DeathRecipient mDeathRecipient;
   };
@@ -528,6 +580,18 @@ class MessageHubManager {
   struct EmbeddedHub {
     std::unordered_map<int64_t, std::pair<EndpointInfo, bool>> idToEndpoint;
     HubInfo info;
+  };
+
+  struct ClosedSessionsNotification {
+    SafeEndpointCallback callback;
+    std::vector<uint16_t> closedSessions;
+  };
+
+  struct DataFlowPruneNotification {
+    SafeEndpointCallback callback;
+    DataFlowId dataFlowId;
+    EndpointId prunedEndpoint;
+    std::vector<EndpointId> endpointsToNotify;
   };
 
   // The hub id reserved for the ContextHub service.
@@ -560,10 +624,14 @@ class MessageHubManager {
   pw::Result<std::pair<EndpointInfo, bool> *> lookupEmbeddedEndpointLocked(
       const EndpointId &id) REQUIRES(mLock);
 
-  // Removes data flow state for an embedded endpoint and sends notifications to
-  // any relevant host endpoints.
-  void pruneEmbeddedEndpointDataFlowStateLocked(const EndpointId &endpoint)
+  // Maps pruned data flows to notifications to be sent to host endpoints.
+  void appendDataFlowPruneNotificationsLocked(
+      const EndpointId &prunedEndpoint,
+      std::vector<DataFlowPruneNotification> &notifications)
       REQUIRES(mLock);
+
+  void sendDataFlowPruneNotifications(
+      const std::vector<DataFlowPruneNotification> &notifications);
 
   // Returns a map of hub id to a pair of the HostHub and the subset of the
   // provided endpoints that are on the hub.

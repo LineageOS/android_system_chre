@@ -550,7 +550,8 @@ TYPED_TEST(BleSocketTest, BleSocketSendQueueFullTest) {
   // Send an NOCP event to the ProxyHost to restore its ACL credit. This results
   // in the L2capCoc sending the first queued packet to the BT Controller.
   EXPECT_CALL(this->mMockBtOffload, sendToController(_)).Times(1);
-  this->sendNumberOfCompletedPackets(this->mSocketData.connectionHandle, 1);
+  this->sendNumberOfCompletedPackets(this->mSocketData.connectionHandle,
+                                     /* numCompletedPackets= */ 1);
 
   // First packet in queue is sent and its freeCallback is invoked.
   this->waitForEvent(SOCKET_SEND_FREE_CALLBACK);
@@ -786,11 +787,19 @@ TYPED_TEST(BleSocketTest, RfcommSocketBasicSendTest) {
   uint64_t appId = this->loadNanoapp(MakeUnique<BleSocketTestNanoapp>());
 
   this->sendReadBufferResponseFromController(1);
+  // Expect the RfcommChannel to send the UIH frame with credits after the socket
+  // is opened
+  EXPECT_CALL(this->mMockBtOffload, sendToController(_)).Times(1);
 
   EventLoopManagerSingleton::get()
       ->getBleSocketManager()
       .handleSocketOpenedByHost(this->mRfcommSocketData);
   this->waitForEvent(CHRE_EVENT_BLE_SOCKET_CONNECTION);
+
+  // Send an NOCP event to the ProxyHost to restore its ACL credit. This results
+  // in the RFCOMM channel sending the first queued packet to the BT Controller.
+  this->sendNumberOfCompletedPackets(this->mRfcommSocketData.connectionHandle,
+                                     /* numCompletedPackets= */ 1);
 
   // Expect chreBleSocketSend to result in sending a packet to the BT Controller
   EXPECT_CALL(this->mMockBtOffload, sendToController(_)).Times(1);
@@ -815,11 +824,19 @@ TYPED_TEST(BleSocketTest, RfcommSocketSendQueueFullTest) {
   uint64_t appId = this->loadNanoapp(MakeUnique<BleSocketTestNanoapp>());
 
   this->sendReadBufferResponseFromController(1);
+  // Expect the RfcommChannel to send the UIH frame with credits after the socket
+  // is opened
+  EXPECT_CALL(this->mMockBtOffload, sendToController(_)).Times(1);
 
   EventLoopManagerSingleton::get()
       ->getBleSocketManager()
       .handleSocketOpenedByHost(this->mRfcommSocketData);
   this->waitForEvent(CHRE_EVENT_BLE_SOCKET_CONNECTION);
+
+  // Send an NOCP event to the ProxyHost to restore its ACL credit. This results
+  // in the RFCOMM channel sending the first queued packet to the BT Controller.
+  this->sendNumberOfCompletedPackets(this->mRfcommSocketData.connectionHandle,
+                                     /* numCompletedPackets= */ 1);
 
   SocketSendData data = {
       .data = this->mDefaultMessage,
@@ -841,10 +858,10 @@ TYPED_TEST(BleSocketTest, RfcommSocketSendQueueFullTest) {
   EXPECT_EQ(status, CHRE_BLE_SOCKET_SEND_STATUS_QUEUE_FULL);
 
   // Send an NOCP event to the ProxyHost to restore its ACL credit. This results
-  // in the L2capCoc sending the first queued packet to the BT Controller.
+  // in the RFCOMM channel sending the first queued packet to the BT Controller.
   EXPECT_CALL(this->mMockBtOffload, sendToController(_)).Times(1);
   this->sendNumberOfCompletedPackets(this->mRfcommSocketData.connectionHandle,
-                                     1);
+                                     /* numCompletedPackets= */ 1);
 
   // First packet in queue is sent and its freeCallback is invoked.
   this->waitForEvent(SOCKET_SEND_FREE_CALLBACK);
@@ -896,6 +913,11 @@ TYPED_TEST(BleSocketTest, RfcommSocketInvalidRxTest) {
       ->getBleSocketManager()
       .handleSocketOpenedByHost(this->mRfcommSocketData);
   this->waitForEvent(CHRE_EVENT_BLE_SOCKET_CONNECTION);
+
+  // Send an NOCP event to the ProxyHost to restore its ACL credit. This results
+  // in the RFCOMM channel sending the first queued packet to the BT Controller.
+  this->sendNumberOfCompletedPackets(this->mRfcommSocketData.connectionHandle,
+                                     /* numCompletedPackets= */ 1);
 
   // Wrong FCS value to trigger invalid Rx event
   std::array<uint8_t, 11> sendPayload = {0x07, 0x00, 0x03, 0x00, 0x0D, 0xEF,

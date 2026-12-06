@@ -58,6 +58,13 @@ class MemoryAccess {
  */
 using ScopedMemoryAccess = internal::ScopedMemoryAccess;
 
+// Forward declaration for friend access.
+template <typename ElementType>
+class Producer;
+class UntypedProducer;
+class VariableDataProducer;
+class ConsumerManager;
+
 /**
  * Handles data availability notifications on a Queue.
  *
@@ -71,6 +78,10 @@ class DataNotifier {
   DataNotifier() = default;
   virtual ~DataNotifier() = default;
 
+ protected:
+  friend class internal::ProducerBase;
+  friend class VariableDataProducer;
+
   /**
    * Called whenever the write index is advanced.
    *
@@ -78,49 +89,39 @@ class DataNotifier {
    */
   virtual void onWrite(internal::ProducerBase &producer);
 
- protected:
-  /**
-   * Checks if the given endpoint should receive opportunistic notifications.
-   *
-   * @param id The endpoint id.
-   * @return true iff the endpoint is active, e.g. core is on and endpoint
-   * available.
-   */
-  virtual bool isActive(const RemoteEndpointId & /*id*/) {
-    return true;
+  /** Returns true if this notifier supports periodic notifications. */
+  virtual bool supportsPeriodic() const {
+    return false;
   }
 
   /**
-   * Updates the consumer's batching period during onWrite().
+   * Updates the consumer's batching period during a policy update.
    *
-   * @param producer The associated producer.
    * @param consumer The consumer node.
-   * @param periodMs The period to update to in milliseconds. Disables timer if
-   * empty.
    */
-  virtual void updatePeriod(internal::ProducerBase &producer,
-                            internal::ConsumerNode &consumer,
-                            std::optional<uint32_t> periodMs);
+  virtual void updatePeriod(internal::ConsumerNode & /*consumer*/) {}
 
   /**
    * Notifies the consumer if the watermark has been reached.
    *
-   * @param producer The associated producer.
    * @param writeIndex The current write index.
-   * @param policyData The data field from the notification policy.
-   * @param consumer The consumer descriptor.
+   * @param consumer The consumer node.
+   * @param waking Whether the notification should wake the consumer.
    */
-  virtual void notifyIfAtWatermark(internal::ProducerBase &producer,
-                                   uint32_t writeIndex, uint32_t policyData,
-                                   internal::ConsumerDesc &consumer);
-};
+  virtual void notifyIfAtWatermark(uint32_t writeIndex,
+                                   internal::ConsumerNode &consumer,
+                                   bool waking);
 
-// Forward declaration for friend access.
-template <typename ElementType>
-class Producer;
-class UntypedProducer;
-class VariableDataProducer;
-class ConsumerManager;
+  /**
+   * Notifies the consumer out-of-band.
+   *
+   * @param consumer The consumer node.
+   * @param waking Whether the notification should wake the consumer.
+   */
+  void notifyConsumer(internal::ConsumerNode &consumer, bool waking = true) {
+    consumer.producer->notifyConsumer(consumer, waking);
+  }
+};
 
 /**
  * Builder for notification and overwrite policy passed to a Consumer instance.
@@ -229,9 +230,15 @@ class ConsumerManager {
    */
   pw::Result<uint32_t> addConsumer(const RemoteEndpointId &id,
                                    ConsumerPolicyBuilder &policyBuilder,
-                                   const AllocatorRegion *region = nullptr) {
-    return mProducer->addConsumer(id, region ? *region : mProducer->mRegion,
-                                  policyBuilder.build());
+                                   const PoolRegion *region = nullptr) {
+    if (region == nullptr) {
+      PoolRegion defaultRegion = {
+          mProducer->mRegion, mProducer->mDefaultConsumerDescPool.has_value()
+                                  ? &*mProducer->mDefaultConsumerDescPool
+                                  : nullptr};
+      return mProducer->addConsumer(id, defaultRegion, policyBuilder.build());
+    }
+    return mProducer->addConsumer(id, *region, policyBuilder.build());
   }
 
   /**
@@ -258,9 +265,9 @@ class ConsumerManager {
    *
    * @param match A predicate that returns true iff the consumer should be
    * removed.
-   * @return pw::OkStatus() on success.
+   * @return On success, the number of pruned consumers.
    */
-  pw::Status pruneConsumers(
+  pw::Result<size_t> pruneConsumers(
       const pw::Function<bool(const RemoteEndpointId &)> &match) {
     return mProducer->pruneConsumers(match);
   }
@@ -294,8 +301,14 @@ class ConsumerManager {
   internal::ProducerBase *mProducer;
 };
 
+template <typename ProducerType>
+class ProducerPeerBase;
 template <typename ElementType>
 class ProducerPeer;
+template <typename ConsumerType>
+class ConsumerPeerBase;
+template <typename ElementType>
+class ConsumerPeer;
 
 template <typename ElementType>
 class Producer : protected internal::ProducerBase {
@@ -317,23 +330,26 @@ class Producer : protected internal::ProducerBase {
    * @param notifyArgs Callback and context for notifying this Producer.
    * @param memAccess [optional] MemoryAccess implementation for accessing
    * Queue and element storage.
+   * @param localAllocator [optional] Allocator to use for local allocations
+   * that must not be in consumer-writable memory.
    * @return An initialized Producer instance on success.
    */
   static pw::Result<Producer> createLocal(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr) {
+      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr) {
     if (notifyArgs.fn == nullptr) {
       return pw::Status::InvalidArgument();
     }
     ScopedMemoryAccess memAccessScope(memAccess);
-    PW_TRY_ASSIGN(internal::QueuePrivate * queuePtr,
+    PW_TRY_ASSIGN(internal::Queue * queuePtr,
                   Base::initQueue(region, blockCapacity * sizeof(ElementType),
                                   sizeof(ElementType), alignof(ElementType),
                                   {.localNotify = notifyArgs}, /*local=*/true));
     Producer producer(region, *queuePtr, blockCapacity, maxBlockCount,
                       minBlockCount, dataNotifier, /*remoteNotifyFn=*/{},
-                      memAccess);
+                      memAccess, localAllocator);
     PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
     return producer;
   }
@@ -348,19 +364,20 @@ class Producer : protected internal::ProducerBase {
   static pw::Result<Producer> createRemote(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr) {
+      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr) {
     if (!notifyArgs.fn) {
       return pw::Status::InvalidArgument();
     }
     ScopedMemoryAccess memAccessScope(memAccess);
     PW_TRY_ASSIGN(
-        internal::QueuePrivate * queuePtr,
+        internal::Queue * queuePtr,
         Base::initQueue(region, blockCapacity * sizeof(ElementType),
                         sizeof(ElementType), alignof(ElementType),
                         {.remoteId = notifyArgs.id}, /*local=*/false));
     Producer producer(region, *queuePtr, blockCapacity, maxBlockCount,
                       minBlockCount, dataNotifier, std::move(notifyArgs.fn),
-                      memAccess);
+                      memAccess, localAllocator);
     PW_TRY(producer.initialize(internal::initFixedSizeDataBlock));
     return producer;
   }
@@ -415,7 +432,10 @@ class Producer : protected internal::ProducerBase {
    * commit() releases a specific reservation.
    *
    * @param count The number of elements to reserve.
-   * @return If available, a span over the next up-to-count elements.
+   * @return If available, a span over the next up-to-count elements,
+   * otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Result<pw::span<ElementType>> reserve(size_t count) {
     PW_TRY_ASSIGN(pw::ByteSpan reservation,
@@ -429,7 +449,10 @@ class Producer : protected internal::ProducerBase {
    * Release the first count elements reserved for writing.
    *
    * @param count The number of elements to release.
-   * @return pw::OkStatus() on success.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active
+   * - pw::Status::OutOfRange() if count exceeds the reservation
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status commit(size_t count) {
     return Base::commit(count * sizeof(ElementType));
@@ -442,8 +465,13 @@ class Producer : protected internal::ProducerBase {
    *
    * @param elements The elements to push.
    * @param allOrNothing Iff true, this is an all-or-nothing operation.
-   * @return The number of elements pushed. May be less than elements.size() if
-   * allOrNothing is unset but is always > 0 on success.
+   * @return The number of elements pushed on success. May be less than
+   * elements.size() if allOrNothing is unset but is always > 0. Otherwise:
+   * - pw::Status::FailedPrecondition() if there is an active reservation or the
+   *   instance is not active
+   * - pw::Status::Unavailable() if allOrNothing is set and data.size() is not
+   *   available
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Result<size_t> push(pw::span<const ElementType> elements,
                           bool allOrNothing = true) {
@@ -456,7 +484,11 @@ class Producer : protected internal::ProducerBase {
    * Push a single element to the queue if space is available.
    *
    * @param element The element to push.
-   * @return pw::OkStatus() on success.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if there is an active reservation or the
+   *   instance is not active
+   * - pw::Status::Unavailable() if there isn't room to push the element
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status push(const ElementType &element) {
     return push({&element, 1}, /*allOrNothing=*/true).status();
@@ -464,6 +496,12 @@ class Producer : protected internal::ProducerBase {
 
   /** @return true if full. See {@link internal::ProducerBase::full()}. */
   using Base::full;
+
+  /** Accessors for debugging and telemetry dump. */
+  using Base::forEachBlock;
+  using Base::getConsumerList;
+  using Base::getProducerDesc;
+  using Base::getQueue;
 
   /**
    * Returns the size of the queue based on the furthest-behind consumer.
@@ -481,17 +519,18 @@ class Producer : protected internal::ProducerBase {
   }
 
  protected:
-  friend class ::android::contexthub::data_flow::ProducerPeer<ElementType>;
+  friend class ProducerPeerBase<Producer<ElementType>>;
+  friend class ProducerPeer<ElementType>;
 
-  Producer(const AllocatorRegion &region, internal::QueuePrivate &queue,
+  Producer(const AllocatorRegion &region, internal::Queue &queue,
            size_t blockCapacity, size_t maxBlockCount, size_t minBlockCount,
            DataNotifier &dataNotifier, RemoteNotifyFn remoteNotifyFn,
-           MemoryAccess *memAccess)
+           MemoryAccess *memAccess, pw::Allocator *localAllocator)
       : Base(region, queue, internal::blockLayout<ElementType>(blockCapacity),
              blockCapacity * sizeof(ElementType),
-             offsetof(internal::Block<ElementType>, data), maxBlockCount,
-             minBlockCount, dataNotifier, std::move(remoteNotifyFn),
-             memAccess) {}
+             offsetof(internal::Block<ElementType>, data), sizeof(ElementType),
+             maxBlockCount, minBlockCount, dataNotifier,
+             std::move(remoteNotifyFn), memAccess, localAllocator) {}
 };
 
 template <typename ElementType>
@@ -601,7 +640,8 @@ class Consumer : protected internal::ConsumerBase {
    * data in the middle of a long-running operation without calling release().
    *
    * @param count The number of elements to peek.
-   * @return On success, a span over the next up-to-count contiguous elements.
+   * @return On success, a span over the next up-to-count contiguous
+   * elements. See checkState() for error conditions.
    */
   pw::Result<pw::span<const ElementType>> peek(size_t count) {
     PW_TRY_ASSIGN(pw::ConstByteSpan bytes,
@@ -617,7 +657,8 @@ class Consumer : protected internal::ConsumerBase {
    * NOTE: This invalidates the views previously returned by peek().
    *
    * @param count The number of elements to release.
-   * @return pw::OkStatus() on success. See checkState() for error conditions.
+   * @return pw::OkStatus() on success. See checkState() for error
+   * conditions.
    */
   pw::Status release(size_t count) {
     return Base::release(count * sizeof(ElementType));
@@ -627,7 +668,8 @@ class Consumer : protected internal::ConsumerBase {
    * If available, pops elements.size() elements into the provided memory.
    *
    * @param elements Span over the memory into which to pop the elements.
-   * @return pw::OkStatus() on success. See checkState() for error conditions.
+   * @return pw::OkStatus() on success. See checkState() for error
+   * conditions.
    */
   pw::Status pop(pw::span<ElementType> elements) {
     return Base::pop(pw::as_writable_bytes(elements));
@@ -645,7 +687,7 @@ class Consumer : protected internal::ConsumerBase {
    *
    * @param offset The number of recent elements to preserve. If greater than
    * the number of available elements resync() will fail.
-   * @return pw::OkStatus() on success.
+   * @return pw::OkStatus() on success. See checkState() for error conditions.
    */
   pw::Status resync(size_t offset) {
     return Base::resync(offset * sizeof(ElementType));
@@ -668,11 +710,14 @@ class Consumer : protected internal::ConsumerBase {
   using Base::isOverwritable;
 
  protected:
+  friend class ConsumerPeerBase<Consumer<ElementType>>;
+  friend class ConsumerPeer<ElementType>;
+
   Consumer(const Region &region, internal::Queue &queue,
            internal::ConsumerDesc &desc, RemoteNotifyFn remoteNotifyFn,
            MemoryAccess *memAccess)
       : Base(region, queue, desc, internal::blockLayout<ElementType>(0),
-             offsetof(internal::Block<ElementType>, data),
+             offsetof(internal::Block<ElementType>, data), sizeof(ElementType),
              std::move(remoteNotifyFn), memAccess) {}
 };
 
@@ -690,7 +735,8 @@ class VariableDataProducer : protected internal::ProducerBase {
   static pw::Result<VariableDataProducer> createLocal(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr);
+      LocalNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr, size_t elementAlignment = 1);
 
   /**
    * Creates a VariableDataProducer instance for a new remote Queue.
@@ -701,14 +747,17 @@ class VariableDataProducer : protected internal::ProducerBase {
   static pw::Result<VariableDataProducer> createRemote(
       AllocatorRegion region, size_t blockCapacity, size_t maxBlockCount,
       size_t minBlockCount, DataNotifier &dataNotifier,
-      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr);
+      RemoteNotifyArgs notifyArgs, MemoryAccess *memAccess = nullptr,
+      pw::Allocator *localAllocator = nullptr, size_t elementAlignment = 1);
 
   // Moveable.
-  VariableDataProducer(VariableDataProducer &&other) : Base(std::move(other)) {
-    mCurrentHdrPtr = other.mCurrentHdrPtr;
-  }
+  VariableDataProducer(VariableDataProducer &&other)
+      : Base(std::move(other)),
+        kElementAlignment(other.kElementAlignment),
+        mCurrentHdrPtr(other.mCurrentHdrPtr) {}
   VariableDataProducer &operator=(VariableDataProducer &&other) {
     Base::operator=(std::move(other));
+    kElementAlignment = other.kElementAlignment;
     mCurrentHdrPtr = other.mCurrentHdrPtr;
     return *this;
   }
@@ -723,9 +772,13 @@ class VariableDataProducer : protected internal::ProducerBase {
   }
 
   // See {@link internal::ProducerBase} for documentation.
+  using Base::forEachBlock;
   using Base::getBlockCount;
+  using Base::getConsumerList;
   using Base::getMaxBlockCountTarget;
   using Base::getMinBlockCountTarget;
+  using Base::getProducerDesc;
+  using Base::getQueue;
   using Base::getQueueOffset;
   using Base::setMaxBlockCountTarget;
   using Base::setMinBlockCountTarget;
@@ -742,8 +795,10 @@ class VariableDataProducer : protected internal::ProducerBase {
    * via additional calls to reserve().
    *
    * @param count The number of bytes to reserve.
-   * @return If available, a span over the next up-to-count bytes. Returns
-   * pw::Status::Unavailable() if there isn't available space.
+   * @return If available, a span over the next up-to-count bytes on
+   * success, otherwise:
+   * - pw::Status::FailedPrecondition() if the instance isn't active
+   * - pw::Status::Internal() if there are unrecoverable memory errors
    */
   pw::Result<pw::ByteSpan> reserve(size_t count);
 
@@ -756,17 +811,21 @@ class VariableDataProducer : protected internal::ProducerBase {
    *
    * @param size The size to truncate the current element to. Must be <= the
    * current size of the reservation.
-   * @return Fails with pw::Status::FailedPrecondition() if there isn't an
-   * active reservation. Fails with pw::Status::OutOfRange() if the requested
-   * size is greater than the current size of the reservation.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if mReserved is 0 or the instance
+   *   is not active
+   * - pw::Status::OutOfRange() if size > mReserved.
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status truncate(size_t size);
 
   /**
    * Release the current reserved variable-size element.
    *
-   * @return pw::OkStatus() on success. Fails with
-   * pw::Status::FailedPrecondition() if there isn't an active reservation.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if the instance is not active or there
+   *   isn't an active reservation
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status commit();
 
@@ -776,9 +835,12 @@ class VariableDataProducer : protected internal::ProducerBase {
    * NOTE: Fails if there is an active reservation.
    *
    * @param element Span over the element to push.
-   * @return pw::OkStatus() on success. Fails with
-   * pw::Status::FailedPrecondition() if there is an active reservation. Fails
-   * with pw::Status::Unavailable() if there isn't available space.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if there is an active reservation or the
+   *   instance is not active
+   * - pw::Status::Unavailable() if there currently isn't sufficient space for
+   *   the element
+   * - pw::Status::Internal() for unrecoverable memory errors
    */
   pw::Status push(pw::ConstByteSpan element);
 
@@ -788,11 +850,14 @@ class VariableDataProducer : protected internal::ProducerBase {
   using Base::size;
 
  protected:
-  VariableDataProducer(const AllocatorRegion &region,
-                       internal::QueuePrivate &queue, size_t blockCapacity,
-                       size_t maxBlockCount, size_t minBlockCount,
-                       DataNotifier &dataNotifier,
-                       RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
+  friend class ProducerPeerBase<VariableDataProducer>;
+  friend class VarDataProducerPeer;
+
+  VariableDataProducer(const AllocatorRegion &region, internal::Queue &queue,
+                       size_t blockCapacity, size_t maxBlockCount,
+                       size_t minBlockCount, DataNotifier &dataNotifier,
+                       RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess,
+                       pw::Allocator *localAllocator, size_t elementAlignment);
 
   /**
    * On commit()/push(), if necessary, sets the block first element index.
@@ -800,20 +865,24 @@ class VariableDataProducer : protected internal::ProducerBase {
    * This index is used by the consumer when overwritten to seek to an element
    * while trying to catch up.
    */
-  void updateFirstElementIndex();
+  pw::Status updateFirstElementIndex();
 
   /**
    * Does additional setup for variable data blocks on entering a new block.
    *
    * Clears the first element index in the new block.
    */
-  void enterNextBlock(internal::BlockHeader *&block, uint32_t *correction,
-                      uint32_t &index, bool convertSkipToBase,
-                      std::optional<uint32_t> writeIndex) override;
+  pw::Status enterNextBlock(internal::ShadowBlockNode *&block,
+                            uint32_t *correction, uint32_t &index,
+                            bool doOneTimeTransitionOps,
+                            const uint32_t *writeIndex) override;
 
   internal::InitBlockFn getInitBlockFn() override {
     return internal::initVariableDataBlock;
   }
+
+  // Set in the constructor.
+  size_t kElementAlignment;  // Non-const to allow move assignment.
 
   // If set, size of the current reserved element in shared memory.
   internal::VariableElementHeader *mCurrentHdrPtr = nullptr;
@@ -848,9 +917,14 @@ class VariableDataConsumer : protected internal::ConsumerBase {
       std::optional<size_t> overwriteResetOffset = std::nullopt);
 
   // Moveable.
-  VariableDataConsumer(VariableDataConsumer &&other) : Base(std::move(other)) {}
+  VariableDataConsumer(VariableDataConsumer &&other)
+      : Base(std::move(other)),
+        kElementAlignment(other.kElementAlignment),
+        mCurrentHdr(other.mCurrentHdr) {}
   VariableDataConsumer &operator=(VariableDataConsumer &&other) {
     Base::operator=(std::move(other));
+    kElementAlignment = other.kElementAlignment;
+    mCurrentHdr = other.mCurrentHdr;
     return *this;
   }
 
@@ -874,12 +948,35 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   /**
    * Returns the size of the current head element if it exists.
    *
-   * @return On success, the size of the current head element. Fails with
-   * pw::Status::Unavailable() if there are no available elements.
+   * @return On success, the size of the current head element, otherwise:
+   * - pw::Status::Unavailable() if there are no elements available to read
+   * - see checkState() for other possible errors
    */
-  pw::Result<size_t> getHeadSize();
+  pw::Result<size_t> getHeadSize() {
+    ScopedEpochUpdate epochUpdate(*this);
+    ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+    return getHeadSizeInternal();
+  }
 
-  /** @return The next contiguous span of the head element. */
+  /**
+   * Returns the number of elements available to read, up to an optional
+   * ceiling.
+   *
+   * This method is read-only and does not affect the state of the consumer,
+   * except that it may trigger state recovery (via checkStateInternal()) if
+   * the producer has flagged the consumer (e.g., overwrite).
+   *
+   * @param ceiling An optional maximum count of elements to return.
+   * @return The number of readable elements on success, or an error status.
+   */
+  pw::Result<size_t> getReadableCount(
+      std::optional<size_t> ceiling = std::nullopt);
+
+  /**
+   * @return The next contiguous span of the head element on success, otherwise:
+   * - pw::Status::Unavailable() if there are no elements available to read
+   * - see checkState() for other possible errors
+   */
   pw::Result<pw::ConstByteSpan> peek();
 
   /**
@@ -889,28 +986,30 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    * NOTE: This will release the entire element even if it has only been partly
    * read.
    *
-   * @return pw::OkStatus() on success. Fails with pw::Status::Unavailable() if
-   * there are no elements.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::Unavailable() if there are no elements to release
+   * - see checkState() for other possible errors
    */
   pw::Status release() {
+    ScopedEpochUpdate epochUpdate(*this);
     ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
-    PW_TRY(checkState());
+    PW_TRY(checkStateInternal());
     PW_TRY(releaseNoNotify());
-    maybeNotifyOnRead();
-    return pw::OkStatus();
+    return checkStateInternal();
   }
 
   /**
    * If available, pops the next element into buffer.
    *
-   * NOTE: This can be called without calling getNextSize() so long as buffer is
+   * NOTE: This can be called without calling getHeadSize() so long as buffer is
    * always at least as large as the largest expected element size.
    *
    * @param buffer Span over the memory into which to copy the next element.
-   * Must be >= getNextSize(). Resized to the size of the element.
-   * @return pw::OkStatus() on success. Fails with
-   * pw::Status::FailedPrecondition() if there is an unreleased peek(). Fails
-   * with pw::Status::Unavailable() if there are no elements.
+   * Must be >= getHeadSize(). Resized to the size of the element.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::FailedPrecondition() if there is an unreleased peek()
+   * - pw::Status::Unavailable() if there are no elements to read
+   * - see checkState() for other possible errors
    */
   pw::Status pop(pw::ByteSpan &buffer);
 
@@ -922,10 +1021,16 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    *
    * @param offset The number of recent bytes to preserve. If greater than
    * the number of available bytes resync() will fail.
-   * @return pw::OkStatus() on success. Fails with pw::Status::OutOfRange() if
-   * offset is greater than the size of the queue.
+   * @return pw::OkStatus() on success, otherwise:
+   * - pw::Status::OutOfRange() if the offset is greater than the size of the
+   *   queue
+   * - see checkState() for other possible errors
    */
-  pw::Status resync(size_t offset);
+  pw::Status resync(size_t offset) {
+    ScopedEpochUpdate epochUpdate(*this);
+    ScopedMemoryAccess memAccessScope(mMemAccess, mMemAccessCnt);
+    return resyncInternal(offset);
+  }
 
   // See {@link internal::ConsumerBase} for documentation.
   using Base::empty;
@@ -933,9 +1038,35 @@ class VariableDataConsumer : protected internal::ConsumerBase {
   using Base::size;
 
  protected:
+  friend class ConsumerPeerBase<VariableDataConsumer>;
+  friend class VarDataConsumerPeer;
+
+  struct VariableDataConsumerArgs {
+    internal::Queue *queue;
+    internal::ConsumerDesc *desc;
+    size_t elementAlignment;
+  };
+
+  /**
+   * Checks arguments and extracts validated queue & descriptor metadata.
+   *
+   * The parameters are the same as {@link ConsumerBase#checkArgs()}. This
+   * method first calls that before extracting the element alignment from the
+   * queue metadata.
+   */
+  static pw::Result<VariableDataConsumerArgs> checkArgs(
+      const Region &region, const Region *descRegion, uint32_t queueOffset,
+      uint32_t descOffset);
+
   VariableDataConsumer(const Region &region, internal::Queue &queue,
-                       internal::ConsumerDesc &desc,
+                       internal::ConsumerDesc &desc, size_t elementAlignment,
                        RemoteNotifyFn remoteNotifyFn, MemoryAccess *memAccess);
+
+  /** Sets mCurrentHdr if not yet set. */
+  pw::Status maybeLoadCurrHeader();
+
+  /** Implementation of getHeadSize() without public API guards. */
+  pw::Result<size_t> getHeadSizeInternal();
 
   /**
    * release() but without notifying the Producer.
@@ -945,23 +1076,63 @@ class VariableDataConsumer : protected internal::ConsumerBase {
    */
   pw::Status releaseNoNotify();
 
+  /** Implementation of release() without public API guards. */
+  pw::Status resyncInternal(size_t offset);
+
   /**
-   * Specialized overwrite fast-forwarding for variable-data queues.
+   * Extracts the element header starting at the given simulated position.
    *
-   * @param offset The number of recent bytes to attempt to preserve. If not an
-   * element boundary, the read index will be advanced to the nearest element
-   * past it.
-   * @return See {@link #internal::ConsumerBase::checkState()} for error
-   * conditions.
+   * @param [in/out] state The simulated state.
+   * @return The element header on success.
    */
-  pw::Status overwriteFastForward(size_t offset) override;
+  pw::Result<internal::VariableElementHeader> getElementHeader(
+      SimulatedState &state);
+
+  /**
+   * Advances over the data of a variable-size element in simulated state.
+   *
+   * @param hdr The element header.
+   * @param [in/out] state The simulated state.
+   * @return pw::OkStatus() on success.
+   */
+  pw::Status skipElementData(const internal::VariableElementHeader &hdr,
+                             SimulatedState &state);
+
+  /** Specialized update recovery snapshot for variable-data queues. */
+  pw::Status updateRecoverySnapshot(SimulatedState &snapshot,
+                                    const SimulatedState &current) override;
+
+  /** Adds VariableDataConsumer fields to the BlockHeaderData. */
+  BlockHeaderData makeBlockHeaderData(internal::BlockHeader &header,
+                                      uint32_t epoch) override;
+
+  /** commitSimulatedState() that resets state specific to this type. */
+  void commitSimulatedState(const SimulatedState &state) override {
+    mCurrentHdr.reset();
+    Base::commitSimulatedState(state);
+  }
+
+  // Set in the constructor.
+  size_t kElementAlignment;
 
   std::optional<internal::VariableElementHeader> mCurrentHdr = std::nullopt;
 };
 
 /** Layout used to allocate queue metadata in shared memory. */
 inline pw::allocator::Layout queueLayout() {
-  return pw::allocator::Layout::Of<internal::QueuePrivate>();
+  return pw::allocator::Layout::Of<internal::Queue>();
 }
+
+/**
+ * Extracts queue information from the queue metadata.
+ *
+ * @param region The shared memory region containing the queue.
+ * @param queueOffset The offset of the queue metadata in shared memory.
+ * @param memAccess [optional] MemoryAccess implementation for accessing
+ * shared memory.
+ * @return Details of the data flow on success.
+ */
+pw::Result<QueueInfo> getQueueInfo(const Region &region, uint32_t queueOffset,
+                                   MemoryAccess *memAccess = nullptr);
 
 }  // namespace android::contexthub::data_flow

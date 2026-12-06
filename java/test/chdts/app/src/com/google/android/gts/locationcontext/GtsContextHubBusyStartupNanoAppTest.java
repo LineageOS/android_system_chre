@@ -18,6 +18,7 @@ package com.google.android.gts.locationcontext;
 import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
 
 import com.google.android.chre.test.chqts.ContextHubBusyStartupTestExecutor;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
 import org.junit.Before;
@@ -33,12 +34,23 @@ public class GtsContextHubBusyStartupNanoAppTest extends GtsContextHubTestBase {
     @Rule
     public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
+    private final ContextHubBusyStartupTestExecutor mExecutor;
     private static final long TIMEOUT_SECONDS = 10;
+    private static final long BUSY_STARTUP_TEST_NANOAPP_ID = 0x476f6f6754fffffcL;
 
-    private final ContextHubBusyStartupTestExecutor mExecutor =
-            new ContextHubBusyStartupTestExecutor(getContextHubManager(), getContextHubInfo(),
-                    createNanoAppBinary(
-                            getContextHubInfo(), "busy_startup.napp"));
+    public GtsContextHubBusyStartupNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubBusyStartupTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    BUSY_STARTUP_TEST_NANOAPP_ID);
+        } else {
+            mExecutor = new ContextHubBusyStartupTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "busy_startup.napp"));
+        }
+    }
 
     @Before
     public void setUp() {

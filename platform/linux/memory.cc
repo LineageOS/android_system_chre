@@ -24,11 +24,19 @@ void *memoryAlloc(size_t size) {
   return malloc(size);
 }
 
+void *memoryAllocDram(size_t size) {
+  return malloc(size);
+}
+
 void *palSystemApiMemoryAlloc(size_t size) {
   return malloc(size);
 }
 
 void memoryFree(void *pointer) {
+  free(pointer);
+}
+
+void memoryFreeDram(void *pointer) {
   free(pointer);
 }
 

@@ -35,6 +35,7 @@
 #include <utility>
 
 using ::testing::_;
+using ::testing::NiceMock;
 
 namespace chre::message {
 namespace {
@@ -137,8 +138,8 @@ class MessageHubCallbackStoreData : public MessageHubCallbackBase {
                          const Session &session,
                          bool sentBySessionInitiator) override {
     if (mMessage != nullptr) {
-      mMessage->sender = sentBySessionInitiator ? session.initiator
-                                                : session.peer;
+      mMessage->sender =
+          sentBySessionInitiator ? session.initiator : session.peer;
       mMessage->recipient =
           sentBySessionInitiator ? session.peer : session.initiator;
       mMessage->sessionId = session.sessionId;
@@ -855,7 +856,8 @@ TEST_F(MessageRouterTest,
       kServiceDescriptorForEndpoint2);
   EXPECT_NE(sessionId, SESSION_ID_INVALID);
 
-  // Open session from messageHub:1 to messageHub2:2 without service descriptor
+  // Open session from messageHub:1 to messageHub2:2 without service
+  // descriptor
   SessionId sessionId2 = messageHub->openSession(
       kEndpointInfos[0].id, messageHub2->getId(), kEndpointInfos[1].id);
   EXPECT_NE(sessionId2, SESSION_ID_INVALID);
@@ -1026,8 +1028,8 @@ TEST_F(MessageRouterTest, RegisterSessionReservedSessionIdAreRespected) {
       router.registerMessageHub(info2, callback2);
   EXPECT_TRUE(messageHub2.has_value());
 
-  // Open session from messageHub:1 to messageHub:2 more than the max number of
-  // sessions - should wrap around
+  // Open session from messageHub:1 to messageHub:2 more than the max number
+  // of sessions - should wrap around
   for (size_t i = 0; i < kReservedSessionId * 2; ++i) {
     SessionId sessionId = messageHub->openSession(
         kEndpointInfos[0].id, messageHub2->getId(), kEndpointInfos[1].id);
@@ -1313,7 +1315,7 @@ TEST_F(MessageRouterTest, SendMessageToSession) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1381,7 +1383,7 @@ TEST_F(MessageRouterTest, SendMessageToSession) {
     EXPECT_EQ(messageFromCallback2.data[i], static_cast<std::byte>(i + 1));
   }
 
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1408,7 +1410,7 @@ TEST_F(MessageRouterTest, SendMessageOnHalfOpenSessionIsRejected) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1447,7 +1449,7 @@ TEST_F(MessageRouterTest, SendMessageOnHalfOpenSessionIsRejected) {
   messageHub2->onSessionOpenComplete(sessionId);
 
   // Send message from messageHub:1 to messageHub2:2
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1467,7 +1469,7 @@ TEST_F(MessageRouterTest, SendMessageOnHalfOpenSessionIsRejected) {
     EXPECT_EQ(messageFromCallback2.data[i], static_cast<std::byte>(i + 1));
   }
 
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1629,7 +1631,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionInvalidHubAndSession) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1704,7 +1706,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionCallbackFailureClosesSession) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1779,7 +1781,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionCallbackFailureClosesSession) {
   wasMessageReceivedCalled1 = false;
   wasMessageReceivedCalled2 = false;
   wasMessageReceivedCalled3 = false;
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1787,7 +1789,7 @@ TEST_F(MessageRouterTest, SendMessageToSessionCallbackFailureClosesSession) {
                                         /* messageType= */ 1,
                                         /* messagePermissions= */ 0,
                                         sessionId2));
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1805,7 +1807,7 @@ TEST_F(MessageRouterTest, MessageHubCallbackCanCallOtherMessageHubAPIs) {
   constexpr size_t kMessageSize = 5;
   pw::allocator::LibCAllocator allocator = pw::allocator::GetLibCAllocator();
   pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(kMessageSize);
+      allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1860,7 +1862,7 @@ TEST_F(MessageRouterTest, MessageHubCallbackCanCallOtherMessageHubAPIs) {
                                       /* messagePermissions= */ 0, sessionId));
 
   // Send message from messageHub2:2 to messageHub:1
-  messageData = allocator.MakeUniqueArray<std::byte>(kMessageSize);
+  messageData = allocator.MakeUnique<std::byte[]>(kMessageSize);
   for (size_t i = 0; i < 5; ++i) {
     messageData[i] = static_cast<std::byte>(i + 1);
   }
@@ -1996,15 +1998,13 @@ TEST_F(MessageRouterTest, UnregisterEndpointCallbacksAreCalled) {
   EXPECT_TRUE(messageHub2.has_value());
 
   // Register the endpoint and verify that the callbacks were called
-  // only on the other hub
   EXPECT_TRUE(messageHub->registerEndpoint(kEndpointInfos[0].id));
-  EXPECT_FALSE(callback->hasEndpointBeenRegistered(messageHub->getId(),
-                                                   kEndpointInfos[0].id));
+  EXPECT_TRUE(callback->hasEndpointBeenRegistered(messageHub->getId(),
+                                                  kEndpointInfos[0].id));
   EXPECT_TRUE(callback2->hasEndpointBeenRegistered(messageHub->getId(),
                                                    kEndpointInfos[0].id));
 
   // Unregister the endpoint and verify that the callbacks were called
-  // only on the other hub
   EXPECT_TRUE(messageHub->unregisterEndpoint(kEndpointInfos[0].id));
   EXPECT_FALSE(callback->hasEndpointBeenRegistered(messageHub->getId(),
                                                    kEndpointInfos[0].id));
@@ -2036,6 +2036,43 @@ TEST_F(MessageRouterTest, OnRegisterAndUnregisterHub) {
 
   EXPECT_CALL(*hub1Callback, onHubUnregistered(hub2Id));
   hub2.reset();
+}
+
+TEST_F(MessageRouterTest, UnregisterMiddleHubNotifiesRemainingHubs) {
+  MessageRouterWithStorage<kMaxMessageHubs, kMaxSessions> router;
+  pw::IntrusivePtr<MockMessageHubCallback> hub1Callback =
+      pw::MakeRefCounted<::testing::NiceMock<MockMessageHubCallback>>();
+  pw::IntrusivePtr<MockMessageHubCallback> hub2Callback =
+      pw::MakeRefCounted<::testing::NiceMock<MockMessageHubCallback>>();
+  pw::IntrusivePtr<MockMessageHubCallback> hub3Callback =
+      pw::MakeRefCounted<::testing::NiceMock<MockMessageHubCallback>>();
+
+  MessageHubId hub1Id = 1, hub2Id = 2, hub3Id = 3;
+  MessageHubInfo info1 = {.id = hub1Id, .name = "hub1"};
+  MessageHubInfo info2 = {.id = hub2Id, .name = "hub2"};
+  MessageHubInfo info3 = {.id = hub3Id, .name = "hub3"};
+
+  std::optional<MessageRouter::MessageHub> hub1 =
+      router.registerMessageHub(info1, hub1Callback);
+  ASSERT_TRUE(hub1.has_value());
+
+  std::optional<MessageRouter::MessageHub> hub2 =
+      router.registerMessageHub(info2, hub2Callback);
+  ASSERT_TRUE(hub2.has_value());
+
+  std::optional<MessageRouter::MessageHub> hub3 =
+      router.registerMessageHub(info3, hub3Callback);
+  ASSERT_TRUE(hub3.has_value());
+
+  EXPECT_CALL(*hub1Callback, onHubUnregistered(hub2Id)).Times(1);
+  EXPECT_CALL(*hub2Callback, onHubUnregistered(_)).Times(0);
+  EXPECT_CALL(*hub3Callback, onHubUnregistered(hub2Id)).Times(1);
+  hub2.reset();
+
+  EXPECT_CALL(*hub1Callback, onHubUnregistered(hub3Id)).Times(1);
+  hub3.reset();
+
+  hub1.reset();
 }
 
 MATCHER_P(SessionIdMatcher, id, "Matches id in Session") {
@@ -2106,7 +2143,8 @@ TEST_F(MessageRouterTest, FindDefaultMessageHubId) {
       router.registerMessageHub(info2, callback);
   EXPECT_TRUE(messageHub2.has_value());
 
-  // Multiple hubs registered, endpoint exists on both. Should return the first.
+  // Multiple hubs registered, endpoint exists on both. Should return the
+  // first.
   EXPECT_EQ(router.findDefaultMessageHubId(kEndpointInfos[0].id),
             messageHub1->getId());
 }
@@ -2141,23 +2179,23 @@ TEST_F(MessageRouterTest, SearchForEndpoint) {
 
   // === Path 2: Search by endpoint ID and service descriptor ===
   // Valid hub, endpoint, and service.
-  endpoint = router.searchForEndpoint(messageHub1->getId(),
-                                      kEndpointInfos[1].id,
-                                      kServiceDescriptorForEndpoint2);
+  endpoint =
+      router.searchForEndpoint(messageHub1->getId(), kEndpointInfos[1].id,
+                               kServiceDescriptorForEndpoint2);
   ASSERT_TRUE(endpoint.has_value());
   EXPECT_EQ(endpoint->messageHubId, messageHub1->getId());
   EXPECT_EQ(endpoint->endpointId, kEndpointInfos[1].id);
 
   // Invalid hub ID.
-  endpoint = router.searchForEndpoint(MESSAGE_HUB_ID_INVALID,
-                                      kEndpointInfos[1].id,
-                                      kServiceDescriptorForEndpoint2);
+  endpoint =
+      router.searchForEndpoint(MESSAGE_HUB_ID_INVALID, kEndpointInfos[1].id,
+                               kServiceDescriptorForEndpoint2);
   EXPECT_FALSE(endpoint.has_value());
 
   // Endpoint does not have the service.
-  endpoint = router.searchForEndpoint(messageHub1->getId(),
-                                      kEndpointInfos[0].id,
-                                      kServiceDescriptorForEndpoint2);
+  endpoint =
+      router.searchForEndpoint(messageHub1->getId(), kEndpointInfos[0].id,
+                               kServiceDescriptorForEndpoint2);
   EXPECT_FALSE(endpoint.has_value());
 
   // === Path 3: Search by endpoint ID only ===

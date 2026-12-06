@@ -45,8 +45,8 @@ constexpr bool kVerboseLoggingEnabled = true;
 constexpr bool kVerboseLoggingEnabled = false;
 #endif
 
-//! Offset in bytes between the address and real start of a nanoapp binary.
-constexpr size_t kImageHeaderSize = 0x1000;
+//! The header version of V2 nanoapp image format.
+constexpr uint8_t kImageHeaderVersionV2 = 2;
 //! The number of bytes in a string log entry in addition to the log payload.
 //! The value indicate the size of the null terminator.
 constexpr size_t kStringLogOverhead = 1;
@@ -157,21 +157,30 @@ uint8_t LogMessageParser::getLogLevelFromMetadata(uint8_t metadata) {
 
 void LogMessageParser::log(const uint8_t *logBuffer, size_t logBufferSize) {
   size_t bufferIndex = 0;
-  while (bufferIndex < logBufferSize) {
+  while (bufferIndex + sizeof(LogMessage) < logBufferSize) {
     const LogMessage *message =
         reinterpret_cast<const LogMessage *>(&logBuffer[bufferIndex]);
     uint64_t timeNs = le64toh(message->timestampNanos);
+    size_t maxLogMessageLen = logBufferSize - bufferIndex - sizeof(LogMessage);
+    size_t logMessageSize = strnlen(message->logMessage, maxLogMessageLen);
+    if (logMessageSize >= maxLogMessageLen ||
+        message->logMessage[logMessageSize] != '\0') {
+      LOGE("Dropping string log due to invalid buffer structure");
+      return;
+    }
     emitLogMessage(message->logLevel, timeNs / kOneMillisecondInNanoseconds,
                    message->logMessage);
-    bufferIndex += sizeof(LogMessage) +
-                   strnlen(message->logMessage, logBufferSize - bufferIndex) +
-                   1;
+    bufferIndex += sizeof(LogMessage) + logMessageSize + 1;
   }
 }
 
 std::optional<size_t>
 LogMessageParser::parseAndEmitTokenizedLogMessageAndGetSize(
     const LogMessageV2 *message, size_t maxLogMessageLen) {
+  if (maxLogMessageLen < kSystemTokenizedLogOffset) {
+    LOGE("Dropping log due to log message size exceeds the end of log buffer");
+    return std::nullopt;
+  }
   auto detokenizer = mSystemDetokenizer.get();
   auto *encodedLog = reinterpret_cast<const EncodedLog *>(message->logMessage);
   size_t logMessageSize = encodedLog->size + kSystemTokenizedLogOffset;
@@ -195,6 +204,10 @@ LogMessageParser::parseAndEmitTokenizedLogMessageAndGetSize(
 std::optional<size_t>
 LogMessageParser::parseAndEmitNanoappTokenizedLogMessageAndGetSize(
     const LogMessageV2 *message, size_t maxLogMessageLen) {
+  if (maxLogMessageLen < kNanoappTokenizedLogOffset) {
+    LOGE("Dropping log due to log message size exceeds the end of log buffer");
+    return std::nullopt;
+  }
   std::lock_guard<std::mutex> lock(mNanoappMutex);
   auto *tokenizedLog =
       reinterpret_cast<const NanoappTokenizedLog *>(message->logMessage);
@@ -208,7 +221,7 @@ LogMessageParser::parseAndEmitNanoappTokenizedLogMessageAndGetSize(
     return std::nullopt;
   } else if (logMessageSize > maxLogMessageLen) {
     LOGE("Dropping log due to log message size exceeds the end of log buffer");
-    logMessageSize = maxLogMessageLen;
+    return std::nullopt;
   } else {
     auto detokenizer = detokenizerIter->second.detokenizer.get();
     DetokenizedString detokenizedString =
@@ -222,6 +235,10 @@ LogMessageParser::parseAndEmitNanoappTokenizedLogMessageAndGetSize(
 
 std::optional<size_t> LogMessageParser::parseAndEmitStringLogMessageAndGetSize(
     const LogMessageV2 *message, size_t maxLogMessageLen) {
+  if (maxLogMessageLen < kStringLogOverhead) {
+    LOGE("Dropping string log due to invalid buffer structure");
+    return std::nullopt;
+  }
   maxLogMessageLen = maxLogMessageLen - kStringLogOverhead;
   size_t logMessageSize = strnlen(message->logMessage, maxLogMessageLen);
   if (message->logMessage[logMessageSize] != '\0') {
@@ -327,7 +344,7 @@ void LogMessageParser::addNanoappDetokenizer(uint64_t appId,
             appId, databaseOffset, databaseSize, appBinary->size());
       } else {
         const uint8_t *tokenDatabaseBinaryStart =
-            appBinary->data() + kImageHeaderSize + databaseOffset;
+            appBinary->data() + mNanoappImageHeaderSize + databaseOffset;
 
         pw::span<const uint8_t> tokenEntries(tokenDatabaseBinaryStart,
                                              databaseSize);
@@ -385,6 +402,18 @@ void LogMessageParser::onNanoappLoadStarted(
     uint64_t appId, std::shared_ptr<const std::vector<uint8_t>> nanoappBinary) {
   std::lock_guard<std::mutex> lock(mNanoappMutex);
   mNanoappAppIdToBinary[appId] = nanoappBinary;
+  if (!mNanoappImageHeaderSizeSet) {
+    uint32_t headerVersion = 0;
+    memcpy(&headerVersion, nanoappBinary->data(), sizeof(headerVersion));
+
+    // TODO(b/444004543): Set image header size at compile time.
+    if (headerVersion == kImageHeaderVersionV2) {
+      mNanoappImageHeaderSize = 0x5000;
+    } else {
+      mNanoappImageHeaderSize = 0x1000;
+    }
+    mNanoappImageHeaderSizeSet = true;
+  }
 }
 
 void LogMessageParser::onNanoappLoadFailed(uint64_t appId) {

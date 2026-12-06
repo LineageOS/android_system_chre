@@ -127,6 +127,7 @@ TEST(DebugDumpWrapper, BuffersClear) {
 
   debugDump.clear();
   EXPECT_EQ(buffers.size(), 0);
+  EXPECT_EQ(buffers.capacity(), 0);
 
   debugDump.print("%s", str3);
   EXPECT_EQ(buffers.size(), 1);

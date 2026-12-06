@@ -45,7 +45,7 @@ class DramVoteClient : public NonCopyable {
    *
    * @param enabled Whether to request DRAM access.
    */
-  void voteDramAccess(bool enabled);
+  void voteDramAccess(bool enabled) CHRE_EXCLUDES(mMutex);
 
   /**
    * Conditionally makes a DRAM access request. See voteDramAccess(bool).
@@ -53,7 +53,8 @@ class DramVoteClient : public NonCopyable {
    * @param condition The condition to check before making the request.
    * @param enabled Whether to request DRAM access.
    */
-  void voteDramAccess(bool (*condition)(), bool enabled);
+  void voteDramAccess(bool (*condition)(), bool enabled)
+      CHRE_EXCLUDES(mMutex);
 
   /**
    * Increment the DRAM vote count when a client needs to perform some DRAM
@@ -61,7 +62,7 @@ class DramVoteClient : public NonCopyable {
    *
    * @param expected Whether this vote was expected or if it should be logged.
    */
-  void incrementDramVoteCount(bool expected = false);
+  void incrementDramVoteCount(bool expected = false) CHRE_EXCLUDES(mMutex);
 
   /**
    * Decrement the DRAM vote count when a client finishes some activity that has
@@ -69,7 +70,7 @@ class DramVoteClient : public NonCopyable {
    * decrements to 0, depending on if explicit DRAM votes have been issued from
    * voteDramAccess.
    */
-  void decrementDramVoteCount();
+  void decrementDramVoteCount() CHRE_EXCLUDES(mMutex);
 
  private:
   //! The maximum allowed duration to be voted into DRAM by
@@ -78,19 +79,19 @@ class DramVoteClient : public NonCopyable {
 
   //! Tracks whether any DRAM requests have come from unexpected sources to
   //! determine if we should log the behavior.
-  bool mUnexpectedDramUsage = false;
+  bool mUnexpectedDramUsage CHRE_GUARDED_BY(mMutex) = false;
 
   //! Last DRAM request made through voteDramAccess().
-  bool mLastDramRequest = false;
+  bool mLastDramRequest CHRE_GUARDED_BY(mMutex) = false;
 
   //! Last DRAM vote cast to the system.
-  bool mLastDramVote = false;
+  bool mLastDramVote CHRE_GUARDED_BY(mMutex) = false;
 
   //! The system time mDramVoteCount increments from 0.
-  Milliseconds mVoteCountStart = Milliseconds(0);
+  Milliseconds mVoteCountStart CHRE_GUARDED_BY(mMutex) = Milliseconds(0);
 
   //! The count of DRAM activities.
-  uint32_t mDramVoteCount = 0;
+  uint32_t mDramVoteCount CHRE_GUARDED_BY(mMutex) = 0;
 
   //! Used to protect access to member variables from other threads.
   Mutex mMutex;
@@ -118,13 +119,30 @@ class DramVoteClient : public NonCopyable {
    * @return the duration in milliseconds since the system has been voted into
    *         big image due to incrementDramVoteCount.
    */
-  Milliseconds checkDramDuration();
+  Milliseconds checkDramDuration() CHRE_REQUIRES(mMutex);
 };
 
 //! Provides an alias to the DramVoteClient singleton
 typedef Singleton<DramVoteClient> DramVoteClientSingleton;
 
 extern template class Singleton<DramVoteClient>;
+
+/**
+ * An RAII-style guard that safely manages temporary DRAM access votes.
+ *
+ * Increments the DRAM vote count upon construction, and automatically
+ * decrements it upon destruction.
+ */
+class DramAccessGuard : public NonCopyable {
+ public:
+  DramAccessGuard() {
+    DramVoteClientSingleton::get()->incrementDramVoteCount(/*expected=*/true);
+  }
+
+  ~DramAccessGuard() {
+    DramVoteClientSingleton::get()->decrementDramVoteCount();
+  }
+};
 
 }  // namespace chre
 

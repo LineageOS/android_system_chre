@@ -28,7 +28,7 @@ namespace chre {
 PlatformBtSocketBase::PlatformBtSocketBase(
     const BleL2capCocSocketData &socketData,
     PlatformBtSocketResources &platformBtSocketResources)
-    : mId(socketData.socketId), mSocketType(SocketType::L2CAP_LE_COC) {
+    : PlatformBtSocketBase(socketData.socketId, SocketType::L2CAP_LE_COC) {
   if (socketData.rxConfig.mps == 0) {
     LOGE("Rx MPS cannot be 0");
     return;
@@ -87,7 +87,7 @@ PlatformBtSocketBase::PlatformBtSocketBase(
 PlatformBtSocketBase::PlatformBtSocketBase(
     const BtRfcommChannelSocketData &socketData,
     PlatformBtSocketResources &platformBtSocketResources)
-    : mId(socketData.socketId), mSocketType(SocketType::RFCOMM_CHANNEL) {
+    : PlatformBtSocketBase(socketData.socketId, SocketType::RFCOMM_CHANNEL) {
   if (socketData.rxConfig.maxFrameSize == 0) {
     LOGE("Rx Max Frame Size cannot be 0");
     return;
@@ -128,6 +128,23 @@ PlatformBtSocketBase::PlatformBtSocketBase(
     return;
   }
   mRfcommChannel.emplace(std::move(result.value()));
+  // CHRE expects the socket has not allocated Rx credits to the remote device
+  // prior to being offloaded to CHRE. If CHRE receives a socket open request
+  // with the Rx credits value populated, it assumes these have already been
+  // allocated to the remote device.
+  if (socketData.rxConfig.credits > 0) {
+    LOGW("Assuming host allocated %" PRIu16
+         " Rx credits to remote device prior to offloading the socket to CHRE",
+         socketData.rxConfig.credits);
+    rxCredits -= socketData.rxConfig.credits;
+  }
+  if (rxCredits > 0) {
+    pw::Status status = mRfcommChannel->SendAdditionalRxCredits(rxCredits);
+    if (!status.ok()) {
+      LOGE("SendAdditionalRxCredits failed: %s", status.str());
+      mRfcommChannel.reset();
+    }
+  }
 }
 #endif  // CHRE_BT_RFCOMM_SOCKET_SUPPORT_ENABLED
 
@@ -286,7 +303,7 @@ bool PlatformBtSocket::isInitialized() {
 }
 
 struct SocketSendContext {
-  uint64_t appId;
+  uint16_t instanceId;
   chreBleSocketPacketFreeFunction *freeCallback;
 };
 
@@ -324,18 +341,18 @@ int32_t PlatformBtSocket::sendSocketPacket(
   if (context == nullptr) {
     LOG_OOM();
     if (freeCallback != nullptr) {
-      BleSocketManager::freeSocketPacket(mAppId, const_cast<void *>(data),
+      BleSocketManager::freeSocketPacket(mInstanceId, const_cast<void *>(data),
                                          length, freeCallback);
     }
     return CHRE_BLE_SOCKET_SEND_STATUS_FAILURE;
   }
-  context->appId = mAppId;
+  context->instanceId = mInstanceId;
   context->freeCallback = freeCallback;
 
   // PW requires the deleter's size must not exceed 4 on a 32-bit system hence
   // the parameters are wrapped in a SocketSendContext
   auto deleter = [context](pw::ByteSpan byteSpan) {
-    BleSocketManager::freeSocketPacket(context->appId, byteSpan.data(),
+    BleSocketManager::freeSocketPacket(context->instanceId, byteSpan.data(),
                                        static_cast<uint16_t>(byteSpan.size()),
                                        context->freeCallback);
     // Call after enqueuing free socket packet event on CHRE's event loop queue
@@ -352,7 +369,7 @@ int32_t PlatformBtSocket::sendSocketPacket(
     LOG_OOM();
     memoryFree(context);
     if (freeCallback != nullptr) {
-      BleSocketManager::freeSocketPacket(mAppId, const_cast<void *>(data),
+      BleSocketManager::freeSocketPacket(mInstanceId, const_cast<void *>(data),
                                          length, freeCallback);
     }
     return CHRE_BLE_SOCKET_SEND_STATUS_FAILURE;

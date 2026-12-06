@@ -93,6 +93,11 @@ struct chppMsgEndpointCallbacks {
   void (*onMessageReceived)(pw::UniquePtr<std::byte[]> &&data,
                             uint32_t messageType, uint32_t messagePermissions,
                             uint16_t sessionId);
+
+  /**
+   * Callback when the other side resets.
+   */
+  void (*onReset)(void);
 };
 
 struct chppMsgEndpointApi {
@@ -126,14 +131,22 @@ struct chppMsgEndpointApi {
    * Publishes services exposed by this endpoint, which will be included with
    * the endpoint metadata visible to other endpoints in the system.
    *
-   * @param services A non-null pointer to the list of services to publish.
-   * @param numServices The number of services to publish, i.e. the length of
-   * the services array.
+   * @param service A non-null pointer to the service to publish.
    *
    * @return true if the publishing is successful.
    */
-  bool (*publishServices)(const struct chreMsgServiceInfo *services,
-                          size_t numServices);
+  bool (*publishService)(const struct chreMsgServiceInfo *service);
+
+  /**
+   * Registers the endpoint with the CHRE MessageHub after all services have
+   * been published. This makes the endpoint and its published services visible
+   * to the CHRE routing topology. This must be called after all services have
+   * been published or if there are no services to publish so the endpoint is
+   * registered with MessageRouter.
+   *
+   * @return true on success.
+   */
+  bool (*registerEndpoint)(void);
 
   /**
    * Configures whether to receive updates regarding an endpoint that is
@@ -249,6 +262,11 @@ struct chppMsgEndpointApi {
   bool (*sendMessage)(pw::UniquePtr<std::byte[]> &&data, uint32_t messageType,
                       uint32_t messagePermissions, uint16_t sessionId,
                       uint64_t fromEndpointId);
+
+  /**
+   * Handle an endpoint reset.
+   */
+  void (*handleEndpointReset)(void);
 };
 
 // C++ implementation
@@ -318,23 +336,36 @@ class IChppMsgEndpointCallbacks {
                                  uint32_t messagePermissions,
                                  uint16_t sessionId) = 0;
 
+  /**
+   * Callback when the other side resets.
+   */
+  virtual void onReset() = 0;
+
   virtual ~IChppMsgEndpointCallbacks() = default;
 };
 
 class IChppMsgEndpointApi {
  public:
   /**
-   * Publishes services exposed by this endpoint, which will be included with
+   * Publishes a service exposed by this endpoint, which will be included with
    * the endpoint metadata visible to other endpoints in the system.
    *
-   * @param services A non-null pointer to the list of services to publish.
-   * @param numServices The number of services to publish, i.e. the length of
-   * the services array.
+   * @param service A non-null pointer to the service to publish.
    *
    * @return true if the publishing is successful.
    */
-  virtual bool publishServices(const struct chreMsgServiceInfo *services,
-                               size_t numServices) = 0;
+  virtual bool publishService(const struct chreMsgServiceInfo *service) = 0;
+
+  /**
+   * Registers the endpoint with the CHRE MessageHub after all services have
+   * been published. This makes the endpoint and its published services visible
+   * to the CHRE routing topology. This must be called after all services have
+   * been published or if there are no services to publish so the endpoint is
+   * registered with MessageRouter.
+   *
+   * @return true on success.
+   */
+  virtual bool registerEndpoint() = 0;
 
   /**
    * Configures whether to receive updates regarding an endpoint that is
@@ -460,11 +491,16 @@ class IChppMsgEndpointApi {
                            uint32_t messageType, uint32_t messagePermissions,
                            uint16_t sessionId, uint64_t fromEndpointId) = 0;
 
+  /**
+   * Handle an endpoint reset.
+   */
+  virtual void handleEndpointReset() = 0;
+
   virtual ~IChppMsgEndpointApi() = default;
 };
 
 /**
- * Register a CHPP service as message endpoint.
+ * Create a CHPP service as message endpoint.
  *
  * @param appContext input, ChppAppState of the calling CHPP service.
  * @param callbacks input, IChppMsgEndpointCallbacks implementation of the
@@ -472,7 +508,7 @@ class IChppMsgEndpointApi {
  *
  * @return IChppMsgEndpointApi on success, nullptr otherwise.
  */
-IChppMsgEndpointApi *registerChppMsgEndpoint(
+IChppMsgEndpointApi *createChppMsgEndpoint(
     struct ChppAppState *appContext, IChppMsgEndpointCallbacks *callbacks);
 
 #endif  // CHPP_MSG_ENDPOINT_H_

@@ -59,13 +59,13 @@ EventLoop *EventLoopManager::getEventLoopByAppId(uint64_t appId) {
 
 EventLoop *EventLoopManager::getEventLoopByInstanceId(
     uint16_t nanoappInstanceId) {
-  NanoappInstanceId nanoappInstanceIdStruct;
-  nanoappInstanceIdStruct.instanceIdAndEventLoopIndex = nanoappInstanceId;
-  if (nanoappInstanceIdStruct.eventLoopIndex < mEventLoops.size()) {
-    return &mEventLoops[nanoappInstanceIdStruct.eventLoopIndex];
+  NanoappInstanceId id{nanoappInstanceId};
+  size_t eventLoopIndex = id.getEventLoopIndex();
+  if (eventLoopIndex < mEventLoops.size()) {
+    return &mEventLoops[eventLoopIndex];
   } else {
-    LOGE("Invalid event loop index %" PRIu16 " for instanceId 0x%" PRIx16,
-         nanoappInstanceIdStruct.eventLoopIndex, nanoappInstanceId);
+    LOGE("Invalid event loop index %zu for instanceId 0x%" PRIx16,
+         eventLoopIndex, nanoappInstanceId);
     return nullptr;
   }
 }
@@ -76,13 +76,12 @@ uint16_t EventLoopManager::getNextInstanceId() {
     FATAL_ERROR("No event loop found!");
   }
 
-  CHRE_ASSERT(mEventLoops.size() < NanoappInstanceId::kMaxEventLoopIndex);
   for (size_t i = 0; i < mEventLoops.size(); ++i) {
     if (&mEventLoops[i] == eventLoop) {
-      NanoappInstanceId nanoappInstanceId;
-      nanoappInstanceId.instanceId = eventLoop->getNextNanoappInstanceId();
-      nanoappInstanceId.eventLoopIndex = static_cast<uint16_t>(i);
-      return nanoappInstanceId.instanceIdAndEventLoopIndex;
+      NanoappInstanceId id;
+      id.setInstanceId(eventLoop->getNextNanoappInstanceId());
+      id.setEventLoopIndex(static_cast<uint16_t>(i));
+      return id.instanceIdAndEventLoopIndex;
     }
   }
 
@@ -143,9 +142,8 @@ bool EventLoopManager::postEvent(uint16_t eventType, void *eventData,
       eventPosted |= postEventToLoop(loop, event, isLowPriority);
     }
   } else {
-    NanoappInstanceId nanoappInstanceId;
-    nanoappInstanceId.instanceIdAndEventLoopIndex = targetInstanceId;
-    size_t eventLoopIndex = nanoappInstanceId.eventLoopIndex;
+    NanoappInstanceId id{targetInstanceId};
+    size_t eventLoopIndex = id.getEventLoopIndex();
 
     if (eventLoopIndex < mEventLoops.size()) {
       auto &loop = mEventLoops[eventLoopIndex];
@@ -292,10 +290,10 @@ bool EventLoopManager::doesNanoappHaveLegacyService(uint64_t nanoappId,
   for (auto &loop : mEventLoops) {
     loop.forEachNanoapp(
         [](const Nanoapp *nanoapp, void *data) {
-          auto *context = static_cast<SearchContext *>(data);
-          if (nanoapp->getAppId() == context->nanoappId) {
-            context->nanoappFound = true;
-            context->hasService = nanoapp->hasRpcService(context->serviceId);
+          auto *ctx = static_cast<SearchContext *>(data);
+          if (nanoapp->getAppId() == ctx->nanoappId) {
+            ctx->nanoappFound = true;
+            ctx->hasService = nanoapp->hasRpcService(ctx->serviceId);
           }
         },
         &context);

@@ -22,7 +22,12 @@
 
 #include "chre/util/nanoapp/assert.h"
 #include "chre/util/nanoapp/callbacks.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreCrossValidatorWwan]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre_api/chre.h"
 #include "chre_api/chre/wwan.h"
 #include "chre_cross_validation_wwan.nanopb.h"
@@ -46,16 +51,16 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
           static_cast<const chreWwanCellInfoResult *>(eventData));
       break;
     default:
-      LOGE("Unknown message type %" PRIu16 "received when handling event",
-           eventType);
+      TLOGE("Unknown message type %" PRIu16 "received when handling event",
+            eventType);
   }
 }
 
 void Manager::handleMessageFromHost(uint32_t senderInstanceId,
                                     const chreMessageFromHostData *hostData) {
-  LOGI("Received message from host");
+  TLOGI("Received message from host");
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    LOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
+    TLOGE("Incorrect sender instance id: %" PRIu32, senderInstanceId);
     return;
   }
 
@@ -65,9 +70,10 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
       sendCapabilitiesToHost();
       break;
     case chre_cross_validation_wwan_MessageType_WWAN_CELL_INFO_REQUEST:
-      LOGI("Received WWAN_CELL_INFO_REQUEST, calling chreWwanGetCellInfoAsync");
+      TLOGI(
+          "Received WWAN_CELL_INFO_REQUEST, calling chreWwanGetCellInfoAsync");
       if (!chreWwanGetCellInfoAsync(/*cookie=*/nullptr)) {
-        LOGE("chreWwanGetCellInfoAsync() failed");
+        TLOGE("chreWwanGetCellInfoAsync() failed");
         test_shared::sendTestResultWithMsgToHost(
             mHostEndpoint,
             chre_cross_validation_wwan_MessageType_WWAN_NANOAPP_ERROR,
@@ -77,14 +83,14 @@ void Manager::handleMessageFromHost(uint32_t senderInstanceId,
       }
       break;
     default:
-      LOGE("Unknown message type %" PRIu32 " for host message",
-           hostData->messageType);
+      TLOGE("Unknown message type %" PRIu32 " for host message",
+            hostData->messageType);
       break;
   }
 }
 
 void Manager::sendCapabilitiesToHost() {
-  LOGI("Sending capabilites to host");
+  TLOGI("Sending capabilites to host");
   chre_cross_validation_wwan_WwanCapabilities wwanCapabilities =
       makeWwanCapabilitiesMessage(chreWwanGetCapabilities());
   test_shared::sendMessageToHost(
@@ -95,11 +101,11 @@ void Manager::sendCapabilitiesToHost() {
 
 void Manager::handleWwanCellInfoResult(const chreWwanCellInfoResult *event) {
   if (event->errorCode != CHRE_ERROR_NONE) {
-    LOGE("chreWwanCellInfoResult received with errorCode: 0x%" PRIu8,
-         event->errorCode);
+    TLOGE("chreWwanCellInfoResult received with errorCode: 0x%" PRIu8,
+          event->errorCode);
   }
 
-  LOGI("Sending wwan scan results to host");
+  TLOGI("Sending wwan scan results to host");
   chre_cross_validation_wwan_WwanCellInfoResult result =
       toWwanCellInfoResultProto(*event);
 
@@ -148,11 +154,11 @@ chre_cross_validation_wwan_WwanCellInfo toWwanCellInfoProto(
   cell_info_proto.has_cell_info_type = true;
   cell_info_proto.cell_info_type =
       chre_cross_validation_wwan_WwanCellInfoType_WWAN_CELL_INFO_TYPE_UNKNOWN;
-  LOGI("Encoding chreWwanCellInfo to proto");
+  TLOGI("Encoding chreWwanCellInfo to proto");
 
   switch (cell_info.cellInfoType) {
     case CHRE_WWAN_CELL_INFO_TYPE_GSM:
-      LOGI("Encoding GSM cellInfoType to proto");
+      TLOGI("Encoding GSM cellInfoType to proto");
       cell_info_proto.which_cell_info =
           chre_cross_validation_wwan_WwanCellInfo_gsm_tag;
       cell_info_proto.cell_info_type =
@@ -188,7 +194,7 @@ chre_cross_validation_wwan_WwanCellInfo toWwanCellInfoProto(
           }};
       break;
     case CHRE_WWAN_CELL_INFO_TYPE_WCDMA:
-      LOGI("Encoding WCDMA cellInfoType to proto");
+      TLOGI("Encoding WCDMA cellInfoType to proto");
       cell_info_proto.which_cell_info =
           chre_cross_validation_wwan_WwanCellInfo_wcdma_tag;
       cell_info_proto.cell_info_type =
@@ -221,7 +227,7 @@ chre_cross_validation_wwan_WwanCellInfo toWwanCellInfoProto(
           }};
       break;
     case CHRE_WWAN_CELL_INFO_TYPE_CDMA:
-      LOGI("Encoding CDMA cellInfoType to proto");
+      TLOGI("Encoding CDMA cellInfoType to proto");
       cell_info_proto.which_cell_info =
           chre_cross_validation_wwan_WwanCellInfo_cdma_tag;
       cell_info_proto.cell_info_type =
@@ -265,7 +271,7 @@ chre_cross_validation_wwan_WwanCellInfo toWwanCellInfoProto(
           }};
       break;
     case CHRE_WWAN_CELL_INFO_TYPE_LTE:
-      LOGI("Encoding LTE cellInfoType to proto");
+      TLOGI("Encoding LTE cellInfoType to proto");
       cell_info_proto.which_cell_info =
           chre_cross_validation_wwan_WwanCellInfo_lte_tag;
       cell_info_proto.cell_info_type =
@@ -306,7 +312,7 @@ chre_cross_validation_wwan_WwanCellInfo toWwanCellInfoProto(
           }};
       break;
     case CHRE_WWAN_CELL_INFO_TYPE_TD_SCDMA:
-      LOGI("Encoding TD_SCDMA cellInfoType to proto");
+      TLOGI("Encoding TD_SCDMA cellInfoType to proto");
       cell_info_proto.which_cell_info =
           chre_cross_validation_wwan_WwanCellInfo_tdscdma_tag;
       cell_info_proto.cell_info_type =
@@ -333,7 +339,7 @@ chre_cross_validation_wwan_WwanCellInfo toWwanCellInfoProto(
           }};
       break;
     case CHRE_WWAN_CELL_INFO_TYPE_NR:
-      LOGI("Encoding NR cellInfoType to proto");
+      TLOGI("Encoding NR cellInfoType to proto");
       cell_info_proto.which_cell_info =
           chre_cross_validation_wwan_WwanCellInfo_nr_tag;
       cell_info_proto.cell_info_type =
@@ -373,7 +379,7 @@ chre_cross_validation_wwan_WwanCellInfo toWwanCellInfoProto(
           }};
       break;
     default:
-      LOGE("Unknown cellInfoType %" PRIu8 " received", cell_info.cellInfoType);
+      TLOGE("Unknown cellInfoType %" PRIu8 " received", cell_info.cellInfoType);
       break;
   }
 
@@ -387,10 +393,10 @@ bool EncodeWwanCellInfos(pb_ostream_t *stream, const pb_field_t *field,
   const chreWwanCellInfoResult *cell_scan =
       static_cast<const chreWwanCellInfoResult *>(*arg);
 
-  LOGI("Encoding %d cell infos to proto", cell_scan->cellInfoCount);
+  TLOGI("Encoding %d cell infos to proto", cell_scan->cellInfoCount);
   for (int i = 0; i < cell_scan->cellInfoCount; ++i) {
     if (!pb_encode_tag_for_field(stream, field)) {
-      LOGE("Failed to encode Cell Info tag.");
+      TLOGE("Failed to encode Cell Info tag.");
       return false;
     }
 
@@ -399,7 +405,7 @@ bool EncodeWwanCellInfos(pb_ostream_t *stream, const pb_field_t *field,
     if (!pb_encode_submessage(stream,
                               chre_cross_validation_wwan_WwanCellInfo_fields,
                               &cell_info_proto)) {
-      LOGE("Failed to encode Cell Info.");
+      TLOGE("Failed to encode Cell Info.");
       return false;
     }
   }

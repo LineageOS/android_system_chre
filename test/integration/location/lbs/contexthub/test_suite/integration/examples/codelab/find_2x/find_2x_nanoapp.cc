@@ -29,9 +29,9 @@
 #include <cstdlib>
 #include <cstring>
 
-#include "location/lbs/contexthub/test_suite/integration/examples/codelab/find_2x/find_2x_common.h"
 #include "chre/util/nanoapp/log.h"
 #include "chre/util/time.h"
+#include "location/lbs/contexthub/test_suite/integration/examples/codelab/find_2x/find_2x_common.h"
 
 #define LOG_TAG "[Find2xNanoapp]"
 

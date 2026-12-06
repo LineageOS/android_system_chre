@@ -19,13 +19,24 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "chre/core/chre_message_hub_manager.h"
+#include "chre/core/event_loop_manager.h"
+#include "chre/platform/shared/memory.h"
 #include "chre/util/macros.h"
 #include "chre_api/chre/msg.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 
+using ::chre::EventLoopManager;
+using ::chre::EventLoopManagerSingleton;
+using ::chre::GlobalApiLockGuard;
+using ::chre::Nanoapp;
+using lbs::contexthub::FakeChreApiProvider;
+
 DLL_EXPORT bool chreMsgGetEndpointInfo(uint64_t hubId, uint64_t endpointId,
                                        struct chreMsgEndpointInfo* info) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
+  FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreMsgGetEndpointInfo(
+      hubId, endpointId, info);
+  return FakeChreApiProvider::GetInstance()
       ->GetChreApiMsgFunctions()
       ->GetEndpointInfo(hubId, endpointId, info);
 }
@@ -33,41 +44,57 @@ DLL_EXPORT bool chreMsgGetEndpointInfo(uint64_t hubId, uint64_t endpointId,
 DLL_EXPORT bool chreMsgConfigureEndpointReadyEvents(uint64_t hubId,
                                                     uint64_t endpointId,
                                                     bool enable) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
+  FakeChreApiProvider::GetInstance()
+      ->GetFakeDetector()
+      ->chreMsgConfigureEndpointReadyEvents(hubId, endpointId, enable);
+  return FakeChreApiProvider::GetInstance()
       ->GetChreApiMsgFunctions()
       ->ConfigureEndpointReadyEvents(hubId, endpointId, enable);
 }
 
 DLL_EXPORT bool chreMsgConfigureServiceReadyEvents(
     uint64_t hubId, const char* serviceDescriptor, bool enable) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
+  FakeChreApiProvider::GetInstance()
+      ->GetFakeDetector()
+      ->chreMsgConfigureServiceReadyEvents(hubId, serviceDescriptor, enable);
+  return FakeChreApiProvider::GetInstance()
       ->GetChreApiMsgFunctions()
       ->ConfigureServiceReadyEvents(hubId, serviceDescriptor, enable);
 }
 
 DLL_EXPORT bool chreMsgSessionGetInfo(uint16_t sessionId,
                                       struct chreMsgSessionInfo* info) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
+  FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreMsgSessionGetInfo(
+      sessionId, info);
+  return FakeChreApiProvider::GetInstance()
       ->GetChreApiMsgFunctions()
       ->SessionGetInfo(sessionId, info);
 }
 
-DLL_EXPORT bool chreMsgPublishServices(const struct chreMsgServiceInfo* services,
-                                       size_t numServices) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
+DLL_EXPORT bool chreMsgPublishServices(
+    const struct chreMsgServiceInfo* services, size_t numServices) {
+  FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreMsgPublishServices(
+      services, numServices);
+  return FakeChreApiProvider::GetInstance()
       ->GetChreApiMsgFunctions()
       ->PublishServices(services, numServices);
 }
 
 DLL_EXPORT bool chreMsgSessionOpenAsync(uint64_t hubId, uint64_t endpointId,
                                         const char* serviceDescriptor) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
+  FakeChreApiProvider::GetInstance()
+      ->GetFakeDetector()
+      ->chreMsgSessionOpenAsync(hubId, endpointId, serviceDescriptor);
+  return FakeChreApiProvider::GetInstance()
       ->GetChreApiMsgFunctions()
       ->SessionOpenAsync(hubId, endpointId, serviceDescriptor);
 }
 
 DLL_EXPORT bool chreMsgSessionCloseAsync(uint16_t sessionId) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
+  FakeChreApiProvider::GetInstance()
+      ->GetFakeDetector()
+      ->chreMsgSessionCloseAsync(sessionId);
+  return FakeChreApiProvider::GetInstance()
       ->GetChreApiMsgFunctions()
       ->SessionCloseAsync(sessionId);
 }
@@ -76,57 +103,171 @@ DLL_EXPORT bool chreMsgSend(void* message, size_t messageSize,
                             uint32_t messageType, uint16_t sessionId,
                             uint32_t messagePermissions,
                             chreMessageFreeFunction* freeCallback) {
-  return lbs::contexthub::FakeChreApiProvider::GetInstance()
-      ->GetChreApiMsgFunctions()
-      ->Send(message, messageSize, messageType, sessionId, messagePermissions,
-             freeCallback);
+  FakeChreApiProvider::GetInstance()->GetFakeDetector()->chreMsgSend(
+      message, messageSize, messageType, sessionId, messagePermissions,
+      freeCallback);
+  return FakeChreApiProvider::GetInstance()->GetChreApiMsgFunctions()->Send(
+      message, messageSize, messageType, sessionId, messagePermissions,
+      freeCallback);
 }
 
 namespace lbs::contexthub {
 
-// TODO(b/486958972): Implement functions for linux simulator.
-bool ChreApiMsgFunctionsImpl::GetEndpointInfo(
-    uint64_t /*hubId*/, uint64_t /*endpointId*/,
-    chreMsgEndpointInfo* /*info*/) {
+// static
+bool ChreApiMsgFunctionsImpl::GetEndpointInfo(uint64_t hubId,
+                                              uint64_t endpointId,
+                                              chreMsgEndpointInfo* info) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  GlobalApiLockGuard lock;
+  return info != nullptr && EventLoopManagerSingleton::get()
+                                ->getChreMessageHubManager()
+                                .getEndpointInfo(hubId, endpointId, *info);
+#else
+  UNUSED_VAR(hubId);
+  UNUSED_VAR(endpointId);
+  UNUSED_VAR(info);
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
-bool ChreApiMsgFunctionsImpl::ConfigureEndpointReadyEvents(
-    uint64_t /*hubId*/, uint64_t /*endpointId*/, bool /*enable*/) {
+// static
+bool ChreApiMsgFunctionsImpl::ConfigureEndpointReadyEvents(uint64_t hubId,
+                                                           uint64_t endpointId,
+                                                           bool enable) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  GlobalApiLockGuard lock;
+  return EventLoopManagerSingleton::get()
+      ->getChreMessageHubManager()
+      .configureReadyEvents(nanoapp->getInstanceId(), nanoapp->getAppId(),
+                            hubId, endpointId,
+                            /* serviceDescriptor= */ nullptr, enable);
+#else
+  UNUSED_VAR(hubId);
+  UNUSED_VAR(endpointId);
+  UNUSED_VAR(enable);
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
+// static
 bool ChreApiMsgFunctionsImpl::ConfigureServiceReadyEvents(
-    uint64_t /*hubId*/, const char* /*serviceDescriptor*/, bool /*enable*/) {
+    uint64_t hubId, const char* serviceDescriptor, bool enable) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  GlobalApiLockGuard lock;
+  return EventLoopManagerSingleton::get()
+      ->getChreMessageHubManager()
+      .configureReadyEvents(nanoapp->getInstanceId(), nanoapp->getAppId(),
+                            hubId,
+                            /* endpointId= */ CHRE_MSG_ENDPOINT_ID_INVALID,
+                            serviceDescriptor, enable);
+#else
+  UNUSED_VAR(hubId);
+  UNUSED_VAR(serviceDescriptor);
+  UNUSED_VAR(enable);
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
-bool ChreApiMsgFunctionsImpl::SessionGetInfo(
-    uint16_t /*sessionId*/, chreMsgSessionInfo* /*info*/) {
+// static
+bool ChreApiMsgFunctionsImpl::SessionGetInfo(uint16_t sessionId,
+                                             chreMsgSessionInfo* info) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  GlobalApiLockGuard lock;
+  Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  return info != nullptr &&
+         EventLoopManagerSingleton::get()
+             ->getChreMessageHubManager()
+             .getSessionInfo(nanoapp->getAppId(), sessionId, *info);
+#else
+  UNUSED_VAR(sessionId);
+  UNUSED_VAR(info);
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
+// static
 bool ChreApiMsgFunctionsImpl::PublishServices(
-    const chreMsgServiceInfo* /*services*/, size_t /*numServices*/) {
+    const chreMsgServiceInfo* services, size_t numServices) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  GlobalApiLockGuard lock;
+  Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  return EventLoopManagerSingleton::get()
+      ->getChreMessageHubManager()
+      .publishServices(nanoapp->getAppId(), services, numServices);
+#else
+  UNUSED_VAR(services);
+  UNUSED_VAR(numServices);
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
-bool ChreApiMsgFunctionsImpl::SessionOpenAsync(
-    uint64_t /*hubId*/, uint64_t /*endpointId*/,
-    const char* /*serviceDescriptor*/) {
+// static
+bool ChreApiMsgFunctionsImpl::SessionOpenAsync(uint64_t hubId,
+                                               uint64_t endpointId,
+                                               const char* serviceDescriptor) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  GlobalApiLockGuard lock;
+  Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  return EventLoopManagerSingleton::get()
+      ->getChreMessageHubManager()
+      .openDefaultSessionAsync(nanoapp->getAppId(), hubId, endpointId,
+                               serviceDescriptor);
+#else
+  UNUSED_VAR(hubId);
+  UNUSED_VAR(endpointId);
+  UNUSED_VAR(serviceDescriptor);
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
-bool ChreApiMsgFunctionsImpl::SessionCloseAsync(uint16_t /*sessionId*/) {
+// static
+bool ChreApiMsgFunctionsImpl::SessionCloseAsync(uint16_t sessionId) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  GlobalApiLockGuard lock;
+  Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
+  return EventLoopManagerSingleton::get()
+      ->getChreMessageHubManager()
+      .closeSession(nanoapp->getAppId(), sessionId);
+#else
+  UNUSED_VAR(sessionId);
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
-bool ChreApiMsgFunctionsImpl::Send(void* /*message*/, size_t /*messageSize*/,
-                                   uint32_t /*messageType*/,
-                                   uint16_t /*sessionId*/,
-                                   uint32_t /*messagePermissions*/,
-                                   chreMessageFreeFunction* /*freeCallback*/) {
+// static
+bool ChreApiMsgFunctionsImpl::Send(void* message, size_t messageSize,
+                                   uint32_t messageType, uint16_t sessionId,
+                                   uint32_t messagePermissions,
+                                   chreMessageFreeFunction* freeCallback) {
+#ifdef CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
+  bool asyncFreeScheduled = false;
+  bool success = false;
+  {
+    // Note that we place the GlobalApiLockGuard here to avoid holding
+    // the lock when freeCallback is invoked.
+    GlobalApiLockGuard lock;
+    Nanoapp* nanoapp = EventLoopManager::validateChreApiCall(__func__);
+    success = EventLoopManagerSingleton::get()
+                  ->getChreMessageHubManager()
+                  .sendMessage(message, messageSize, messageType, sessionId,
+                               messagePermissions, freeCallback,
+                               nanoapp->getAppId(), asyncFreeScheduled);
+  }
+  if (!asyncFreeScheduled && freeCallback != nullptr) {
+    freeCallback(message, messageSize);
+  }
+  return success;
+#else
+  UNUSED_VAR(messageType);
+  UNUSED_VAR(sessionId);
+  UNUSED_VAR(messagePermissions);
+  if (freeCallback != nullptr) {
+    freeCallback(message, messageSize);
+  }
   return false;
+#endif  // CHRE_MESSAGE_ROUTER_SUPPORT_ENABLED
 }
 
 ChreApiMsgFunctions::ChreApiMsgFunctions() {

@@ -17,14 +17,16 @@
 #ifndef LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_FAKE_PROVIDER_H_
 #define LOCATION_LBS_CONTEXTHUB_TEST_SUITE_CHRE_FAKE_API_CHRE_API_FAKE_PROVIDER_H_
 
+#include <gmock/gmock.h>
+
 #include <iostream>
 #include <memory>
 #include <utility>
 
-#include <gmock/gmock.h>
 #include "absl/base/no_destructor.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_audio_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_ble_fake.h"
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_event_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_detector.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_gnss_fake.h"
@@ -72,9 +74,12 @@ class FakeChreApiProvider {
       std::unique_ptr<ChreApiEventFunctions> api_event_calls) {
     api_event_calls_ = std::move(api_event_calls);
   }
-  void SetChreApiFunctions(
-      std::unique_ptr<ChreApiMsgFunctions> api_msg_calls) {
+  void SetChreApiFunctions(std::unique_ptr<ChreApiMsgFunctions> api_msg_calls) {
     api_msg_calls_ = std::move(api_msg_calls);
+  }
+  void SetChreApiFunctions(
+      std::unique_ptr<ChreApiDataFlowFunctions> api_data_flow_calls) {
+    api_data_flow_calls_ = std::move(api_data_flow_calls);
   }
 
   // Sets, resets, and gets the detector instance.
@@ -94,6 +99,7 @@ class FakeChreApiProvider {
   ChreApiSensorFunctions* GetChreApiSensorFunctions();
   ChreApiEventFunctions* GetChreApiEventFunctions();
   ChreApiMsgFunctions* GetChreApiMsgFunctions();
+  ChreApiDataFlowFunctions* GetChreApiDataFlowFunctions();
 
   // Resets the implementations of the static instance to the default.
   static void ResetInstance();
@@ -108,6 +114,7 @@ class FakeChreApiProvider {
   static void ResetSensorInstance();
   static void ResetEventInstance();
   static void ResetMsgInstance();
+  static void ResetDataFlowInstance();
 
  private:
   friend absl::NoDestructor<FakeChreApiProvider>;
@@ -125,6 +132,7 @@ class FakeChreApiProvider {
   std::unique_ptr<ChreApiSensorFunctions> api_sensor_calls_;
   std::unique_ptr<ChreApiEventFunctions> api_event_calls_;
   std::unique_ptr<ChreApiMsgFunctions> api_msg_calls_;
+  std::unique_ptr<ChreApiDataFlowFunctions> api_data_flow_calls_;
 
   // Contains the detector that allows for EXPECT_CALL to execute correctly
   std::unique_ptr<::testing::NiceMock<ChreApiDetector>> chre_api_fake_detector_;
@@ -139,6 +147,7 @@ class FakeChreApiProvider {
   ChreApiSensorFunctions default_api_sensor_calls_;
   ChreApiEventFunctions default_api_event_calls_;
   ChreApiMsgFunctions default_api_msg_calls_;
+  ChreApiDataFlowFunctions default_api_data_flow_calls_;
 };
 
 }  // namespace contexthub

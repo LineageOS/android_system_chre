@@ -117,7 +117,7 @@ class ApiParser:
                 # means that the encoded size can only be computed at runtime
                 if not entry['has_vla_member']:
                     for annotation in self.annotations[type_name][member_name]:
-                        if annotation['annotation'] == 'var_len_array':
+                        if annotation['annotation'] in ['var_len_array', 'string']:
                             entry['has_vla_member'] = True
 
             self.structs_and_unions[type_name] = entry

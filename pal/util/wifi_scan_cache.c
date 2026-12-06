@@ -94,7 +94,7 @@ static bool isFrequencyListValid(const uint32_t *frequencyList,
 static bool paramsMatchScanCache(const struct chreWifiScanParams *params) {
   uint64_t timeNs = gWifiCacheState.event.referenceTime;
   bool scan_within_age =
-      gWifiCacheState.started ||
+      (gWifiCacheState.started && params->maxScanAgeMs > 0) ||
       (timeNs >= gSystemApi->getCurrentTime() -
                      (params->maxScanAgeMs * kOneMillisecondInNanoseconds));
 

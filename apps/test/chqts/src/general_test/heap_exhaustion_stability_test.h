@@ -48,7 +48,7 @@ class HeapExhaustionStabilityTest : public Test {
 
   static constexpr size_t kStageCount = 2;
   static constexpr uint32_t kAllFinished = (1 << kStageCount) - 1;
-  uint32_t mFinishedBitmask;
+  uint32_t mFinishedBitmask = 0;
 
   void exhaustHeap();
   void freeMemory();

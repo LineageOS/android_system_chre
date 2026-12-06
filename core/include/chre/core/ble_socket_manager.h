@@ -82,7 +82,7 @@ class BleSocketManager : public NonCopyable {
    *
    * @see chreBleSocketSend
    */
-  int32_t sendBleSocketPacket(uint64_t appId, uint64_t socketId,
+  int32_t sendBleSocketPacket(uint16_t instanceId, uint64_t socketId,
                               const void *data, uint16_t length,
                               chreBleSocketPacketFreeFunction *freeCallback);
 
@@ -90,12 +90,12 @@ class BleSocketManager : public NonCopyable {
    * Handles a request to free the socket packet from the platform. Switches the
    * context to the event loop thread before freeing the socket packet.
    *
-   * @param appId ID of the nanoapp that owns the socket packet.
+   * @param instanceId ID of the nanoapp instance that owns the socket packet.
    * @param data Socket packet to be freed.
    * @param length Length of socket packet.
    * @param freeCallback @see chreBleSocketPacketFreeFunction
    */
-  static void freeSocketPacket(uint64_t appId, void *data, uint16_t length,
+  static void freeSocketPacket(uint16_t instanceId, void *data, uint16_t length,
                                chreBleSocketPacketFreeFunction *freeCallback);
 
   /**
@@ -139,6 +139,19 @@ class BleSocketManager : public NonCopyable {
   static void handleSocketClosedByHost(uint64_t socketId);
 
  private:
+  /**
+   * Closes and deallocates a BT socket, optionally notifying the host and/or
+   * nanoapp.
+   *
+   * @param btSocket Pointer to the socket to close.
+   * @param reason Reason string for host notification.
+   * @param notifyHost Whether to send a socket close notification to the host.
+   * @param notifyNanoapp Whether to distribute a disconnection event to the
+   * nanoapp.
+   */
+  void closeBtSocket(PlatformBtSocket *btSocket, const char *reason,
+                     bool notifyHost, bool notifyNanoapp);
+
   /**
    * @see handleSocketOpenedByHost
    */

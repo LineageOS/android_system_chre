@@ -33,7 +33,7 @@ COMMON_CFLAGS += -ffunction-sections
 COMMON_DEBUG_CFLAGS += -g
 
 # Dependency Resolution
-DEP_CFLAGS = -MM -MG -MP -MF $$(basename $$@).d -MT $$(basename $$@).o
+DEP_CFLAGS = -MMD -MP -MF $$(@:.o=.d)
 
 # Compile with hidden visibility by default.
 COMMON_CFLAGS += -fvisibility=hidden
@@ -41,3 +41,34 @@ COMMON_CFLAGS += -fvisibility=hidden
 # Common Archive Flags #########################################################
 
 COMMON_ARFLAGS += rsc
+
+# Variable Tracking ############################################################
+
+# The CHRE build system automatically tracks the values of all template arguments
+# (e.g. TARGET_CFLAGS, TARGET_VARIANT_SRCS) passed to BUILD_TEMPLATE.
+# If an environment variable is used to modify these template arguments, the
+# build system will implicitly detect the change and trigger a rebuild.
+#
+# For example, if OPT_LEVEL is changed, it modifies TARGET_CFLAGS in arch/*.mk.
+# Since TARGET_CFLAGS is passed to BUILD_TEMPLATE, the change is automatically
+# detected and requires no explicit tracking.
+#
+# However, if an environment variable modifies build behavior *without* altering
+# a template argument, it must be explicitly tracked here.
+#
+# Example: CHRE_VARIANT_MK_INCLUDES directly dictates which Makefile is included
+# to define the build variant. While the included file *might* change template
+# arguments, the inclusion itself is a structural change to the build system
+# that must be explicitly tracked to guarantee a rebuild when switching targets.
+#
+# Add variables to this list only if their changes are not captured by the
+# automatic template argument tracking.
+CHRE_TRACKED_VARS += CHRE_VARIANT_MK_INCLUDES
+CHRE_TRACKED_VARS += CHRE_TARGET_EXTENSION
+# ANDROID_BUILD_TOP is also explicitly tracked as it may be used by external
+# shell scripts or custom recipes that don't funnel into BUILD_TEMPLATE.
+CHRE_TRACKED_VARS += ANDROID_BUILD_TOP
+
+# Create a string of tracked variable values.
+# Use $(sort) to ensure consistent ordering and remove duplicates.
+CHRE_TRACKED_VAR_VALUES = $(foreach v,$(sort $(CHRE_TRACKED_VARS)),$(v)=$($(v)))

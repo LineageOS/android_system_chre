@@ -62,6 +62,14 @@ extern "C" {
 #endif
 
 /**
+ * CHPP Transport layer maximum number of unexpected reset-ack packets received,
+ * after which a new reset is attempted.
+ */
+#ifndef CHPP_TRANSPORT_MAX_UNEXPECTED_RESET_ACK
+#define CHPP_TRANSPORT_MAX_UNEXPECTED_RESET_ACK UINT16_C(3)
+#endif
+
+/**
  * CHPP Transport layer reset timeout in ns. The transport layer will attempt
  * another reset if the previous reset is not acked in time.
  */
@@ -119,7 +127,7 @@ extern "C" {
  * of mistakes.
  */
 #define chppPreambleByte(loc) \
-  ((CHPP_PREAMBLE_DATA >> (8 * (CHPP_PREAMBLE_LEN_BYTES - (loc)-1))) & 0xff)
+  ((CHPP_PREAMBLE_DATA >> (8 * (CHPP_PREAMBLE_LEN_BYTES - (loc) - 1))) & 0xff)
 #define CHPP_PREAMBLE_BYTE_FIRST chppPreambleByte(0)
 #define CHPP_PREAMBLE_BYTE_SECOND chppPreambleByte(1)
 
@@ -150,8 +158,8 @@ extern "C" {
 #define CHPP_TRANSPORT_ERROR_MASK LEAST_SIGNIFICANT_NIBBLE
 #define CHPP_TRANSPORT_GET_ERROR(value) \
   ((enum ChppTransportErrorCode)(       \
-      (value)&CHPP_TRANSPORT_ERROR_MASK))  // TODO: Consider checking if this
-                                           // maps into a valid enum
+      (value) & CHPP_TRANSPORT_ERROR_MASK))  // TODO: Consider checking if this
+                                             // maps into a valid enum
 enum ChppTransportErrorCode {
   //! No error reported (either ACK or implicit NACK)
   CHPP_TRANSPORT_ERROR_NONE = 0,
@@ -179,12 +187,12 @@ enum ChppTransportErrorCode {
  * Packet attributes in ChppTransportHeader (Most significant nibble (MSN) of
  * int8_t packetCode).
  */
-#define CHPP_TRANSPORT_ATTR_VALUE(value) (((value)&0x0f) << 4)
+#define CHPP_TRANSPORT_ATTR_VALUE(value) (((value) & 0x0f) << 4)
 #define CHPP_TRANSPORT_ATTR_MASK MOST_SIGNIFICANT_NIBBLE
 #define CHPP_TRANSPORT_GET_ATTR(value)   \
   ((enum ChppTransportPacketAttributes)( \
-      (value)&CHPP_TRANSPORT_ATTR_MASK))  // TODO: Consider checking if this
-                                          // maps into a valid enum
+      (value) & CHPP_TRANSPORT_ATTR_MASK))  // TODO: Consider checking if this
+                                            // maps into a valid enum
 
 enum ChppTransportPacketAttributes {
   //! None
@@ -300,12 +308,27 @@ CHPP_PACKED_END
 // LINT.ThenChange(../../../chpp/test/packet_util.cpp)
 
 struct ChppRxStatus {
+  //! Time when starting to receive the current packet (i.e. after preamble).
+  uint64_t packetStartTimeNs;
+
+  //! The total number of data received in chppRxDataCb.
+  uint64_t numTotalDataBytes;
+
   //! Current receiving state, as described in ChppRxState.
   enum ChppRxState state;
 
   //! Location counter in bytes within each state. Must always be reinitialized
   //! to 0 when switching states.
   size_t locInState;
+
+  //! Location counter in bytes within the current Rx datagram.
+  size_t locInDatagram;
+
+  //! The timestamp when the transport received any data through chppRxDataCb.
+  uint32_t lastDataTimeMs;
+
+  //! The timestamp when the transport received a good RX packet.
+  uint32_t lastGoodPacketTimeMs;
 
   //! Next expected sequence number (for a payload-bearing packet)
   uint8_t expectedSeq;
@@ -316,40 +339,14 @@ struct ChppRxStatus {
   //! Last received ACK sequence number (i.e. next expected sequence number for
   //! an outgoing payload-bearing packet)
   uint8_t receivedAckSeq;
-
-  //! Time when starting to receive the current packet (i.e. after preamble).
-  uint64_t packetStartTimeNs;
-
-  //! Location counter in bytes within the current Rx datagram.
-  size_t locInDatagram;
-
-  //! The total number of data received in chppRxDataCb.
-  uint64_t numTotalDataBytes;
-
-  //! The timestamp when the transport received any data through chppRxDataCb.
-  uint32_t lastDataTimeMs;
-
-  //! The timestamp when the transport received a good RX packet.
-  uint32_t lastGoodPacketTimeMs;
 };
 
 struct ChppTxStatus {
-  //! Last sent ACK sequence number (i.e. next expected sequence number for
-  //! an incoming payload-bearing packet)
-  uint8_t sentAckSeq;
-
-  //! Last sent sequence number (irrespective of whether it has been received /
-  //! ACKed or not)
-  uint8_t sentSeq;
-
-  //! Error code, if any, of the next packet the transport layer will send out.
-  uint8_t packetCodeToSend;
+  //! Time when the last packet was sent to the link layer.
+  uint64_t lastTxTimeNs;
 
   //! How many times the last sent sequence number has been (re-)sent.
   size_t txAttempts;
-
-  //! Time when the last packet was sent to the link layer.
-  uint64_t lastTxTimeNs;
 
   //! How many bytes of the front-of-queue datagram has been sent out
   size_t sentLocInDatagram;
@@ -361,6 +358,17 @@ struct ChppTxStatus {
 
   //! How many bytes of the front-of-queue datagram has been acked
   size_t ackedLocInDatagram;
+
+  //! Last sent ACK sequence number (i.e. next expected sequence number for
+  //! an incoming payload-bearing packet)
+  uint8_t sentAckSeq;
+
+  //! Last sent sequence number (irrespective of whether it has been received /
+  //! ACKed or not)
+  uint8_t sentSeq;
+
+  //! Error code, if any, of the next packet the transport layer will send out.
+  uint8_t packetCodeToSend;
 
   //! Whether the link layer is still processing the pending packet
   bool linkBusy;
@@ -408,22 +416,40 @@ struct ChppTransportState {
   void *linkContext;      // Pointer to the link layer state
   const struct ChppLinkApi *linkApi;  // Link API
 
-  struct ChppDatagram transportLoopbackData;   // Transport-layer loopback
-                                               // request data, if any
+  struct ChppDatagram transportLoopbackData;  // Transport-layer loopback
+                                              // request data, if any
 
-  struct ChppMutex mutex;          // Lock for transport state (i.e. context)
-  struct ChppNotifier notifier;    // Notifier for main thread
-  bool initialized;                // Has been initialized
-  enum ChppResetState resetState;  // Maintains state of a reset
-  uint16_t resetCount;             // (Unsuccessful) reset attempts
-  uint64_t resetTimeNs;            // Time of last reset
+  struct ChppMutex mutex;            // Lock for transport state (i.e. context)
+  struct ChppNotifier notifier;      // Notifier for main thread
+  bool initialized;                  // Has been initialized
+  bool disabled;                     // True if the transport is disabled (e.g. powered off)
+  bool transitionInProgress;         // True while an enable/disable transition is executing
+  enum ChppResetState resetState;    // Maintains state of a reset
+  uint16_t resetCount;               // (Unsuccessful) reset attempts
+  uint64_t resetTimeNs;              // Time of last reset
+  uint16_t unexpectedResetAckCount;  // For detecting reset race conditions
 
   struct ChppConditionVariable
       resetCondVar;  // Condvar specifically to wait for resetState
 
+  struct ChppConditionVariable
+      disableCondVar;  // Condvar for disable synchronization
+
 #ifdef CHPP_ENABLE_WORK_MONITOR
   struct ChppWorkMonitor workMonitor;  // Monitor used for the transport thread
 #endif
+};
+
+/**
+ * Optional configuration for the transport layer initialization.
+ * Used with chppTransportInitWithConfig() to control boot-time behavior.
+ */
+struct ChppTransportConfig {
+  /**
+   * If true, the transport layer starts in the disabled state at boot.
+   * The link layer init will be skipped until chppTransportEnable() is called.
+   */
+  bool startDisabled;
 };
 
 /************************************************
@@ -442,6 +468,9 @@ struct ChppTransportState {
  * Calling this method will in turn call the init method of the linkApi with the
  * linkContext as the first parameter.
  *
+ * To customize initialization behavior (e.g., starting in a disabled state),
+ * use chppTransportInitWithConfig() instead.
+ *
  * @param transportContext Maintains state for each transport layer instance.
  * @param appContext The app layer state associated with this transport
  *                   layer instance.
@@ -453,6 +482,24 @@ void chppTransportInit(struct ChppTransportState *transportContext,
                        const struct ChppLinkApi *linkApi);
 
 /**
+ * Same as chppTransportInit(), but accepts an additional transport
+ * configuration to control boot-time behavior (e.g., starting in a disabled
+ * state to prevent pin leakage before peripheral rails are powered on).
+ *
+ * @param transportContext Maintains state for each transport layer instance.
+ * @param appContext The app layer state associated with this transport
+ *                   layer instance.
+ * @param linkContext The associated link layer state.
+ * @param linkApi The API of the link layer.
+ * @param config Transport layer configuration for initialization behavior.
+ */
+void chppTransportInitWithConfig(struct ChppTransportState *transportContext,
+                                 struct ChppAppState *appContext,
+                                 void *linkContext,
+                                 const struct ChppLinkApi *linkApi,
+                                 const struct ChppTransportConfig *config);
+
+/**
  * Deinitializes the CHPP transport layer and does necessary clean-ups for
  * e.g. clean shutdown.
  *
@@ -460,6 +507,27 @@ void chppTransportInit(struct ChppTransportState *transportContext,
  * initialized previously in chppTransportInit().
  */
 void chppTransportDeinit(struct ChppTransportState *transportContext);
+
+/**
+ * Disables the transport layer instance. Signals the CHPP work thread to
+ * deinitialize the link layer, purge pending TX/RX queues, and close any
+ * outstanding requests with CHPP_APP_ERROR_DISABLED.
+ * This call blocks until the work thread has completed the disable operation.
+ *
+ * @param transportContext Maintains state for each transport layer instance.
+ * @return true if success, false if timed out.
+ */
+bool chppTransportDisable(struct ChppTransportState *transportContext);
+
+/**
+ * Enables the transport layer instance. Signals the CHPP work thread to
+ * reinitialize the link layer and initiate a clean reset/re-discovery.
+ * This call blocks until the work thread has completed the enable operation.
+ *
+ * @param transportContext Maintains state for each transport layer instance.
+ * @return true if success, false if timed out.
+ */
+bool chppTransportEnable(struct ChppTransportState *transportContext);
 
 /**
  * Blocking call until CHPP has finished resetting.

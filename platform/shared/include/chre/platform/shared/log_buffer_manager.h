@@ -24,6 +24,7 @@
 #include "chre/platform/shared/fbs/host_messages_generated.h"
 #include "chre/platform/shared/log_buffer.h"
 #include "chre/util/singleton.h"
+#include "chre/util/thread_annotations.h"
 #include "chre_api/chre/re.h"
 
 #ifndef CHRE_LOG_BUFFER_DATA_SIZE
@@ -131,6 +132,20 @@ class LogBufferManager : public LogBufferCallbackInterface {
    */
   void startSendLogsToHostLoop();
 
+  /**
+   * @return The primary log buffer.
+   */
+  const LogBuffer &getPrimaryLogBuffer() const {
+    return mPrimaryLogBuffer;
+  }
+
+  /**
+   * @return The secondary log buffer.
+   */
+  const LogBuffer &getSecondaryLogBuffer() const {
+    return mSecondaryLogBuffer;
+  }
+
  private:
   /*
    * @return The LogBuffer log level for the given CHRE log level.
@@ -153,25 +168,39 @@ class LogBufferManager : public LogBufferCallbackInterface {
   void postSecondaryBufferUse() const;
 
   /**
+   * Same as onLogsReady, but without locking. The calling code should have the
+   * flush logs mutex locked before calling this method.
+   */
+  void onLogsReadyLocked() CHRE_REQUIRES(mFlushLogsMutex);
+
+  /**
    * Same as onLogsSentToHost, but without locking. The calling code should have
    * the flush logs mutex locked before calling this method.
    *
    * @param success true if the logs were successfully delivered to the host.
    */
-  void onLogsSentToHostLocked(bool success);
+  void onLogsSentToHostLocked(bool success) CHRE_REQUIRES(mFlushLogsMutex);
 
   uint32_t getTimestampMs();
 
   void bufferOverflowGuard(size_t logSize, LogType type);
 
+  //! Primary circular log buffer where incoming logs are initially written.
   LogBuffer mPrimaryLogBuffer;
+
+  //! Secondary staging log buffer used to hold logs being dispatched to the
+  //! host. Unlike the primary circular buffer, this buffer is constrained to
+  //! maintain a contiguous linear layout starting at index 0
+  //! (head index == 0) to enable zero-copy access via getBufferData() when
+  //! transmitting log batches to the host.
   LogBuffer mSecondaryLogBuffer;
 
-  size_t mNumLogsDroppedTotal = 0;
+  size_t mNumLogsDroppedTotal CHRE_GUARDED_BY(mFlushLogsMutex) = 0;
 
   ConditionVariable mSendLogsToHostCondition;
-  bool mLogFlushToHostPending = false;
-  bool mLogsBecameReadyWhileFlushPending = false;
+  bool mLogFlushToHostPending CHRE_GUARDED_BY(mFlushLogsMutex) = false;
+  bool mLogsBecameReadyWhileFlushPending CHRE_GUARDED_BY(mFlushLogsMutex) =
+      false;
   Mutex mFlushLogsMutex;
 };
 

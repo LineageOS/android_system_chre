@@ -330,8 +330,10 @@ bool inEventLoopThread() {
 
 EventLoop *getCurrentEventLoop() {
 #if CHRE_MULTI_THREADING_ENABLED
-  return static_cast<EventLoop *>(pvTaskGetThreadLocalStoragePointer(
-      /* xTaskToQuery= */ nullptr, /* xIndex= */ 0));
+  return inEventLoopThread()
+             ? static_cast<EventLoop *>(pvTaskGetThreadLocalStoragePointer(
+                   /* xTaskToQuery= */ nullptr, /* xIndex= */ 0))
+             : nullptr;
 #else
   return inEventLoopThread() ? &EventLoopManagerSingleton::get()->getEventLoop()
                              : nullptr;

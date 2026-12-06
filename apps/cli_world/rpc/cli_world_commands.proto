@@ -1,0 +1,67 @@
+/*
+ * Copyright (C) 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+syntax = "proto3";
+
+package chre.cli_world;
+
+option java_package = "com.google.android.chre.nanoapp.proto";
+option java_outer_classname = "CliWorldProto";
+
+enum Command {
+  UNKNOWN = 0;
+
+  //! Host requests the nanoapp to start streaming data.
+  //! Payload: StreamingStartRequest
+  STREAMING_START = 1;
+
+  //! Nanoapp sends a data sample to the host.
+  //! Payload: StreamingData
+  STREAMING = 2;
+
+  //! Nanoapp notifies the host that streaming has finished.
+  //! Payload: None
+  STREAMING_COMPLETE = 3;
+
+  //! Host sends a cryptographic challenge to the nanoapp.
+  //! Payload: HandshakeChallenge
+  HANDSHAKE_CHALLENGE = 4;
+
+  //! Nanoapp responds with the XOR-obfuscated challenge.
+  //! Payload: HandshakeResponse
+  HANDSHAKE_RESPONSE = 5;
+
+  //! Host acknowledges the successful handshake.
+  //! Payload: None
+  HANDSHAKE_ACK = 6;
+}
+
+message StreamingStartRequest {
+  uint32 duration_ms = 1;
+}
+
+message StreamingData {
+  uint32 count = 1;
+}
+
+message HandshakeChallenge {
+  bytes challenge = 1;
+}
+
+message HandshakeResponse {
+  uint32 host_endpoint = 1;
+  bytes response = 2;
+}

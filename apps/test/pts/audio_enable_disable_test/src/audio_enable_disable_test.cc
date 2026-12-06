@@ -167,6 +167,14 @@ void handleTimer() {
   sendTestResult(gHostEndpointId, success);
 }
 
+void handleAudioSamplingChangeEvent(const chreAudioSourceStatusEvent *event) {
+  LOGI("Received sampling status event: handle=%" PRIu32 ", suspended=%d",
+       event->handle, event->status.suspended);
+  if (event->status.suspended) {
+    LOGW("Audio source is suspended; won't receive audio data events");
+  }
+}
+
 }  // anonymous namespace
 
 extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
@@ -192,7 +200,8 @@ extern "C" void nanoappHandleEvent(uint32_t senderInstanceId,
       break;
 
     case CHRE_EVENT_AUDIO_SAMPLING_CHANGE:
-      /* ignore */
+      handleAudioSamplingChangeEvent(
+          static_cast<const chreAudioSourceStatusEvent *>(eventData));
       break;
 
     default:

@@ -26,12 +26,17 @@ import android.os.Build;
 import android.os.SystemClock;
 import android.util.Log;
 
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
 public class AlarmManagerBridge {
     private static final String TAG = "AlarmManagerBridge";
     private static final String ACTION_ALARM_FIRED = "CHRE_AP_ALARM_FIRED";
     private static Context sContext;
     private static AlarmManager sAlarmManager;
     private static long sCachedTimerId = -1;
+    private static final Map<Long, AlarmManager.OnAlarmListener> sOnAlarmListeners =
+            new ConcurrentHashMap<>();
 
     static void initialize(Context appContext) {
         sContext = appContext;
@@ -62,25 +67,53 @@ public class AlarmManagerBridge {
 
         long triggerAtMillis = SystemClock.elapsedRealtime() + delayMillis;
 
-        Intent intent = new Intent(ACTION_ALARM_FIRED);
-        intent.putExtra("timerId", timerId);
-        intent.setPackage(sContext.getPackageName());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            AlarmManager.OnAlarmListener oldListener = sOnAlarmListeners.remove(timerId);
+            if (oldListener != null) {
+                sAlarmManager.cancel(oldListener);
+            }
 
-        PendingIntent pendingIntent =
-                PendingIntent.getBroadcast(
-                        sContext,
-                        (int) timerId,
-                        intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        try {
-            sAlarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
-                    triggerAtMillis, pendingIntent);
-            Log.d(TAG, "Set alarm at: " + triggerAtMillis + ", delay=" + delayMillis + " timerId="
-                    + timerId);
-        } catch (SecurityException | IllegalStateException e) {
-            // Some OEM's have a limit of maximum number of allowed alarms after which calling alarm
-            // manager throws exception. More details at go/gmscore-500-alarms
-            Log.e(TAG, "Failed to setExactAndAllowWhileIdle alarm", e);
+            AlarmManager.OnAlarmListener listener = () -> {
+                sOnAlarmListeners.remove(timerId);
+                ContextHubAPNative.onAlarmFired(timerId);
+            };
+            sOnAlarmListeners.put(timerId, listener);
+
+            try {
+                sAlarmManager.setExactAndAllowWhileIdle(
+                        AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAtMillis,
+                        "CHRE_AP_ALARM",
+                        sContext.getMainExecutor(),
+                        null,
+                        listener);
+                Log.d(TAG, "Set alarm (listener) at: " + triggerAtMillis + ", delay=" + delayMillis
+                        + " timerId=" + timerId);
+            } catch (SecurityException | IllegalStateException e) {
+                sOnAlarmListeners.remove(timerId);
+                Log.e(TAG, "Failed to setExactAndAllowWhileIdle alarm", e);
+            }
+        } else {
+            Intent intent = new Intent(ACTION_ALARM_FIRED);
+            intent.putExtra("timerId", timerId);
+            intent.setPackage(sContext.getPackageName());
+
+            PendingIntent pendingIntent =
+                    PendingIntent.getBroadcast(
+                            sContext,
+                            (int) timerId,
+                            intent,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            try {
+                sAlarmManager.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP,
+                        triggerAtMillis, pendingIntent);
+                Log.d(TAG, "Set alarm at: " + triggerAtMillis + ", delay=" + delayMillis
+                        + " timerId=" + timerId);
+            } catch (SecurityException | IllegalStateException e) {
+                // Some OEM's have a limit of maximum number of allowed alarms after which
+                // calling alarm manager throws exception. More details at go/gmscore-500-alarms
+                Log.e(TAG, "Failed to setExactAndAllowWhileIdle alarm", e);
+            }
         }
         sCachedTimerId = timerId;
     }
@@ -91,18 +124,26 @@ public class AlarmManagerBridge {
             return;
         }
 
-        Intent intent = new Intent(ACTION_ALARM_FIRED);
-        intent.setPackage(sContext.getPackageName());
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            AlarmManager.OnAlarmListener listener = sOnAlarmListeners.remove(timerId);
+            if (listener != null) {
+                sAlarmManager.cancel(listener);
+                Log.d(TAG, "Cancel alarm (listener) timerId=" + timerId);
+            }
+        } else {
+            Intent intent = new Intent(ACTION_ALARM_FIRED);
+            intent.setPackage(sContext.getPackageName());
 
-        PendingIntent pendingIntent =
-                PendingIntent.getBroadcast(
-                        sContext,
-                        (int) timerId,
-                        intent,
-                        PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            PendingIntent pendingIntent =
+                    PendingIntent.getBroadcast(
+                            sContext,
+                            (int) timerId,
+                            intent,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        sAlarmManager.cancel(pendingIntent);
-        Log.d(TAG, "Cancel alarm timerId=" + timerId);
+            sAlarmManager.cancel(pendingIntent);
+            Log.d(TAG, "Cancel alarm timerId=" + timerId);
+        }
     }
 
     public static class AlarmReceiver extends BroadcastReceiver {

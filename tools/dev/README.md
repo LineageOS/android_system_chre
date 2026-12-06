@@ -115,7 +115,9 @@ chre_make -C -s ../../src/source_files_path
 Note that `chre_make` will only generate above two files when `-C` is provided.
 This is because the dryrun output of making the target is used extract source
 files, include directories, compiler flags, and macro definitions. Therefore, to
-generate the target binary please do not add `-C`.
+generate the target binary please do not add `-C`. if `chre_make -C` requires
+additional arguments for `make`, define a shell environment variable named
+`CHRE_CML_GEN_ARGS` of type `list[key_value]` in `env_variables` for that target.
 
 #### Use `-a` for accumulative build
 
@@ -134,7 +136,7 @@ setting of "install_location" in the `env_config.json`.
 Typically, to effectively load the target binary additional on-device action is
 needed. By default, if `quick_flash_command` (see
 [Target Configuration Fields](#target-configuration-fields) for details) is set
-it will be executed. If it's not set but `chre_aidl_hal_client` exists under
+it will be executed. If it's not set but `contexthub_cli` exists under
 /vendor/bin while the target type is `nanoapp`, it will be used to unload and
 load the nanoapp. When `-R` option is provided, the above options will be
 skipped and the device will always be rebooted.
@@ -216,14 +218,16 @@ object has the following structure:
     -   `value`: A simple string value. At this moment only `-` and characters
         from `[a-zA-Z0-9_]` are allowed.
     -   `file`: Represents a path to a file.
-    -   `list[path|value|file]`: Represents a list of values of the specified
-        type
--   `default` (string, optional): The default value for the environment
-    variable. This can be a static string or can reference other environment
-    variables using the `$` syntax (e.g.,
-    `$ANDROID_BUILD_TOP/external/nanopb-c`). Note that although using an
-    environment variable to define another is supported, the variable on the
-    right side must be defined prior to the variable on the left side.
+    -   `key_value`: A string value formatted as `KEY=VALUE`.
+    -   `list[<type>]`: Represents a list of values of the specified type,
+        separated by spaces (e.g., `list[file]` or `list[key_value]`).
+-   `default` (string or array, optional): The default value for the environment
+    variable. This can be a static string, an array of strings (for `list`
+    types), or can reference other environment variables using the `$` syntax
+    (e.g., `$ANDROID_BUILD_TOP/external/nanopb-c`).
+    Note that although using an environment variable to define another is
+    supported, the variable on the right side must be defined prior to the variable
+    on the left side.
     `common_env_variables` fields are parsed before target-specific
     `env_variables` fields.
 -   `default_action` (array, optional): An array of strings defining an action

@@ -21,7 +21,6 @@ import android.util.Log;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.MessageType;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
 
-
 public abstract class GtsContextHubSimpleNanoAppTestBase
         extends GtsContextHubGeneralNanoAppTestBase {
 

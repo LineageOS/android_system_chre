@@ -87,6 +87,12 @@ uint64_t htonll(uint64_t ll) {
 
 std::optional<size_t> BtSnoopLogParser::log(const char *buffer,
                                             size_t maxLogMessageLen) {
+  if (maxLogMessageLen < kBtSnoopLogOffset) {
+    LOGE(
+        "Dropping bt snoop log due to log message size exceeds the end of log "
+        "buffer");
+    return std::nullopt;
+  }
   const auto *message = reinterpret_cast<const BtSnoopLog *>(buffer);
   size_t logMessageSize = message->packetSize + kBtSnoopLogOffset;
   if (logMessageSize > maxLogMessageLen) {

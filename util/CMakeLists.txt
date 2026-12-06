@@ -137,7 +137,7 @@ pw_add_library(chre.util.pigweed.allocators INTERFACE
   PUBLIC_DEPS
     chre.chre_api
     chre.util
-    pw_allocator
+    pw_allocator.abstract_allocator
 )
 
 pw_add_library(chre.util.pigweed STATIC

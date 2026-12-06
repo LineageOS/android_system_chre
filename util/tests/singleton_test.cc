@@ -42,3 +42,10 @@ TEST(Singleton, Lifecycle) {
   EXPECT_TRUE(Singleton<int>::isInitialized());
   EXPECT_EQ(*Singleton<int>::get(), 0xface);
 }
+
+TEST(Singleton, SpamInitAndDeinit) {
+  for (int i = 0; i < 1000; ++i) {
+    Singleton<int>::init(i);
+    Singleton<int>::deinit();
+  }
+}

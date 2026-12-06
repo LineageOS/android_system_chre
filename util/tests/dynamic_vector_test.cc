@@ -23,9 +23,12 @@
 #include "chre/platform/assert.h"
 #include "chre/util/dynamic_vector.h"
 #include "chre/util/macros.h"
+#include "test_util.h"
 
+#include <limits>
 #include <stdint.h>
 
+using chre::CopyOnlyMemoryTrackingType;
 using chre::DynamicVector;
 
 namespace {
@@ -831,3 +834,84 @@ TEST(DynamicVector, AlignedAllocExceedsMaxAlignIsTrivial) {
     }
   }
 }
+
+TEST(DynamicVector, SwapDoesNotLeakWithCopyOnly) {
+  CopyOnlyMemoryTrackingType::sActiveAllocations = 0;
+  {
+    chre::DynamicVector<CopyOnlyMemoryTrackingType> vec;
+    vec.push_back(CopyOnlyMemoryTrackingType());
+    vec.push_back(CopyOnlyMemoryTrackingType());
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 2);
+
+    vec.swap(0, 1);
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 2);
+  }
+  EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
+}
+
+TEST(DynamicVector, ShrinkToFitTrivial) {
+  chre::DynamicVector<int> vector;
+  EXPECT_EQ(vector.capacity(), 0);
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 0);
+
+  vector.push_back(1);
+  vector.push_back(2);
+  vector.push_back(3);
+  vector.push_back(4);
+  EXPECT_GE(vector.capacity(), 4);
+
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 4);
+
+  vector.pop_back();
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 3);
+  EXPECT_EQ(vector[0], 1);
+  EXPECT_EQ(vector[1], 2);
+  EXPECT_EQ(vector[2], 3);
+
+  vector.clear();
+  vector.shrink_to_fit();
+  EXPECT_EQ(vector.capacity(), 0);
+  EXPECT_EQ(vector.data(), nullptr);
+}
+
+TEST(DynamicVector, ShrinkToFitNonTrivial) {
+  CopyOnlyMemoryTrackingType::sActiveAllocations = 0;
+  {
+    chre::DynamicVector<CopyOnlyMemoryTrackingType> vector;
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    vector.push_back(CopyOnlyMemoryTrackingType());
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 4);
+    EXPECT_GE(vector.capacity(), 4);
+
+    vector.shrink_to_fit();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 4);
+    EXPECT_EQ(vector.capacity(), 4);
+
+    vector.pop_back();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 3);
+
+    vector.shrink_to_fit();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 3);
+    EXPECT_EQ(vector.capacity(), 3);
+
+    vector.clear();
+    EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
+    vector.shrink_to_fit();
+    EXPECT_EQ(vector.capacity(), 0);
+    EXPECT_EQ(vector.data(), nullptr);
+  }
+  EXPECT_EQ(CopyOnlyMemoryTrackingType::sActiveAllocations, 0);
+}
+
+TEST(DynamicVector, ReserveOverflowReturnsFalse) {
+  DynamicVector<uint64_t> vec;
+  size_t overflowCapacity =
+      (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) + 1;
+  EXPECT_FALSE(vec.reserve(overflowCapacity));
+}
+

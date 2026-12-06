@@ -50,6 +50,15 @@ bool BlockingQueueCore<ElementType, QueueStorageType>::remove(size_t index) {
 }
 
 template <typename ElementType, typename QueueStorageType>
+bool BlockingQueueCore<ElementType, QueueStorageType>::removeMatched(
+    bool (*matchFunc)(const ElementType &element, void *data), void *data,
+    DynamicVector<ElementType> *outElements, size_t *outMatchedCount) {
+  LockGuard<Mutex> lock(mMutex);
+  return QueueStorageType::removeMatched(matchFunc, data, outElements,
+                                         outMatchedCount);
+}
+
+template <typename ElementType, typename QueueStorageType>
 ElementType &BlockingQueueCore<ElementType, QueueStorageType>::operator[](
     size_t index) {
   LockGuard<Mutex> lock(mMutex);
@@ -93,6 +102,13 @@ bool BlockingQueueCore<ElementType, QueueStorageType>::push(
 
 template <typename ElementType, typename QueueStorageType>
 ElementType BlockingQueueCore<ElementType, QueueStorageType>::pop() {
+  return pop([](const ElementType & /*element*/) {});
+}
+
+template <typename ElementType, typename QueueStorageType>
+template <typename Callback>
+ElementType BlockingQueueCore<ElementType, QueueStorageType>::pop(
+    Callback onPopped) {
   LockGuard<Mutex> lock(mMutex);
   while (QueueStorageType::empty()) {
     mConditionVariable.wait(mMutex);
@@ -100,6 +116,9 @@ ElementType BlockingQueueCore<ElementType, QueueStorageType>::pop() {
 
   ElementType element(std::move(QueueStorageType::front()));
   QueueStorageType::pop();
+
+  onPopped(element);
+
   return element;
 }
 

@@ -50,12 +50,19 @@ public class GtsContextHubEndpointEchoTest extends GtsContextHubServiceTestBase 
     @Before
     public void setUp() {
         if (getContextHubInfo() != null) {
-            mExecutor =
-                    new ContextHubEndpointEchoExecutor(
-                            getContextHubManager(),
-                            getContextHubInfo(),
-                            ContextHubHostTestUtil.createNanoAppBinary(
-                                    getContextHubInfo(), "endpoint_echo_test.napp"));
+            if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+                mExecutor = new ContextHubEndpointEchoExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo());
+            } else {
+                mExecutor = new ContextHubEndpointEchoExecutor(
+                        getContextHubManager(),
+                        getContextHubInfo(),
+                        ContextHubHostTestUtil.createNanoAppBinary(
+                                getContextHubInfo(), "endpoint_echo_test.napp"),
+                        ContextHubHostTestUtil.createNanoAppBinary(
+                                getContextHubInfo(), "endpoint_echo_test_initiator.napp"));
+            }
         } else {
             mExecutor = new ContextHubEndpointEchoExecutor(getContextHubManager());
         }
@@ -141,6 +148,13 @@ public class GtsContextHubEndpointEchoTest extends GtsContextHubServiceTestBase 
 
     @Test
     @GmsTest(requirement = "GMS-6.17-001")
+    @RequiresFlagsEnabled(Flags.FLAG_OFFLOAD_API)
+    public void testNanoappToNanoappEndpointMessaging() throws Exception {
+        mExecutor.testNanoappToNanoappEndpointMessaging();
+    }
+
+    @Test
+    @GmsTest(requirement = "GMS-6.17-001")
     @SdkSuppress(minSdkVersion = VERSION_CODES.CINNAMON_BUN, codeName = "CinnamonBun")
     @RequiresFlagsEnabled(Flags.FLAG_OFFLOAD_API)
     public void testChreGetEndpointInfo() throws Exception {
@@ -163,6 +177,8 @@ public class GtsContextHubEndpointEchoTest extends GtsContextHubServiceTestBase 
 
     @After
     public void tearDown() {
-        mExecutor.deinit();
+        if (mExecutor != null) {
+            mExecutor.deinit();
+        }
     }
 }

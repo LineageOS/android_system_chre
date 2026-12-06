@@ -34,11 +34,11 @@ class ChreApiGnssFunctions {
   virtual uint32_t GetCapabilities();
   virtual bool LocationSessionStartAsync(uint32_t minIntervalMs,
                                          uint32_t minTimeToNextFixMs,
-                                         const void *cookie);
-  virtual bool LocationSessionStopAsync(const void *cookie);
+                                         const void* cookie);
+  virtual bool LocationSessionStopAsync(const void* cookie);
   virtual bool MeasurementSessionStartAsync(uint32_t minIntervalMs,
-                                            const void *cookie);
-  virtual bool MeasurementSessionStopAsync(const void *cookie);
+                                            const void* cookie);
+  virtual bool MeasurementSessionStopAsync(const void* cookie);
   virtual bool ConfigurePassiveLocationListener(bool enable);
 };
 

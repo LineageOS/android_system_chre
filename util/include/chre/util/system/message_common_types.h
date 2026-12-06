@@ -174,22 +174,37 @@ struct Session {
 
 //! Represents a message sent using the MessageRouter
 struct Message {
+  /**
+   * Message flags.
+   */
+  static constexpr uint32_t kFlagNone = 0;
+
+  /**
+   * If set, the message is reliable and requires a delivery status response.
+   */
+  static constexpr uint32_t kFlagRequiresDeliveryStatus = 1 << 0;
+
   Endpoint sender;
   Endpoint recipient;
   SessionId sessionId;
   pw::UniquePtr<std::byte[]> data;
   uint32_t messageType;
   uint32_t messagePermissions;
+  uint32_t flags;
+  uint32_t sequenceNumber;
 
   Message()
       : sessionId(SESSION_ID_INVALID),
         data(nullptr),
         messageType(0),
-        messagePermissions(0) {}
+        messagePermissions(0),
+        flags(kFlagNone),
+        sequenceNumber(0) {}
 
   Message(pw::UniquePtr<std::byte[]> &&ourData, uint32_t initMessageType,
           uint32_t initMessagePermissions, Session initSession,
-          bool initSentBySessionInitiator)
+          bool initSentBySessionInitiator, uint32_t initFlags = kFlagNone,
+          uint32_t initSequenceNumber = 0)
       : sender(initSentBySessionInitiator ? initSession.initiator
                                           : initSession.peer),
         recipient(initSentBySessionInitiator ? initSession.peer
@@ -197,7 +212,9 @@ struct Message {
         sessionId(initSession.sessionId),
         data(std::move(ourData)),
         messageType(initMessageType),
-        messagePermissions(initMessagePermissions) {}
+        messagePermissions(initMessagePermissions),
+        flags(initFlags),
+        sequenceNumber(initSequenceNumber) {}
 
   Message(const Message &) = delete;
   Message &operator=(const Message &) = delete;
@@ -208,7 +225,9 @@ struct Message {
         sessionId(other.sessionId),
         data(std::move(other.data)),
         messageType(other.messageType),
-        messagePermissions(other.messagePermissions) {}
+        messagePermissions(other.messagePermissions),
+        flags(other.flags),
+        sequenceNumber(other.sequenceNumber) {}
 
   Message &operator=(Message &&other) {
     sender = other.sender;
@@ -217,6 +236,8 @@ struct Message {
     data = std::move(other.data);
     messageType = other.messageType;
     messagePermissions = other.messagePermissions;
+    flags = other.flags;
+    sequenceNumber = other.sequenceNumber;
     return *this;
   }
 };

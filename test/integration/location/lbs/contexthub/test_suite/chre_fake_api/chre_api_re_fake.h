@@ -39,7 +39,7 @@ class ChreApiReFunctions {
   virtual int64_t GetEstimatedHostTimeOffset();
   virtual uint64_t GetAppId();
   virtual uint32_t GetInstanceId();
-  virtual uint32_t TimerSet(uint64_t duration, const void *cookie,
+  virtual uint32_t TimerSet(uint64_t duration, const void* cookie,
                             bool one_shot);
   virtual bool TimerCancel(uint32_t timer_id);
 

@@ -39,38 +39,36 @@ class ChreWifiFullCapabilities : public ChreApiWifiFunctions {
   }
 
   bool ConfigureScanMonitorAsync(bool /* enable */,
-                                 const void * /* cookie */) override {
+                                 const void* /* cookie */) override {
     return true;
   }
 
-  bool RequestScanAsync(const struct chreWifiScanParams * /* params */,
-                        const void * /* cookie */) override {
+  bool RequestScanAsync(const struct chreWifiScanParams* /* params */,
+                        const void* /* cookie */) override {
     return true;
   }
 
-  bool RequestRangingAsync(const struct chreWifiRangingParams * /* params */,
-                           const void * /* cookie */) override {
+  bool RequestRangingAsync(const struct chreWifiRangingParams* /* params */,
+                           const void* /* cookie */) override {
     return true;
   }
 };
 
 class ChreWifiNoCapabilities : public ChreApiWifiFunctions {
-  uint32_t GetCapabilities() override {
-    return CHRE_WIFI_CAPABILITIES_NONE;
-  }
+  uint32_t GetCapabilities() override { return CHRE_WIFI_CAPABILITIES_NONE; }
 
   bool ConfigureScanMonitorAsync(bool /* enable */,
-                                 const void * /* cookie */) override {
+                                 const void* /* cookie */) override {
     return false;
   }
 
-  bool RequestScanAsync(const struct chreWifiScanParams * /* params */,
-                        const void * /* cookie */) override {
+  bool RequestScanAsync(const struct chreWifiScanParams* /* params */,
+                        const void* /* cookie */) override {
     return false;
   }
 
-  bool RequestRangingAsync(const struct chreWifiRangingParams * /* params */,
-                           const void * /* cookie */) override {
+  bool RequestRangingAsync(const struct chreWifiRangingParams* /* params */,
+                           const void* /* cookie */) override {
     return false;
   }
 };

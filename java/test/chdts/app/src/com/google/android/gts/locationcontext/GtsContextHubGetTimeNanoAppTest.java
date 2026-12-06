@@ -15,127 +15,63 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
 import androidx.test.runner.AndroidJUnit4;
 
-import com.google.android.chre.test.chqts.ContextHubTestConstants.MessageType;
-import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.chre.test.chqts.ContextHubGetTimeTestExecutor;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
 import org.junit.After;
-import org.junit.Assert;
+import org.junit.Before;
 import org.junit.Rule;
+import org.junit.Test;
 import org.junit.runner.RunWith;
 
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
-import java.util.Timer;
-import java.util.TimerTask;
-
 /**
- * Checks that chreGetTime() is reasonable.
+ * Verifies that the nanoapp's reported time (chreGetTime) is reasonable.
  *
- * We check that it's monotonically increasing, and mostly in line with
- * the application processor's notion of time passing.
+ * This test ensures the reported time is monotonically increasing and aligns
+ * with the application processor's clock within an acceptable tolerance.
  *
- * Protocol:
- * Host:    GET_TIME, no data
- * Nanoapp: CONTINUE, 64-bit timestamp (little endian)
- * [2.5 second pause]
- * Host:    CONTINUE, no data
- * Nanoapp: CONTINUE, 64-bit timestamp (little endian)
- * [Host declares pass]
+ * Note: The underlying host-to-nanoapp protocol, timers, and assertions are
+ * completely delegated to {@link ContextHubGetTimeTestExecutor}. This class acts
+ * purely as a test runner, leveraging base class initialization to seamlessly route
+ * execution to either dynamically loaded nanoapps or pre-loaded static firmware.
  */
 @RunWith(AndroidJUnit4.class)
-public class GtsContextHubGetTimeNanoAppTest extends GtsContextHubGeneralNanoAppTestBase {
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+public class GtsContextHubGetTimeNanoAppTest extends GtsContextHubTestBase {
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private static final TestNames TEST_NAME = TestNames.GET_TIME;
+    private final ContextHubGetTimeTestExecutor mExecutor;
+    private static final long TIMEOUT_SECONDS = 10;
 
-    // Since the CHRE timestamps are in nanoseconds, we do most of our times
-    // in nanoseconds here (although the Timer.schedule() only works with
-    // milliseconds; we elect for the shorter naming for our more common unit).
-
-    // 2.5 seconds
-    private static final long SLEEP_DURATION_MILLISECONDS = 2500;
-    private static final long SLEEP_DURATION_NS =
-            SLEEP_DURATION_MILLISECONDS * 1000 * 1000;
-
-    // We expect some degree of inconsistency between our host/CHRE
-    // transaction overheads, so we allow a healthy amount of tolerance
-    // here.  This isn't a precision check, but should hopefully make
-    // sure the CHRE is within the right ballpark.
-    // 0.5 seconds
-    private static final long TOLERANCE_NS = 500 * 1000 * 1000;
-
-    private int mContinueCount = 0;
-    private long mFirstTimestamp;
-
-    private Timer mTimer = new Timer();
-
-    @Override
-    protected void handleMessageFromNanoApp(
-            TestNames testName, MessageType type, byte[] data) {
-        if (type != MessageType.CONTINUE) {
-            unexpectedMessageFailure(testName, type, data);
+    public GtsContextHubGetTimeNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubGetTimeTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo());
+        } else {
+            mExecutor = new ContextHubGetTimeTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"));
         }
-        Assert.assertEquals("Expected exactly 8 bytes with CONTINUE message.",
-                            8, data.length);
-        long timestamp = ByteBuffer.wrap(data)
-                .order(ByteOrder.LITTLE_ENDIAN)
-                .getLong();
-
-        mContinueCount++;
-        if (mContinueCount == 1) {
-            mFirstTimestamp = timestamp;
-            // We perform our delay before the next message in a separate
-            // thread, so we're not stalling the ContextHubManager/Service
-            // from servicing any other messages or events.
-            mTimer.schedule(new TimerTask() {
-                    @Override
-                    public void run() {
-                        byte[] emptyData = new byte[0];
-                        sendMessageToNanoApp(TEST_NAME, MessageType.CONTINUE,
-                                             emptyData);
-                    }
-                }, SLEEP_DURATION_MILLISECONDS);
-            // We got our first timestamp and started the (delayed) send
-            // message.  Nothing more to do this time.
-            return;
-        }
-        // This is our second call.
-        long timeDifference = timestamp - mFirstTimestamp;
-        Assert.assertTrue("Subsequent timestamps did not monotonically increase",
-                          timeDifference > 0);
-        Assert.assertTrue("Expected timestamp difference around " + SLEEP_DURATION_NS
-                          + " nanoseconds, but got " + timeDifference,
-                          ((timeDifference > (SLEEP_DURATION_NS - TOLERANCE_NS))
-                              && (timeDifference
-                                  < (SLEEP_DURATION_NS + TOLERANCE_NS))));
-
-        // The CHRE gave us two reasonable timestamps.  And the nanoapp didn't
-        // signal any issues with its testing.  We're good.
-        pass();
     }
 
-    @Override
-    protected TestNames[] getTestNames() {
-        TestNames[] ret = { TEST_NAME };
-        return ret;
+    @Before
+    public void setUp() {
+        mExecutor.init();
     }
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        // We give some extra time for this test since it has a sleep involved.
-        return 10;
+    @Test
+    public void testGetTime() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
     }
 
-    /**
-     * Test specific cleanup
-     */
     @After
-    public void cancelTimer() {
-        // If our test aborted for another reason, we want to make sure
-        // we cancel any timer that we might have set, so we don't send
-        // a spurious message to the CHRE after this test has completed.
-        mTimer.cancel();
+    public void tearDown() {
+        mExecutor.deinit();
     }
 }

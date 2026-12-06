@@ -15,6 +15,9 @@
  */
 package com.google.android.chre.test.chqts;
 
+import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.app.Instrumentation;
 import android.bluetooth.BluetoothAdapter;
 import android.content.BroadcastReceiver;
@@ -32,8 +35,6 @@ import android.util.Log;
 
 import com.google.android.utils.chre.ChreTestUtil;
 import com.google.android.utils.chre.SettingsUtil;
-
-import org.junit.Assert;
 
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -121,6 +122,10 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
         // require a start message (e.g. starts on load like the busy_startup nanoapp).
         private final boolean mSendStartMessage;
 
+        // Set to true if the nanoapp should be queried
+        // for its result instead of sent a start message.
+        private final boolean mSendQueryResultMessage;
+
         /**
          * Constructs a dynamic test nanoapp that is loaded and started automatically.
          *
@@ -133,6 +138,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
             mNanoAppBinary = nanoAppBinary;
             mLoadAtInit = true;
             mSendStartMessage = true;
+            mSendQueryResultMessage = false;
         }
 
         /**
@@ -149,6 +155,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
             mNanoAppBinary = nanoAppBinary;
             mLoadAtInit = loadAtInit;
             mSendStartMessage = true;
+            mSendQueryResultMessage = false;
         }
 
         /**
@@ -158,14 +165,16 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
          * @param testName         The specific test to be run by the nanoapp.
          * @param loadAtInit       If true, the nanoapp is loaded during test initialization.
          * @param sendStartMessage If true, a start message is sent to the nanoapp upon loading.
+         * @param sendQueryResultMessage If true, a query message is sent to the nanoapp.
          */
         public GeneralTestNanoApp(NanoAppBinary nanoAppBinary,
                 ContextHubTestConstants.TestNames testName,
-                boolean loadAtInit, boolean sendStartMessage) {
+                boolean loadAtInit, boolean sendStartMessage, boolean sendQueryResultMessage) {
             mTestName = testName;
             mNanoAppBinary = nanoAppBinary;
             mLoadAtInit = loadAtInit;
             mSendStartMessage = sendStartMessage;
+            mSendQueryResultMessage = false;
         }
 
         /**
@@ -177,15 +186,17 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
          * @param loadAtInit       If true, the test assumes the nanoapp is ready at initialization.
          * (Note: the actual binary load step is skipped for static apps).
          * @param sendStartMessage If true, a start message is sent to the nanoapp to trigger it.
+         * @param sendQueryResultMessage If true, a query message is sent to the nanoapp.
          */
         public GeneralTestNanoApp(Long nanoAppId,
                 ContextHubTestConstants.TestNames testName,
-                boolean loadAtInit, boolean sendStartMessage) {
+                boolean loadAtInit, boolean sendStartMessage, boolean sendQueryResultMessage) {
             mTestName = testName;
             mNanoAppBinary = null;
             mNanoAppId = nanoAppId;
             mLoadAtInit = loadAtInit;
             mSendStartMessage = sendStartMessage;
+            mSendQueryResultMessage = sendQueryResultMessage;
         }
 
         /**
@@ -199,7 +210,9 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
                 ContextHubTestConstants.TestNames testName) {
             this(nanoAppId, testName,
                     true /* loadAtInit */,
-                    true /* sendStartMessage */);
+                    true /* sendStartMessage */,
+                    false /* sendQueryResultMessage */);
+
         }
 
         /**
@@ -238,6 +251,10 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
 
         public boolean isStatic() {
             return mNanoAppBinary == null;
+        }
+
+        public boolean sendQueryResultMessage() {
+            return mSendQueryResultMessage;
         }
     }
 
@@ -300,7 +317,8 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
      * Should be invoked before run() is invoked to set up the test, e.g. in a @Before method.
      */
     public void init() {
-        Assert.assertFalse("init() must not be invoked when already initialized", mInitialized);
+        assertWithMessage("init() must not be invoked when already initialized")
+                .that(mInitialized).isFalse();
 
         mInitialized = true;
 
@@ -318,6 +336,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
                 if (test.isStatic()) {
                     Log.i(TAG, "Nanoapp 0x" + Long.toHexString(appId)
                             + " is static. Skipping load.");
+                    ChreTestUtil.assertNanoAppLoaded(mContextHubManager, mContextHubInfo, appId);
                 } else {
                     ChreTestUtil.loadNanoAppAssertSuccess(mContextHubManager, mContextHubInfo,
                             test.getNanoAppBinary());
@@ -341,13 +360,13 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
         mSettingsUtil.setBluetooth(true /* enable */);
         try {
             bluetoothUpdateListener.mBluetoothLatch.await(10, TimeUnit.SECONDS);
-            Assert.assertTrue(mSettingsUtil.isBluetoothEnabled());
+            assertThat(mSettingsUtil.isBluetoothEnabled()).isTrue();
             Log.i(TAG, "Bluetooth enabled successfully");
             // Wait a few seconds to ensure setting is propagated to CHRE path
             // TODO(b/302018530): Remove Thread.sleep calls for CHRE settings propagation
             Thread.sleep(2000);
         } catch (InterruptedException e) {
-            Assert.fail(e.getMessage());
+            assertWithMessage(e.getMessage()).fail();
         }
     }
 
@@ -361,11 +380,14 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
             if (test.loadAtInit() && test.sendStartMessage()) {
                 sendMessageToNanoAppOrFail(test.getNanoAppId(),
                         test.getTestName().asInt(), new byte[0] /* data */);
+            } else if (test.sendQueryResultMessage()) {
+                sendMessageToNanoAppOrFail(test.getNanoAppId(),
+                        ContextHubTestConstants.MessageType.QUERY_RESULT.asInt(), new byte[0]);
             }
         }
 
         boolean success = mCountDownLatch.await(timeoutSeconds, TimeUnit.SECONDS);
-        Assert.assertTrue("Test timed out", success);
+        assertWithMessage("Test timed out").that(success).isTrue();
     }
 
     /**
@@ -379,7 +401,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
      * Cleans up the test, should be invoked in e.g. @After method.
      */
     public void deinit() {
-        Assert.assertTrue("deinit() must be invoked after init()", mInitialized);
+        assertWithMessage("deinit() must be invoked after init()").that(mInitialized).isTrue();
 
         // TODO: If the nanoapp aborted (i.e. test failed), wait for CHRE reset or nanoapp abort
         // callback, and otherwise assert unload success.
@@ -405,7 +427,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
         mInitialized = false;
 
         if (mErrorString.get() != null) {
-            Assert.fail(mErrorString.get());
+            assertWithMessage(mErrorString.get()).fail();
         }
     }
 
@@ -438,7 +460,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
      */
     protected <T> void assertEquals(String errorMessage, T expected, T actual) {
         if (Thread.currentThread().getId() == mThreadId) {
-            Assert.assertEquals(errorMessage, expected, actual);
+            assertWithMessage(errorMessage).that(actual).isEqualTo(expected);
         } else if ((expected == null && actual != null) || (expected != null && !expected.equals(
                 actual))) {
             mErrorString.set(errorMessage + ": " + expected + " != " + actual);
@@ -451,7 +473,7 @@ public abstract class ContextHubGeneralTestExecutor extends ContextHubClientCall
      */
     protected void assertTrue(String errorMessage, boolean condition) {
         if (Thread.currentThread().getId() == mThreadId) {
-            Assert.assertTrue(errorMessage, condition);
+            assertWithMessage(errorMessage).that(condition).isTrue();
         } else if (!condition) {
             mErrorString.set(errorMessage);
             mCountDownLatch.countDown();

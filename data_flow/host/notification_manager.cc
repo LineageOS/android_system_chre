@@ -144,7 +144,7 @@ pw::Status NotificationManager::activateHostProducerDataFlow(
     return pw::Status::AlreadyExists();
   }
   // Link the data flow to the notification data.
-  data.dataFlow = {.hubId = HubInfo::HUB_ID_INVALID, .id = id};
+  data.dataFlow = {.hubId = mEndpointId.hubId, .id = id};
   mHostDataFlowToHandles[id].insert(&data);
   enableNotifications(&data);
   return pw::OkStatus();
@@ -198,7 +198,7 @@ NotificationManager::addOffloadConsumerAndGetEventFds(int dataFlow,
   PW_TRY_ASSIGN(auto fds, createEventFds(/*needsHalAck=*/false));
   PW_TRY_ASSIGN(auto dupFds, dupEventFds(fds, /*needsHalAck=*/false));
   auto data = std::make_unique<NotificationData>(NotificationData{
-      .dataFlow = {.hubId = HubInfo::HUB_ID_INVALID, .id = dataFlow},
+      .dataFlow = {.hubId = mEndpointId.hubId, .id = dataFlow},
       .offloadEndpoint = consumer,
       .eventFds = std::move(fds)});
   auto *dataPtr = data.get();

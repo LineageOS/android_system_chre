@@ -26,6 +26,8 @@
 #include "chre/platform/shared/log_buffer_manager.h"
 #include "chre/platform/shared/nanoapp_load_manager.h"
 #include "chre/util/flatbuffers/helpers.h"
+#include "chre/util/log_common.h"
+#include "chre/util/memory.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre_api/chre.h"
 
@@ -146,31 +148,27 @@ struct PendingMessage {
     return msg;
   }
 
-  static PendingMessage createFromMessageToHost(const HostMessage *msgToHost) {
-    PendingMessage msg(PendingMessageType::NanoappMessageToHost);
-    msg.msgToHost = msgToHost;
-    return msg;
-  }
-
   static PendingMessage createFromFlatBufferBuilder(
-      const PendingMessageType msgType, ChreFlatBufferBuilder *builder) {
+      const PendingMessageType msgType, ChreFlatBufferBuilder *builder,
+      uint64_t appId = 0) {
     PendingMessage msg(msgType);
     msg.builder = builder;
+    msg.appId = appId;
     return msg;
   }
 
   PendingMessageType type;
+  uint64_t appId;
   union {
-    const HostMessage *msgToHost;
     uint16_t hostClientId;
     ChreFlatBufferBuilder *builder;
   };
 
  private:
   explicit PendingMessage(const PendingMessageType msgType) : type(msgType) {
-    msgToHost = nullptr;
     builder = nullptr;
     hostClientId = 0;
+    appId = 0;
   }
 };
 
@@ -193,25 +191,7 @@ DRAM_REGION_FUNCTION bool generateMessageFromBuilder(
       HostLinkBase::send(builder->GetBufferPointer(), builder->GetSize());
 
   // clean up
-  builder->~ChreFlatBufferBuilder();
-  memoryFree(builder);
-  return result;
-}
-
-DRAM_REGION_FUNCTION bool generateMessageToHost(const HostMessage *message) {
-  LOGV("%s: message size %zu", __func__, message->message.size());
-  constexpr size_t kFixedReserveSize = 88;
-  ChreFlatBufferBuilder builder(message->message.size() + kFixedReserveSize);
-  HostProtocolChre::encodeNanoappMessage(
-      builder, message->appId, message->toHostData.messageType,
-      message->toHostData.hostEndpoint, message->message.data(),
-      message->message.size(), message->toHostData.appPermissions,
-      message->toHostData.messagePermissions, message->toHostData.wokeHost);
-  bool result =
-      HostLinkBase::send(builder.GetBufferPointer(), builder.GetSize());
-
-  // clean up
-  getHostCommsManager().onMessageToHostComplete(message);
+  memoryFreeAndDestroy(builder);
   return result;
 }
 
@@ -254,10 +234,6 @@ DRAM_REGION_FUNCTION bool dequeueMessage(PendingMessage pendingMsg) {
   LOGV("%s: message type %d", __func__, static_cast<int>(pendingMsg.type));
   bool result = false;
   switch (pendingMsg.type) {
-    case PendingMessageType::NanoappMessageToHost:
-      result = generateMessageToHost(pendingMsg.msgToHost);
-      break;
-
     case PendingMessageType::HubInfoResponse:
       result = generateHubInfoResponse(pendingMsg.hostClientId);
       break;
@@ -368,15 +344,19 @@ DRAM_REGION_FUNCTION void handleUnloadNanoappCallback(uint16_t /*type*/,
 
   constexpr size_t kInitialBufferSize = 52;
   auto builder = MakeUnique<ChreFlatBufferBuilder>(kInitialBufferSize);
-  HostProtocolChre::encodeUnloadNanoappResponse(*builder, cbData->hostClientId,
-                                                cbData->transactionId, success);
-
-  if (!enqueueMessage(PendingMessage::createFromFlatBufferBuilder(
-          PendingMessageType::UnloadNanoappResponse, builder.get()))) {
-    LOGE("Failed to send unload response to host: %x transactionID: 0x%x",
-         cbData->hostClientId, cbData->transactionId);
+  if (builder.isNull()) {
+    LOGE("Couldn't allocate memory for unload response");
   } else {
-    builder.release();
+    HostProtocolChre::encodeUnloadNanoappResponse(
+        *builder, cbData->hostClientId, cbData->transactionId, success);
+
+    if (!enqueueMessage(PendingMessage::createFromFlatBufferBuilder(
+            PendingMessageType::UnloadNanoappResponse, builder.get()))) {
+      LOGE("Failed to send unload response to host: %x transactionID: 0x%x",
+           cbData->hostClientId, cbData->transactionId);
+    } else {
+      builder.release();
+    }
   }
 
   memoryFree(data);
@@ -518,8 +498,19 @@ DRAM_REGION_FUNCTION void HostLinkBase::vChreSendTask(void *pvParameters) {
   auto hostLink = static_cast<HostLinkBase *>(pvParameters);
   while (true) {
     hostLink->waitIfHostLinkIsNotInitialized();
-    const auto msg = gOutboundQueue.pop();
+    const auto msg =
+        gOutboundQueue.pop([hostLink](const PendingMessage &poppedMsg) {
+          if (poppedMsg.type == PendingMessageType::NanoappMessageToHost) {
+            LockGuard<Mutex> txLock(hostLink->mTxMutex);
+            hostLink->mCurrentTxAppId = poppedMsg.appId;
+          }
+        });
     dequeueMessage(msg);
+    if (msg.type == PendingMessageType::NanoappMessageToHost) {
+      LockGuard<Mutex> txLock(hostLink->mTxMutex);
+      hostLink->mCurrentTxAppId = 0;
+      hostLink->mTxCondVar.notify_one();
+    }
   }
 }
 
@@ -533,6 +524,18 @@ DRAM_REGION_FUNCTION void HostLinkBase::chreIpiHandler(unsigned int /*id*/,
   LOGD("%s: Received a message from AP. Size=%u", __func__, msg.size);
   if (msg.magic != SCP_CHRE_MAGIC) {
     LOGE("Invalid magic number: 0x%x, skip message", msg.magic);
+    gChreIpiAckToHost[0] = IPI_NO_MEMORY;
+    gChreIpiAckToHost[1] = 0;
+    return;
+  }
+
+  uint32_t maxMsgSize = MIN(kChreIpiRecvBufferSize, gChreSubregionRecvSize);
+  if (msg.size == 0 || msg.size > maxMsgSize) {
+    LOGE(
+        "Message size %u is invalid (kChreIpiRecvBufferSize: %u, "
+        "gChreSubregionRecvSize: %zu), skip message",
+        msg.size, static_cast<uint32_t>(kChreIpiRecvBufferSize),
+        gChreSubregionRecvSize);
     gChreIpiAckToHost[0] = IPI_NO_MEMORY;
     gChreIpiAckToHost[1] = 0;
     return;
@@ -636,8 +639,7 @@ DRAM_REGION_FUNCTION void HostLinkBase::receive(HostLinkBase *instance,
                                                 void *message,
                                                 size_t messageLen) {
   LOGV("%s: message len %zu", __func__, messageLen);
-  if (!instance->mInitialized) {
-    instance->mInitialized = true;
+  if (!instance->mInitialized.exchange(true)) {
     instance->mInitCv.notify_one();
   }
 
@@ -768,7 +770,32 @@ DRAM_REGION_FUNCTION void HostLinkBase::sendLogMessageV2(
 
 DRAM_REGION_FUNCTION bool HostLink::sendMessage(HostMessage const *message) {
   LOGV("HostLink::%s size(%zu)", __func__, message->message.size());
-  return enqueueMessage(PendingMessage::createFromMessageToHost(message));
+  constexpr size_t kFixedReserveSize = 88;
+  auto builder = MakeUnique<ChreFlatBufferBuilder>(
+      message->message.size() + kFixedReserveSize);
+  if (builder.isNull()) {
+    LOGE("Couldn't allocate memory for NanoappMessageToHost");
+    return false;
+  }
+
+  HostProtocolChre::encodeNanoappMessage(
+      *builder, message->appId, message->toHostData.messageType,
+      message->toHostData.hostEndpoint, message->message.data(),
+      message->message.size(), message->toHostData.appPermissions,
+      message->toHostData.messagePermissions, message->toHostData.wokeHost,
+      message->isReliable, message->messageSequenceNumber);
+
+  PendingMessage msg = PendingMessage::createFromFlatBufferBuilder(
+      PendingMessageType::NanoappMessageToHost, builder.get(), message->appId);
+
+  if (!enqueueMessage(msg)) {
+    LOGE("Couldn't push NanoappMessageToHost to outbound queue");
+    return false;
+  }
+
+  builder.release();
+  getHostCommsManager().onMessageToHostComplete(message);
+  return true;
 }
 
 DRAM_REGION_FUNCTION bool HostLink::sendMessageDeliveryStatus(
@@ -1009,9 +1036,32 @@ DRAM_REGION_FUNCTION void HostLinkBase::sendNanoappTokenDatabaseInfo(
                          kInitialBufferSize, msgBuilder, &args);
 }
 
-DRAM_REGION_FUNCTION void HostLink::flushMessagesSentByNanoapp(
-    uint64_t /* appId */) {
-  // Not implemented
+DRAM_REGION_FUNCTION void HostLink::flushMessagesSentByNanoapp(uint64_t appId) {
+  auto matcher = [](const PendingMessage &msg, void *data) -> bool {
+    uint64_t targetAppId = *static_cast<uint64_t *>(data);
+    return (msg.type == PendingMessageType::NanoappMessageToHost &&
+            msg.appId == targetAppId);
+  };
+
+  DynamicVector<PendingMessage> removed;
+  size_t matchedCount = 0;
+  if (!gOutboundQueue.removeMatched(matcher, &appId, &removed, &matchedCount)) {
+    LOG_OOM();
+    FATAL_ERROR(
+        "OOM when removing matched messages. Number of messages to be removed: "
+        "%zu",
+        matchedCount);
+  } else {
+    for (const auto &msg : removed) {
+      memoryFreeAndDestroy(msg.builder);
+    }
+  }
+
+  auto *hostLinkBase = static_cast<HostLinkBase *>(this);
+  LockGuard<Mutex> txLock(hostLinkBase->mTxMutex);
+  while (hostLinkBase->mCurrentTxAppId == appId) {
+    hostLinkBase->mTxCondVar.wait(hostLinkBase->mTxMutex);
+  }
 }
 
 DRAM_REGION_FUNCTION void HostMessageHandlers::handleTimeSyncMessage(

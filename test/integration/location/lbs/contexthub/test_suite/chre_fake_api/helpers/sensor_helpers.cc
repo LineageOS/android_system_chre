@@ -25,15 +25,15 @@
 namespace lbs::contexthub::helpers {
 
 ChreSensorFunctions::ChreSensorFunctions(
-    const absl::flat_hash_map<uint8_t, std::optional<uint32_t>>
-        &sensor_type_to_handle,
-    const bool *sensor_configure_result, const bool *sensor_flush_async_result)
+    const absl::flat_hash_map<uint8_t, std::optional<uint32_t>>&
+        sensor_type_to_handle,
+    const bool* sensor_configure_result, const bool* sensor_flush_async_result)
     : sensor_type_to_handle_(sensor_type_to_handle),
       sensor_configure_result_(sensor_configure_result),
       sensor_flush_async_result_(sensor_flush_async_result) {}
 
 bool ChreSensorFunctions::SensorFindDefault(uint8_t sensor_type,
-                                            uint32_t *handle) {
+                                            uint32_t* handle) {
   if (!sensor_type_to_handle_.contains(sensor_type)) {
     return false;
   }
@@ -57,7 +57,7 @@ bool ChreSensorFunctions::SensorConfigure(uint32_t /* sensorHandle */,
 }
 
 bool ChreSensorFunctions::SensorFlushAsync(uint32_t /* sensorHandle */,
-                                           const void * /* cookie */) {
+                                           const void* /* cookie */) {
   return *sensor_flush_async_result_;
 }
 

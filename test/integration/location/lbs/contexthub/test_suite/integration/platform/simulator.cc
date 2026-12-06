@@ -24,6 +24,7 @@
 #include <climits>
 #include <cmath>
 #include <csignal>
+#include <cstddef>
 #include <cstdint>
 #include <iostream>
 #include <map>
@@ -36,6 +37,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
 #include "absl/strings/str_split.h"
@@ -46,6 +48,7 @@
 #include "chre/core/nanoapp.h"
 #include "chre/core/settings.h"
 #include "chre/core/static_nanoapps.h"
+#include "chre/pal/gnss.h"
 #include "chre/platform/linux/platform_log.h"
 #include "chre/platform/linux/thread_context.h"
 #include "chre/platform/shared/init.h"
@@ -97,7 +100,7 @@ void Simulator::ResetInstance() {
 }
 
 Simulator::Simulator() : finished_(1) {
-  absl::MutexLock lock(&guard_);
+  absl::MutexLock lock(guard_);
   // set current_time_ to now
   current_time_ = 0;
   time_since_epoch_ = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -246,9 +249,9 @@ void Simulator::ConsumePassiveScheduledData(const ScheduledData& data) {
 
 bool Simulator::UnconsumedPassiveScheduledDataExist() {
   ScheduledData d{
-    .delivery_time_ns = 0,
-    .type = kNone,
-    .sensor_index = 0,
+      .delivery_time_ns = 0,
+      .type = kNone,
+      .sensor_index = 0,
   };
 
   GetNextPassiveScheduledData(d);
@@ -286,7 +289,7 @@ void Simulator::AllEventsProcessed() {
 }
 
 void Simulator::MoveToNextTime() {
-  absl::MutexLock lock(&guard_);
+  absl::MutexLock lock(guard_);
   if (dying_) {
     return;
   }
@@ -422,6 +425,58 @@ void Simulator::MoveToNextTime() {
   // we only get here if queue_ is empty and there are no more passive data
   dying_ = true;
   finished_.DecrementCount();
+}
+
+bool Simulator::flushSensor(uint32_t sensorInfoIndex, uint32_t* flushRequestId)
+    ABSL_LOCKS_EXCLUDED(guard_) {
+  absl::MutexLock lock(guard_);
+
+  AddNanoappPlatformRequestLocked(current_time_.load(),
+                                  kRequestTypeFlushSensor);
+  current_flush_id_++;
+  *flushRequestId = current_flush_id_;
+  auto to_return = temp_sensor_container_[sensorInfoIndex].get();
+  auto curr_time = current_time_.load();
+
+  sensor_data_to_control_[sensorInfoIndex].next_expected_delivery = curr_time;
+
+  if (to_return == nullptr || to_return->header.readingCount == 0) {
+    if (sensor_callbacks_ != nullptr &&
+        sensor_callbacks_->flushCompleteCallback != nullptr) {
+      sensor_callbacks_->flushCompleteCallback(sensorInfoIndex, *flushRequestId,
+                                               CHRE_ERROR_NONE);
+    }
+
+    if (to_return != nullptr) {
+      queue_.emplace(ScheduledData{
+          .delivery_time_ns = curr_time,
+          .type = kSensor,
+          .sensor_index = sensorInfoIndex,
+      });
+    }
+  } else {
+    auto so_far_time = to_return->header.baseTimestamp;
+    int i = 0;
+    for (; i < to_return->sample_data.size(); i++) {
+      std::visit(
+          [&so_far_time](auto const& e) { so_far_time += e.timestampDelta; },
+          to_return->sample_data[i]);
+      if (so_far_time > curr_time) break;
+    }
+
+    // data is valid up to i-1, remove data from [i, size)
+    to_return->sample_data.erase(to_return->sample_data.begin() + i,
+                                 to_return->sample_data.end());
+    to_return->header.readingCount = to_return->sample_data.size();
+
+    queue_.emplace(ScheduledData{
+        .delivery_time_ns = curr_time,
+        .type = kSensor,
+        .sensor_index = sensorInfoIndex,
+    });
+    sensor_data_to_control_[sensorInfoIndex].with_flush_id = *flushRequestId;
+  }
+  return true;
 }
 
 void Simulator::SendEventDataBack(DataType type, uint64_t time_ns,
@@ -626,7 +681,7 @@ Simulator::GetReceivedHostMessages() {
 }
 
 void Simulator::AddHostMessage(SafeChreMessageToHostData* msg) {
-  absl::MutexLock lock(&guard_);
+  absl::MutexLock lock(guard_);
   uint64_t time = current_time_;
   data_source_->ReceivedMessageFromNanoapp(time, *msg);
   received_messages_.push_back(
@@ -648,7 +703,7 @@ bool Simulator::InitializeDataFeed(DataFeedBase* data) {
 
 bool Simulator::WaitForChreEventLoop(absl::Duration timeout) {
   const absl::Time deadline = absl::Now() + timeout;
-  absl::MutexLock lock(&chre_running_mutex_);
+  absl::MutexLock lock(chre_running_mutex_);
 
   while (!is_chre_running_) {
     if (absl::Now() > deadline) {
@@ -688,7 +743,7 @@ void Simulator::Run(std::string nanoapps_str) {
           std::move(nanoapp));
     }
     {
-      absl::MutexLock lock(&chre_running_mutex_);
+      absl::MutexLock lock(chre_running_mutex_);
       is_chre_running_ = true;
     }
     chre_running_cv_.Signal();
@@ -836,11 +891,10 @@ void Simulator::MaybeConnectEndpoint(uint16_t host_endpoint) {
 
 // Adds a PAL request to the simulator's verification data.
 void Simulator::AddNanoappPlatformRequest(uint64_t timestamp,
-                                          NanoappRequestType request_type) {
-  if (!nanoapps_loaded_) {
-    return;
-  }
-  nanoapp_requests_received_.push_back(std::make_pair(timestamp, request_type));
+                                          NanoappRequestType request_type)
+    ABSL_LOCKS_EXCLUDED(guard_) {
+  absl::MutexLock lock(guard_);
+  AddNanoappPlatformRequestLocked(timestamp, request_type);
 }
 
 // Returns a copy of the PAL requests received by the simulator.
@@ -851,6 +905,15 @@ Simulator::GetNanoappPlatformRequests() {
 
 void Simulator::SetNanoappLoadedForTest(bool loaded) {
   nanoapps_loaded_ = loaded;
+}
+
+void Simulator::AddNanoappPlatformRequestLocked(uint64_t timestamp,
+                                                NanoappRequestType request_type)
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(guard_) {
+  if (!nanoapps_loaded_) {
+    return;
+  }
+  nanoapp_requests_received_.emplace_back(timestamp, request_type);
 }
 
 }  // namespace lbs::contexthub::testing

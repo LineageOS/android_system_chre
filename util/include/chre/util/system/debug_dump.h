@@ -73,6 +73,7 @@ class DebugDumpWrapper {
   void clear() {
     mCurrBuff = nullptr;
     mBuffers.clear();
+    mBuffers.shrink_to_fit();
   }
 
   /**

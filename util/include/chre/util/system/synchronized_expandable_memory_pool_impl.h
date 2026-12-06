@@ -50,14 +50,14 @@ ElementType *SynchronizedExpandableMemoryPool<
 
   // TODO(b/259286151): Optimizing using pointer to a non-full block
   for (UniquePtr<Block> &memoryPool : mMemoryPoolPtrs) {
-    result = memoryPool->allocate(args...);
+    result = memoryPool->allocate(std::forward<Args>(args)...);
     if (result != nullptr) {
       break;
     }
   }
 
   if (result == nullptr && pushOneBlock()) {
-    result = mMemoryPoolPtrs.back()->allocate(args...);
+    result = mMemoryPoolPtrs.back()->allocate(std::forward<Args>(args)...);
   }
 
   if (result != nullptr) {
@@ -96,10 +96,26 @@ void SynchronizedExpandableMemoryPool<
 
 template <typename ElementType, size_t kMemoryPoolSize,
           size_t kMaxMemoryPoolCount>
+ElementType *SynchronizedExpandableMemoryPool<
+    ElementType, kMemoryPoolSize,
+    kMaxMemoryPoolCount>::find(MatchingFunction *matchingFunction, void *data) {
+  LockGuard<Mutex> lock(mMutex);
+  ElementType *result = nullptr;
+  for (UniquePtr<Block> &memoryPool : mMemoryPoolPtrs) {
+    result = memoryPool->find(matchingFunction, data);
+    if (result != nullptr) {
+      break;
+    }
+  }
+  return result;
+}
+
+template <typename ElementType, size_t kMemoryPoolSize,
+          size_t kMaxMemoryPoolCount>
 size_t SynchronizedExpandableMemoryPool<
     ElementType, kMemoryPoolSize, kMaxMemoryPoolCount>::getFreeSpaceCount() {
   LockGuard<Mutex> lock(mMutex);
-  return kMaxMemoryPoolCount * kMemoryPoolSize - mSize;
+  return StoragePolicy::getFreeSpaceCount(mSize);
 }
 
 template <typename ElementType, size_t kMemoryPoolSize,
@@ -107,7 +123,7 @@ template <typename ElementType, size_t kMemoryPoolSize,
 bool SynchronizedExpandableMemoryPool<ElementType, kMemoryPoolSize,
                                       kMaxMemoryPoolCount>::full() {
   LockGuard<Mutex> lock(mMutex);
-  return kMaxMemoryPoolCount * kMemoryPoolSize == mSize;
+  return StoragePolicy::full(mSize);
 }
 
 template <typename ElementType, size_t kMemoryPoolSize,
@@ -130,12 +146,9 @@ template <typename ElementType, size_t kMemoryPoolSize,
 bool SynchronizedExpandableMemoryPool<ElementType, kMemoryPoolSize,
                                       kMaxMemoryPoolCount>::pushOneBlock() {
   bool success = false;
-  if (mMemoryPoolPtrs.size() < kMaxMemoryPoolCount) {
-    auto newBlock = MakeUnique<Block>();
-    if (!newBlock.isNull()) {
-      success = true;
-      mMemoryPoolPtrs.push_back(std::move(newBlock));
-    }
+  auto newBlock = MakeUnique<Block>();
+  if (!newBlock.isNull()) {
+    success = StoragePolicy::pushOneBlock(mMemoryPoolPtrs, std::move(newBlock));
   }
 
   if (!success) {

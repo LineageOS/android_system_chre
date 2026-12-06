@@ -16,11 +16,6 @@
 
 #pragma once
 
-#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
-#include "pw_bluetooth_proxy/proxy_host.h"
-#include "pw_bluetooth_proxy/rfcomm/rfcomm_manager.h"
-#endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
-
 #include "chre/core/event_loop.h"
 #include "chre/util/dynamic_vector.h"
 #include "pw_span/span.h"
@@ -51,18 +46,5 @@ void initCommon(pw::span<EventLoop> eventLoops);
  * EventLoopManagerSingleton and the *Manager objects passed into it.
  */
 void deinitCommon();
-
-#ifdef CHRE_BLE_SOCKET_SUPPORT_ENABLED
-/**
- * Initializes the BleSocketManager in systems where BT socket offload is
- * supported.
- *
- * @param proxyHost BT ProxyHost used by the BleSocketManager
- * @param rfcommProxyHost BT Rfcomm ProxyHost used by the BleSocketManager
- */
-void initBleSocketManager(
-    pw::bluetooth::proxy::ProxyHost &proxyHost,
-    pw::bluetooth::proxy::rfcomm::RfcommManager &rfcommProxyHost);
-#endif  // CHRE_BLE_SOCKET_SUPPORT_ENABLED
 
 }  // namespace chre

@@ -52,10 +52,13 @@ struct FirstFragmentHeader {
 
 const int kFirstHeaderSize = sizeof(FirstFragmentHeader);
 
-// FragmentHostMessage breaks down the host messages into multiple fragments
-// according to the above defined fragment formats.
+// FragmentHostMessage breaks down the host messages into multiple of its
+// kind following the fragmentation rules described by the above defined
+// fragment formats.
+
+// The resulting messages can then be sent to chre.
 std::vector<SafeChreMessageFromHostData> FragmentHostMessage(
-    uint8_t message_id, const SafeChreMessageFromHostData &original);
+    uint8_t message_id, const SafeChreMessageFromHostData& original);
 
 // CombineHostMessageFragments takes a vector of host messages and combines them
 // in an inverse fashion to how the above FragmentHostMessage fragments them.
@@ -64,8 +67,8 @@ SafeChreMessageFromHostData CombineHostMessageFragments(
 
 // Helper function to get fragment header. Can be used to check the message_id,
 // index, and whether this is the final fragment.
-void FillFragmentHeader(const SafeChreMessageFromHostData &fragment,
-                        FragmentHeader *header);
+void FillFragmentHeader(const SafeChreMessageFromHostData& fragment,
+                        FragmentHeader* header);
 
 }  // namespace testing
 }  // namespace contexthub

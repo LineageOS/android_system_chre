@@ -34,6 +34,10 @@ inline T *memoryAlignedAlloc() {
 
 template <typename T>
 inline T *memoryAlignedAllocArray(size_t count) {
+  if (count > SIZE_MAX / sizeof(T)) {
+    return nullptr;
+  }
+
   void *ptr;
   int result = posix_memalign(&ptr, alignof(T), sizeof(T) * count);
   if (result != 0) {

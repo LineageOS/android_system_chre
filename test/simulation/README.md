@@ -20,6 +20,20 @@ You can run simulation tests through `atest`:
 atest --host chre_simulation_tests
 ```
 
+#### Multi-Threaded Simulation Testing
+
+The simulation test framework supports testing CHRE with multiple event loops
+running on separate threads. You can inherit from `MultiThreadTestBase` (or
+`MultiThreadTestBaseT<kNumEventLoops>`) instead of `TestBase` (which defaults to
+single-threaded) to test multi-threaded event loop interactions, event passing
+across threads, and concurrency behavior:
+
+```cpp
+TEST_F(MultiThreadTestBase, MultiThreadedFeatureTest) {
+  // Setup and run test with multi-threaded event loops (default 2 loops)
+}
+```
+
 #### How to write a test
 
 The simulation test framework encourages writing self contained tests as follow:

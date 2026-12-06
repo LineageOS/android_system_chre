@@ -67,9 +67,9 @@ struct SafeChreMessageFromHostData : public chreMessageFromHostData {
   // add an explicit copy and assignment constructor so that we can copy the
   // memory allocated to this->message. This allows users to use this object
   // without having to worry about memory management, no matter what.
-  SafeChreMessageFromHostData(const SafeChreMessageFromHostData &from);
-  SafeChreMessageFromHostData &operator=(
-      const SafeChreMessageFromHostData &from);
+  SafeChreMessageFromHostData(const SafeChreMessageFromHostData& from);
+  SafeChreMessageFromHostData& operator=(
+      const SafeChreMessageFromHostData& from);
 };
 
 struct SafeChreBleAdvertisementEvent : public chreBleAdvertisementEvent {
@@ -82,8 +82,8 @@ struct SafeChreBleAdvertisementEvent : public chreBleAdvertisementEvent {
     }
   }
 
-  chreBleAdvertisementEvent *GetUnsafe() {
-    return static_cast<chreBleAdvertisementEvent *>(this);
+  chreBleAdvertisementEvent* GetUnsafe() {
+    return static_cast<chreBleAdvertisementEvent*>(this);
   }
 };
 
@@ -91,7 +91,7 @@ struct SafeChreBleScanFilter : public chreBleScanFilterV1_9 {
   using chreBleScanFilterV1_9::chreBleScanFilterV1_9;
 
  public:
-  explicit SafeChreBleScanFilter(const chreBleScanFilterV1_9 *);
+  explicit SafeChreBleScanFilter(const chreBleScanFilterV1_9*);
   ~SafeChreBleScanFilter() {
     if (genericFilters != nullptr) {
       delete[] genericFilters;
@@ -106,8 +106,8 @@ struct SafeChreGnssLocationEvent : public chreGnssLocationEvent {
   using chreGnssLocationEvent::chreGnssLocationEvent;
 
  public:
-  chreGnssLocationEvent *GetUnsafe() {
-    return static_cast<chreGnssLocationEvent *>(this);
+  chreGnssLocationEvent* GetUnsafe() {
+    return static_cast<chreGnssLocationEvent*>(this);
   }
 };
 
@@ -119,8 +119,8 @@ struct SafeChreGnssDataEvent : public chreGnssDataEvent {
     if (measurements != nullptr) delete[] measurements;
   }
 
-  chreGnssDataEvent *GetUnsafe() {
-    return static_cast<chreGnssDataEvent *>(this);
+  chreGnssDataEvent* GetUnsafe() {
+    return static_cast<chreGnssDataEvent*>(this);
   }
 };
 
@@ -132,8 +132,8 @@ struct SafeChreWwanCellInfoResult : public chreWwanCellInfoResult {
     if (cells != nullptr) delete[] cells;
   }
 
-  chreWwanCellInfoResult *GetUnsafe() {
-    return static_cast<chreWwanCellInfoResult *>(this);
+  chreWwanCellInfoResult* GetUnsafe() {
+    return static_cast<chreWwanCellInfoResult*>(this);
   }
 };
 
@@ -141,14 +141,14 @@ struct SafeChreWifiScanParams : public chreWifiScanParams {
   using chreWifiScanParams::chreWifiScanParams;
 
  public:
-  explicit SafeChreWifiScanParams(const chreWifiScanParams *);
+  explicit SafeChreWifiScanParams(const chreWifiScanParams*);
   ~SafeChreWifiScanParams() {
     if (frequencyList != nullptr) delete[] frequencyList;
     if (ssidList != nullptr) delete[] ssidList;
   }
 
-  chreWifiScanParams *GetUnsafe() {
-    return static_cast<chreWifiScanParams *>(this);
+  chreWifiScanParams* GetUnsafe() {
+    return static_cast<chreWifiScanParams*>(this);
   }
 };
 
@@ -156,13 +156,13 @@ struct SafeChreWifiRangingParams : public chreWifiRangingParams {
   using chreWifiRangingParams::chreWifiRangingParams;
 
  public:
-  explicit SafeChreWifiRangingParams(const chreWifiRangingParams *);
+  explicit SafeChreWifiRangingParams(const chreWifiRangingParams*);
   ~SafeChreWifiRangingParams() {
     if (targetList != nullptr) delete[] targetList;
   }
 
-  chreWifiRangingParams *GetUnsafe() {
-    return static_cast<chreWifiRangingParams *>(this);
+  chreWifiRangingParams* GetUnsafe() {
+    return static_cast<chreWifiRangingParams*>(this);
   }
 };
 
@@ -175,8 +175,8 @@ struct SafeChreWifiScanEvent : public chreWifiScanEvent {
     if (scannedFreqList != nullptr) delete[] scannedFreqList;
   }
 
-  chreWifiScanEvent *GetUnsafe() {
-    return static_cast<chreWifiScanEvent *>(this);
+  chreWifiScanEvent* GetUnsafe() {
+    return static_cast<chreWifiScanEvent*>(this);
   }
 };
 
@@ -189,8 +189,8 @@ struct SafeChreWifiRangingEvent : public chreWifiRangingEvent {
     if (results != nullptr) delete[] results;
   }
 
-  chreWifiRangingEvent *GetUnsafe() {
-    return static_cast<chreWifiRangingEvent *>(this);
+  chreWifiRangingEvent* GetUnsafe() {
+    return static_cast<chreWifiRangingEvent*>(this);
   }
 };
 
@@ -213,7 +213,7 @@ struct SafeChreGetSensorsResponse {
   ~SafeChreGetSensorsResponse();
 
   int size;
-  chreSensorInfo *sensors;
+  chreSensorInfo* sensors;
 };
 
 struct SafeChreSensorData {
@@ -228,35 +228,35 @@ struct SafeChreSensorData {
 
 struct SafeChreSensorDataRaw {
  public:
-  explicit SafeChreSensorDataRaw(const SafeChreSensorData *data);
+  explicit SafeChreSensorDataRaw(const SafeChreSensorData* data);
   ~SafeChreSensorDataRaw();
   chreSensorDataHeader header;
   SensorDataType sensor_data_type;
-  void *raw_data;
+  void* raw_data;
 };
 
 struct SafeChreBiasEvent {
  public:
   explicit SafeChreBiasEvent(SensorDataType data_type, uint8_t sensor_accuracy);
-  SafeChreBiasEvent(const SafeChreBiasEvent &event);
+  SafeChreBiasEvent(const SafeChreBiasEvent& event);
   ~SafeChreBiasEvent();
 
   SensorDataType sensor_data_type;
   ChreSensorSampleData bias_data;
 
   void CreateRawData();
-  void *GetRawData();
+  void* GetRawData();
   void SetTime(uint64_t t);
 
  private:
   chreSensorDataHeader header;
-  void *raw_data;
+  void* raw_data;
 };
 
 struct SafeChreSensorSamplingStatus : public chreSensorSamplingStatus {
   using chreSensorSamplingStatus::chreSensorSamplingStatus;
-  chreSensorSamplingStatus *GetUnsafe() {
-    return static_cast<chreSensorSamplingStatus *>(this);
+  chreSensorSamplingStatus* GetUnsafe() {
+    return static_cast<chreSensorSamplingStatus*>(this);
   }
 };
 

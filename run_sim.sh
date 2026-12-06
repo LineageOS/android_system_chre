@@ -26,7 +26,7 @@ fi
 # Export the variant Makefile.
 export CHRE_VARIANT_MK_INCLUDES=variant/simulator/variant.mk
 
-make clean && make google_x86_linux_debug -j$JOB_COUNT
+OPT_LEVEL=g make google_x86_linux_debug -j$JOB_COUNT
 
 if [ "$BUILD_ONLY" = "false" ]; then
 ./out/google_x86_linux_debug/libchre ${@:1}

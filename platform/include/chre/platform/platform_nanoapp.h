@@ -34,7 +34,6 @@ namespace chre {
  */
 class PlatformNanoapp : public PlatformNanoappBase, public NonCopyable {
  public:
-#if CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
   /**
    * Opens the nanoapp and prepares it for execution. This must be called
    * before start(). For dynamically loaded nanoapps, this involves loading the
@@ -48,7 +47,6 @@ class PlatformNanoapp : public PlatformNanoappBase, public NonCopyable {
    * @return true if the nanoapp has been opened.
    */
   bool isOpen() const;
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 
   /**
    * Calls the start function of the nanoapp. For dynamically loaded nanoapps,

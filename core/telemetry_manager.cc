@@ -64,7 +64,14 @@ void sendMetricToHost(uint32_t atomId, const pb_field_t fields[],
       } else {
         HostCommsManager &manager =
             EventLoopManagerSingleton::get()->getHostCommsManager();
-        if (!manager.sendMetricLog(atomId, bytes, size)) {
+        WakeupStatsManager &wakeupManager =
+            EventLoopManagerSingleton::get()->getWakeupStatsManager();
+        bool wokeHost = wakeupManager.willWakeupHost();
+        if (manager.sendMetricLog(atomId, bytes, size)) {
+          if (wokeHost) {
+            wakeupManager.blameWakeup(FrameworkWakeupReason::METRIC_LOG);
+          }
+        } else {
           LOGE("Failed to send metric message");
         }
       }
@@ -86,7 +93,8 @@ void sendPalOpenFailedMetric(_android_chre_metrics_ChrePalType pal) {
                    &result);
 }
 
-void sendEventLoopStats(uint32_t maxQueueSize, uint32_t numDroppedEvents) {
+void sendEventLoopStats(uint32_t maxQueueSize, uint32_t numDroppedEvents,
+                        uint16_t maxDelayMs) {
   _android_chre_metrics_ChreEventQueueSnapshotReported result =
       CHREATOMS_GET(ChreEventQueueSnapshotReported_init_default);
   result.has_snapshot_chre_get_time_ms = true;
@@ -97,6 +105,10 @@ void sendEventLoopStats(uint32_t maxQueueSize, uint32_t numDroppedEvents) {
   result.max_event_queue_size = maxQueueSize;
   result.has_num_dropped_events = true;
   result.num_dropped_events = numDroppedEvents;
+
+  result.has_max_queue_delay_us = true;
+  result.max_queue_delay_us =
+      static_cast<uint64_t>(maxDelayMs) * kOneMillisecondInMicroseconds;
 
   sendMetricToHost(kEventQueueSnapshotReportedId,
                    CHREATOMS_GET(ChreEventQueueSnapshotReported_fields),
@@ -152,7 +164,8 @@ void TelemetryManager::onPalOpenFailure(PalType type) {
 void TelemetryManager::collectSystemMetrics() {
   EventLoop &eventLoop = EventLoopManagerSingleton::get()->getEventLoop();
   sendEventLoopStats(eventLoop.getMaxEventQueueSize(),
-                     eventLoop.getNumEventsDropped());
+                     eventLoop.getNumEventsDropped(),
+                     eventLoop.getMaxQueueDelayMs());
 
   scheduleMetricTimer();
 }

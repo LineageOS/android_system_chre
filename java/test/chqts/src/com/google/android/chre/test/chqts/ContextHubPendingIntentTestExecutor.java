@@ -42,8 +42,6 @@ import android.util.Log;
 import com.google.android.utils.chre.ContextHubBroadcastReceiver;
 import com.google.android.utils.chre.ContextHubServiceTestHelper;
 
-import org.junit.Assert;
-
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.concurrent.TimeUnit;
@@ -66,16 +64,37 @@ public class ContextHubPendingIntentTestExecutor {
     private final ContextHubInfo mContextHubInfo;
     private final ContextHubManager mContextHubManager;
     private final ContextHubServiceTestHelper mTestHelper;
+    private final boolean mIsStatic;
 
     private ContextHubClient mContextHubClient = null;
 
     public ContextHubPendingIntentTestExecutor(ContextHubManager contextHubManager,
             ContextHubInfo contextHubInfo, NanoAppBinary nanoAppBinary) {
+        this(contextHubManager,
+                contextHubInfo,
+                nanoAppBinary /* nanoAppBinary */,
+                nanoAppBinary.getNanoAppId() /* nanoAppId */,
+                false /* isStatic */);
+    }
+
+    public ContextHubPendingIntentTestExecutor(ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo, long nanoAppId) {
+        this(contextHubManager,
+                contextHubInfo,
+                null /* nanoAppBinary */,
+                nanoAppId /* nanoAppId */,
+                true /* isStatic */);
+    }
+
+    private ContextHubPendingIntentTestExecutor(ContextHubManager contextHubManager,
+            ContextHubInfo contextHubInfo, NanoAppBinary nanoAppBinary,
+                    long nanoAppId, boolean isStatic) {
         mNanoAppBinary = nanoAppBinary;
+        mNanoAppId = nanoAppId;
+        mIsStatic = isStatic;
         mContextHubInfo = contextHubInfo;
         mContextHubManager = contextHubManager;
         mTestHelper = new ContextHubServiceTestHelper(contextHubInfo, contextHubManager);
-        mNanoAppId = mNanoAppBinary.getNanoAppId();
         IntentFilter filter = new IntentFilter(ACTION);
         mContext.registerReceiver(mReceiver, filter, Context.RECEIVER_EXPORTED/*UNAUDITED*/);
         Intent intent = new Intent(ACTION).setPackage(mContext.getPackageName());
@@ -85,6 +104,9 @@ public class ContextHubPendingIntentTestExecutor {
 
     public void init() throws InterruptedException, TimeoutException {
         mTestHelper.init();
+        if (mIsStatic) {
+            mTestHelper.assertNanoAppsLoaded(java.util.Collections.singletonList(mNanoAppId));
+        }
     }
 
     /**
@@ -95,11 +117,13 @@ public class ContextHubPendingIntentTestExecutor {
      * same.
      * - Unloads the nanoapp and closes the ContextHubClient.
      * - Creates a ContextHubClient associated with a different nanoapp, and checks that Intent
-     * events are not received for the who_am_i nanoapp.
+     *   events are not received for the who_am_i nanoapp.
      */
     public void basicPendingIntentTest(long sampleNanoAppId) {
         createClient(mNanoAppId);
-        checkLoadNanoApp();
+        if (!mIsStatic) {
+            checkLoadNanoApp();
+        }
 
         for (int i = 0; i < 10; i++) {
             short hostEndpointId = getIdFromNanoApp();
@@ -111,22 +135,28 @@ public class ContextHubPendingIntentTestExecutor {
             assertThat(getIdFromNanoApp()).isEqualTo(hostEndpointId);
             // ContextHubClient.getId() was introduced in Android T. Check version before calling.
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Assert.assertEquals(mContextHubClient.getId(), hostEndpointId);
+                assertThat(mContextHubClient.getId()).isEqualTo(hostEndpointId);
             }
         }
 
-        checkUnloadNanoApp();
+        if (!mIsStatic) {
+            checkUnloadNanoApp();
+        }
         mContextHubClient.close();
 
         mContextHubClient = mTestHelper.createClient(mPendingIntent, sampleNanoAppId);
-        mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        if (!mIsStatic) {
+            mTestHelper.loadNanoAppAssertSuccess(mNanoAppBinary);
+        }
 
         NanoAppMessage message = NanoAppMessage.createMessageToNanoApp(mNanoAppId, MESSAGE_TYPE,
                 new byte[0]);
         int result = mContextHubClient.sendMessageToNanoApp(message);
         assertThat(result).isEqualTo(ContextHubTransaction.RESULT_SUCCESS);
 
-        mTestHelper.unloadNanoAppAssertSuccess(mNanoAppBinary.getNanoAppId());
+        if (!mIsStatic) {
+            mTestHelper.unloadNanoAppAssertSuccess(mNanoAppId);
+        }
         ContextHubBroadcastReceiver.assertNoIntentEventReceived(
                 TIMEOUT_SECONDS_MESSAGE + TIMEOUT_INTENT_EVENT_SECONDS, TimeUnit.SECONDS);
     }
@@ -171,7 +201,9 @@ public class ContextHubPendingIntentTestExecutor {
 
     public ContextHubClient createClient(long nanoAppId) {
         mContextHubClient = mTestHelper.createClient(mPendingIntent, nanoAppId);
-        Assert.assertNotNull("Failed to register PendingIntent client", mContextHubClient);
+        assertWithMessage("Failed to register PendingIntent client")
+                .that(mContextHubClient)
+                .isNotNull();
         return mContextHubClient;
     }
 

@@ -82,8 +82,10 @@ void logNrCellInfo(const chreWwanCellInfoNr &nr) {
  * Logs a CHRE WWAN cell info result.
  *
  * @param cell the cell info to log.
+ * @param extCell the extended cell info to log.
  */
-void logChreWwanInfo(const chreWwanCellInfo *cell) {
+void logChreWwanInfo(const chreWwanCellInfo *cell,
+                     const chreWwanExtCellInfo *extCell) {
   LOGI("Found cell at time %" PRIu64, cell->timeStamp);
   LOGI("  timestamp type %" PRIu8, cell->timeStampType);
   LOGI("  registered %" PRIu8, cell->registered);
@@ -125,6 +127,10 @@ void logChreWwanInfo(const chreWwanCellInfo *cell) {
       break;
     case CHRE_WWAN_CELL_INFO_TYPE_NR:
       logNrCellInfo(cell->CellInfo.nr);
+      if (extCell != nullptr) {
+        LOGI("    timingAdvanceMicros %" PRIu16,
+             extCell->extCellInfo.nr.timingAdvanceMicros);
+      }
       break;
     default:
       LOGE("  invalid cell info type %" PRIu8, cell->cellInfoType);
@@ -145,7 +151,9 @@ void handleCellInfoResult(const chreWwanCellInfoResult *result) {
          result->cellInfoCount, result->version);
 
     for (uint8_t i = 0; i < result->cellInfoCount; i++) {
-      logChreWwanInfo(&result->cells[i]);
+      const chreWwanExtCellInfo *extCellInfo =
+          (result->extCellInfo != nullptr) ? &result->extCellInfo[i] : nullptr;
+      logChreWwanInfo(&result->cells[i], extCellInfo);
     }
   }
 }
@@ -158,11 +166,19 @@ bool nanoappStart() {
   const char *wwanCapabilitiesStr;
   uint32_t wwanCapabilities = chreWwanGetCapabilities();
   switch (wwanCapabilities) {
+    case (CHRE_WWAN_GET_CELL_NEIGHBOR_INFO | CHRE_WWAN_GET_CELL_INFO |
+          CHRE_WWAN_GET_NR_TIMING_ADVANCE):
+      wwanCapabilitiesStr =
+          "GET_CELL_INFO & CHRE_WWAN_GET_CELL_NEIGHBOR_INFO & "
+          "CHRE_WWAN_GET_NR_TIMING_ADVANCE";
+      break;
     case (CHRE_WWAN_GET_CELL_NEIGHBOR_INFO | CHRE_WWAN_GET_CELL_INFO):
       wwanCapabilitiesStr = "GET_CELL_INFO & CHRE_WWAN_GET_CELL_NEIGHBOR_INFO";
       break;
-    case CHRE_WWAN_GET_CELL_NEIGHBOR_INFO:
-      wwanCapabilitiesStr = "CHRE_WWAN_GET_CELL_NEIGHBOR_INFO";
+    case (CHRE_WWAN_GET_CELL_INFO | CHRE_WWAN_GET_NR_TIMING_ADVANCE):
+      wwanCapabilitiesStr =
+          "GET_CELL_INFO (NO CELL_NEIGHBOR GUARANTEE) & "
+          "CHRE_WWAN_GET_NR_TIMING_ADVANCE";
       break;
     case CHRE_WWAN_GET_CELL_INFO:
       wwanCapabilitiesStr = "GET_CELL_INFO (NO CELL_NEIGHBOR GUARANTEE)";

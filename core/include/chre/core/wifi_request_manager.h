@@ -339,11 +339,12 @@ class WifiRequestManager : public NonCopyable {
 
   struct PendingScanRequest : public PendingRequestBase {
     struct chreWifiScanParams scanParams;
+    Buffer<uint32_t> frequencyList;
+    Buffer<struct chreWifiSsidListItem> ssidList;
 
-    PendingScanRequest(uint16_t nanoappInstanceId_, const void *cookie_,
-                       const struct chreWifiScanParams *scanParams_)
-        : PendingRequestBase(nanoappInstanceId_, cookie_),
-          scanParams(*scanParams_) {}
+    PendingScanRequest() = default;
+    PendingScanRequest(uint16_t nanoappInstanceId_, const void *cookie_)
+        : PendingRequestBase(nanoappInstanceId_, cookie_) {}
   };
 
   enum class WifiScanLogType : uint8_t {
@@ -358,7 +359,7 @@ class WifiRequestManager : public NonCopyable {
   struct DebugLogEntry {
     static DebugLogEntry forScanRequest(uint16_t nanoappInstanceId,
                                         const chreWifiScanParams &scanParams,
-                                        bool syncResult);
+                                        bool syncResult, uint32_t timerHandle);
     static DebugLogEntry forScanResponse(uint16_t nanoappInstanceId,
                                          bool pending, uint8_t errorCode);
     static DebugLogEntry forScanEvent(const chreWifiScanEvent &scanEvent);
@@ -377,6 +378,7 @@ class WifiRequestManager : public NonCopyable {
         uint8_t radioChainPref : 2;
         uint8_t channelSet : 1;
         bool syncResult;
+        uint32_t timerHandle;
       } scanRequest;
 
       struct {
@@ -808,6 +810,16 @@ class WifiRequestManager : public NonCopyable {
                                             void *eventData);
 
   /**
+   * Deep copy a scan request parameters to a pending scan request.
+   *
+   * @param request The pending scan request being enqueued.
+   * @param params Wi-Fi scan parameters.
+   * @return true if the copy was successful, false otherwise.
+   */
+  bool copyScanParamsToRequest(PendingScanRequest &request,
+                               const struct chreWifiScanParams *params);
+
+  /**
    * Copy a NAN subscription configuration to a pending NAN subscription
    * request before dispatch.
    *
@@ -954,6 +966,17 @@ class WifiRequestManager : public NonCopyable {
    * called after scan response and all pending data have been delivered.
    */
   void cancelScanRequestTimer();
+
+  /**
+   * Clears the system timer tracking timeout of the configure scan monitor
+   * request.
+   */
+  void cancelConfigureScanMonitorTimer();
+
+  /**
+   * Clears the system timer tracking timeout of the ranging request.
+   */
+  void cancelRangingRequestTimer();
 
   void resetScanEventResultCountAccumulator() {
     mScanEventResultCountAccumulator = 0;

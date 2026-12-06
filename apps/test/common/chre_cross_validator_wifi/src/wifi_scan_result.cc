@@ -17,7 +17,12 @@
 #include "wifi_scan_result.h"
 
 #include "chre/util/macros.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreCrossValidatorWifi]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre_api/chre.h"
 
 #include <stdio.h>
@@ -33,7 +38,7 @@ WifiScanResult::WifiScanResult(pb_istream_t *apWifiScanResultStream) {
   if (!pb_decode(apWifiScanResultStream,
                  chre_cross_validation_wifi_WifiScanResult_fields,
                  &wifiScanResultProto)) {
-    LOGE("AP wifi scan result proto message decode failed");
+    TLOGE("AP wifi scan result proto message decode failed");
   }
   mTotalNumResults = static_cast<uint8_t>(wifiScanResultProto.totalNumResults);
   mResultIndex = static_cast<uint8_t>(wifiScanResultProto.resultIndex);
@@ -61,9 +66,9 @@ bool WifiScanResult::areEqual(const WifiScanResult &result1,
   if (chreWifiGetCapabilities() & CHRE_WIFI_CAPABILITIES_VENUE_INFO &&
       (result1.getVenueGroup() != result2.getVenueGroup() ||
        result1.getVenueType()  != result2.getVenueType())) {
-    LOGE("Venue info mismatch: %d, %d vs %d, %d", result1.getVenueGroup(),
-         result1.getVenueType(), result2.getVenueGroup(),
-         result2.getVenueType());
+    TLOGE("Venue info mismatch: %d, %d vs %d, %d", result1.getVenueGroup(),
+          result1.getVenueType(), result2.getVenueGroup(),
+          result2.getVenueType());
     return false;
   }
 

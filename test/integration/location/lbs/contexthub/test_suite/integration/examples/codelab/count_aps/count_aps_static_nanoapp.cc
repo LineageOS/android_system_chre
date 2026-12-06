@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-#include "examples/codelab/count_aps/count_aps_static_nanoapp.h"
+#include "location/lbs/contexthub/test_suite/integration/examples/codelab/count_aps/count_aps_static_nanoapp.h"
+
+#include <cstddef>
 
 #include "chre/core/nanoapp.h"
 #include "chre/core/static_nanoapps.h"

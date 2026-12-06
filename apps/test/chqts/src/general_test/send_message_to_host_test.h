@@ -50,6 +50,7 @@ namespace general_test {
 class SendMessageToHostTest : public Test {
  public:
   SendMessageToHostTest();
+  ~SendMessageToHostTest() override;
 
  protected:
   void handleEvent(uint32_t senderInstanceId, uint16_t eventType,

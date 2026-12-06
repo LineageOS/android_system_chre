@@ -41,6 +41,11 @@ class ChrePalPwAllocator : public pw::Allocator {
     api->memoryFree(ptr);
   }
 
+  bool DoResize([[maybe_unused]] void* ptr,
+                [[maybe_unused]] size_t new_size) override {
+    return false;
+  }
+
   const struct chrePalSystemApi *api;
 };
 

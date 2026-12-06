@@ -1,0 +1,11 @@
+android_app {
+    name: "MotionContextTestApp",
+    srcs: ["src/**/*.java"],
+    resource_dirs: ["res"],
+    platform_apis: true,
+    certificate: "platform",
+    privileged: true,
+    static_libs: [
+        "android.hardware.motioncontext-V1-java",
+    ],
+}

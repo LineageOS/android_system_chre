@@ -43,6 +43,11 @@ public class ContextHubWwanSettingsTestExecutor {
         mSettingsUtil = new SettingsUtil(mContext);
     }
 
+    public ContextHubWwanSettingsTestExecutor() {
+        mExecutor = new ContextHubSettingsTestExecutor();
+        mSettingsUtil = new SettingsUtil(mContext);
+    }
+
     /**
      * Should be called in a @Before method.
      */

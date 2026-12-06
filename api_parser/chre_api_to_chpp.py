@@ -30,7 +30,7 @@ def run(args):
         js = json.load(f)
 
     commit_hash = subprocess.getoutput(
-        "git describe --always --long --dirty --exclude '*'")
+        "git describe --always --long --dirty --exclude '*' 2>/dev/null || echo unknown")
     for file in js:
         if args.file_filter:
             matched = False

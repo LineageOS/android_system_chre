@@ -25,6 +25,7 @@
 #include <cstdint>
 
 #include "chre/util/dynamic_vector.h"
+#include "chre/util/fixed_string_builder.h"
 #include "chre/util/singleton.h"
 #include "chre_api/chre.h"
 #include "chre_api/chre/wifi.h"
@@ -112,11 +113,18 @@ class Manager {
   /**
    * Sends the test result to host.
    *
-   * @param success true if the result was success.
-   * @param errMessage The error message that should be sent to host with
-   * failure.
+   * @param errorMessage Error message string if the test failed, or nullptr if
+   * the test succeeded.
    */
-  void sendTestResult(bool success, const char *errorMessage = nullptr) const;
+  void sendTestResult(const char *errorMessage = nullptr) const;
+
+  /**
+   * Sends the test result to host.
+   *
+   * @param errorMessage Error message string builder. If empty, the test is
+   * considered successful.
+   */
+  void sendTestResult(const FixedStringBuilder<256> &errorMessage) const;
 
   /**
    * @param capabilitiesFromChre The number with flags that represent the
@@ -206,9 +214,8 @@ class Manager {
    */
   void handleWifiAsyncResult(const chreAsyncResult *result);
 
-  // Buffer to store the detailed reason for the last verification failure.
-  static constexpr size_t kMaxErrorMsgLen = 256;
-  char mLastErrorMsg[kMaxErrorMsgLen] = {};
+  //! Buffer to store the detailed reason for the last verification failure.
+  FixedStringBuilder<256> mLastErrorMsg;
 
   /**
    * Helper to store an error message in mLastErrorMsg.

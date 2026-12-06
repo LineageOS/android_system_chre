@@ -146,6 +146,48 @@
     ]
   },
   {
+    "platform": "exynos",
+    "common_env_variables": [
+      {
+        "name": "ANDROID_BUILD_TOP",
+        "type": "path",
+        "description": "The path to the root of the Android source tree."
+      },
+      {
+        "name": "CORTEXM_TOOLS_PREFIX",
+        "type": "path",
+        "descript:ion": "The path to the toolchain"
+      },
+      {
+        "name": "CHRE_TARGET_ELF_READER",
+        "type": "file",
+        "description": "The path to the elf reader provided by the toolchain",
+        "default": "$CORTEXM_TOOLS_PREFIX/arm-none-eabi/bin/readelf"
+      },
+      {
+        "name": "EXPORTED_MACRO_FILES",
+        "type": "list[file]",
+        "description": "The list of files containing the exported symbols defined by CHRE's macros, separate them by space",
+        "default": "$ANDROID_BUILD_TOP/system/chre/platform/shared/nanoapp_loader.cc"
+      }
+    ],
+    "targets": [
+      {
+        "name": "nanoapp",
+        "build_target": "aosp_cm55_exynos_debug",
+        "install_location": "/vendor/etc/chre",
+        "env_variables": [
+          {
+            "name": "NANOPB_PREFIX",
+            "type": "path",
+            "description": "The path to the nanopb installation. Defaults to the one in the Android tree.",
+            "default": "$ANDROID_BUILD_TOP/external/nanopb-c"
+          }
+        ]
+      }
+    ]
+  },
+  {
     "platform": "tinysys",
     "signer": "$CHRE_DEV_SCRIPT_PATH/sign_tinysys.sh",
     "common_env_variables": [

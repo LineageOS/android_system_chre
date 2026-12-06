@@ -21,8 +21,14 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "chre/util/fixed_string_builder.h"
 #include "chre/util/nanoapp/callbacks.h"
-#include "chre/util/nanoapp/log.h"
+
+#ifndef LOG_TAG
+#define LOG_TAG "[ChreReliableMessageTest]"
+#endif
+
+#include "chre/util/nanoapp/tagged_log.h"
 #include "chre/util/nested_data_ptr.h"
 #include "chre/util/optional.h"
 #include "chre/util/time.h"
@@ -47,8 +53,11 @@ bool Manager::start() {
 
 void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
                           const void *eventData) {
+  FixedStringBuilder<64> errorMessage;
   if (senderInstanceId != CHRE_INSTANCE_ID) {
-    completeTest(false, "Received an event not from CHRE");
+    errorMessage << "Received an event not from CHRE: " << senderInstanceId;
+    completeTest(false, errorMessage);
+    return;
   }
   switch (eventType) {
     case CHRE_EVENT_MESSAGE_FROM_HOST: {
@@ -69,17 +78,21 @@ void Manager::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
       completeTest(true);
       break;
     }
+    default: {
+      errorMessage << "Unexpected event type " << eventType;
+      completeTest(false, errorMessage);
+      break;
+    }
   }
 
-  if (mNumExpectedAsyncResults == 0 &&
-      mNumExpectedHostEchoMessages == 0 &&
+  if (mNumExpectedAsyncResults == 0 && mNumExpectedHostEchoMessages == 0 &&
       mNumExpectedFreeMessageCallbacks == 0) {
     // Wait for 2s (twice reliable message timeout) to detect duplicates
     constexpr Seconds kTimeoutForTestComplete(2);
     mTimerHandle = chreTimerSet(kTimeoutForTestComplete.toRawNanoseconds(),
                                 /* cookie= */ nullptr, /* oneShot= */ true);
     if (mTimerHandle == CHRE_TIMER_INVALID) {
-      LOGE("Failed to set the timer for test complete");
+      TLOGE("Failed to set the timer for test complete");
       completeTest(false, "Failed to set the timer for test complete");
     }
   }
@@ -93,7 +106,10 @@ void Manager::handleMessageFreeCallback(void *message, size_t messageSize) {
   }
 
   if (messageSize != mExpectedHostEchoMessageSize) {
-    return completeTest(false, "Unexpected message size in free callback");
+    FixedStringBuilder<64> errorMessage;
+    errorMessage << "Unexpected message size in free callback: " << messageSize
+                 << " expected " << mExpectedHostEchoMessageSize;
+    return completeTest(false, errorMessage);
   }
 
   mNumExpectedFreeMessageCallbacks--;
@@ -105,11 +121,11 @@ void Manager::completeTest(bool success, const char *message) {
   }
 
   if (success) {
-    LOGI("Test completed successfully");
+    TLOGI("Test completed successfully");
   } else if (message != nullptr) {
-    LOGE("Test completed in error with message \"%s\"", message);
+    TLOGE("Test completed in error with message \"%s\"", message);
   } else {
-    LOGE("Test completed in error");
+    TLOGE("Test completed in error");
   }
 
   mTestRunning = false;
@@ -121,6 +137,11 @@ void Manager::completeTest(bool success, const char *message) {
   sendTestResultWithMsgToHost(
       mHostEndpointId, chre_reliable_message_test_MessageType_TEST_RESULT,
       success, message, /* abortOnFailure= */ false);
+}
+
+void Manager::completeTest(bool success,
+                           const FixedStringBuilder<64> &errorMessage) {
+  completeTest(success, errorMessage.empty() ? nullptr : errorMessage.c_str());
 }
 
 bool Manager::sendMessages(
@@ -138,8 +159,8 @@ bool Manager::sendMessages(
     }
   }
 
-  LOGI("Sending %" PRIu32 " messages of size %" PRIu32, command->numMessages,
-       command->messageSize);
+  TLOGI("Sending %" PRIu32 " messages of size %" PRIu32, command->numMessages,
+        command->messageSize);
 
   bool success = true;
 
@@ -166,17 +187,21 @@ bool Manager::sendMessages(
 
 void Manager::handleHostEchoMessage(const uint8_t *message,
                                     uint32_t messageSize) {
+  FixedStringBuilder<64> errorMessage;
   if (mNumExpectedHostEchoMessages == 0) {
     return completeTest(false, "Unexpected message received");
   }
 
   if (messageSize != mExpectedHostEchoMessageSize) {
-    return completeTest(false, "Unexpected message size");
+    errorMessage << "Unexpected message size: " << messageSize << " expected "
+                 << mExpectedHostEchoMessageSize;
+    return completeTest(false, errorMessage);
   }
 
   for (uint32_t i = 0; i < mExpectedHostEchoMessageSize; i++) {
     if (message[i] != mMessage[i]) {
-      return completeTest(false, "Unexpected message content");
+      errorMessage << "Unexpected message content at index " << i;
+      return completeTest(false, errorMessage);
     }
   }
 
@@ -184,16 +209,23 @@ void Manager::handleHostEchoMessage(const uint8_t *message,
 }
 
 void Manager::handleAsyncMessageStatus(const chreAsyncResult *result) {
+  FixedStringBuilder<64> errorMessage;
   if (mNumExpectedAsyncResults == 0) {
     return completeTest(false, "Unexpected message status received");
   }
 
   if (result->cookie != NestedDataPtr(mNextExpectedCookie)) {
-    return completeTest(false, "Unexpected cookie value");
+    uint32_t cookie =
+        NestedDataPtr<uint32_t>(const_cast<void *>(result->cookie));
+    errorMessage << "Unexpected cookie value " << cookie << " expected "
+                 << mNextExpectedCookie;
+    return completeTest(false, errorMessage);
   }
 
   if (!result->success) {
-    return completeTest(false, "Transaction did not succeed");
+    errorMessage << "Transaction did not succeed with error "
+                 << result->errorCode;
+    return completeTest(false, errorMessage);
   }
 
   mNextExpectedCookie++;
@@ -201,6 +233,7 @@ void Manager::handleAsyncMessageStatus(const chreAsyncResult *result) {
 }
 
 bool Manager::handleMessageFromHost(const chreMessageFromHostData *hostData) {
+  FixedStringBuilder<64> errorMessage;
   mHostEndpointId = hostData->hostEndpoint;
 
   switch (hostData->messageType) {
@@ -217,7 +250,9 @@ bool Manager::handleMessageFromHost(const chreMessageFromHostData *hostData) {
       if (!pb_decode(&istream,
                      chre_reliable_message_test_SendMessagesCommand_fields,
                      &command)) {
-        completeTest(false, "Failed to decode the proto");
+        errorMessage << "Failed to decode the proto: "
+                     << PB_GET_ERROR(&istream);
+        completeTest(false, errorMessage);
         return false;
       }
 
@@ -241,6 +276,7 @@ bool Manager::handleMessageFromHost(const chreMessageFromHostData *hostData) {
         message = chreHeapAlloc(kSize);
         if (message == nullptr) {
           LOG_OOM();
+          completeTest(false, "Failed to allocate memory for echo message");
           return false;
         }
       }
@@ -249,11 +285,15 @@ bool Manager::handleMessageFromHost(const chreMessageFromHostData *hostData) {
               message, kSize, hostData->messageType, hostData->hostEndpoint,
               /* messagePermissions= */ 0, heapFreeMessageCallback,
               /* cookie= */ nullptr)) {
-        LOGE("Failed to send the message");
-        completeTest(false, "Failed to send messages");
+        completeTest(false, "Failed to send echo message");
         return false;
       }
       break;
+    }
+    default: {
+      errorMessage << "Invalid message type " << hostData->messageType;
+      completeTest(false, errorMessage);
+      return false;
     }
   }
   return true;

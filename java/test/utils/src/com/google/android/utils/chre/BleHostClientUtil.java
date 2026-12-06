@@ -16,6 +16,7 @@
 package com.google.android.utils.chre;
 
 import static com.google.common.truth.Truth.assertThat;
+import static com.google.common.truth.Truth.assertWithMessage;
 
 import android.bluetooth.BluetoothAdapter;
 import android.bluetooth.BluetoothManager;
@@ -29,8 +30,6 @@ import android.content.Context;
 
 import com.google.common.collect.ImmutableList;
 import com.google.protobuf.ByteString;
-
-import org.junit.Assert;
 
 import java.util.HexFormat;
 import java.util.List;
@@ -59,7 +58,7 @@ public class BleHostClientUtil {
 
         @Override
         public void onScanFailed(int errorCode) {
-            Assert.fail("Failed to start a BLE scan on the host");
+            assertWithMessage("Failed to start a BLE scan on the host").fail();
         }
 
         @Override
@@ -70,7 +69,7 @@ public class BleHostClientUtil {
 
     public BleHostClientUtil(Context context) {
         BluetoothManager bluetoothManager = context.getSystemService(BluetoothManager.class);
-        Assert.assertTrue(bluetoothManager != null);
+        assertThat(bluetoothManager).isNotNull();
         mBluetoothAdapter = bluetoothManager.getAdapter();
         if (mBluetoothAdapter != null) {
             mBluetoothLeScanner = mBluetoothAdapter.getBluetoothLeScanner();

@@ -16,33 +16,66 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
 import android.os.Build;
 
-import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import androidx.test.runner.AndroidJUnit4;
 
+import com.google.android.chre.test.chqts.ContextHubSimpleGeneralTestExecutor;
+import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
+
+import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
-public class GtsContextHubSimpleBasicWifiTestNanoAppTest
-        extends GtsContextHubSimpleNanoAppTestBase {
+/**
+ * Checks that the simple basic WiFi functionality works.
+ */
+@RunWith(AndroidJUnit4.class)
+public class GtsContextHubSimpleBasicWifiTestNanoAppTest extends GtsContextHubTestBase {
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private static final String TAG = "GtsContextHubSimpleBasicWifiTestNanoAppTest";
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+    private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
-    @Override
-    protected TestNames[] getTestNames() {
-        return new TestNames[] {TestNames.BASIC_WIFI_TEST};
+    private static final long TIMEOUT_SECONDS = 30;
+
+    public GtsContextHubSimpleBasicWifiTestNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    TestNames.BASIC_WIFI_TEST);
+        } else {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"),
+                    TestNames.BASIC_WIFI_TEST);
+        }
     }
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        return BASIC_WIFI_TIMEOUT;
-    }
     @Before
     public void setUp() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             Assume.assumeTrue("Skipping BASIC_WIFI_TEST on SDK < Q", false);
         }
+
+        mExecutor.init();
+    }
+
+    @Test
+    public void testBasicWifi() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
+    }
+
+    @After
+    public void tearDown() {
+        mExecutor.deinit();
     }
 }

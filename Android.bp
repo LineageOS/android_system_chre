@@ -63,9 +63,20 @@ filegroup {
     srcs: ["host/hal_generic/common/bluetooth_socket_fbs_hal.cc"],
 }
 
+// Shared libraries in HAL common implementation
+filegroup {
+    name: "chre_hal_shared_srcs",
+    srcs: [
+        "host/hal_generic/common/data_flow_epoll_waiter.cc",
+        "host/hal_generic/common/data_flow_manager.cc",
+        "host/hal_generic/common/message_hub_manager.cc",
+    ],
+}
+
 filegroup {
     name: "contexthub_hal_common_srcs",
     srcs: [
+        "data_flow/data_flow_inspection_util.cc",
         "host/common/file_stream.cc",
         "host/common/fragmented_load_transaction.cc",
         "host/common/host_protocol_host.cc",
@@ -103,17 +114,11 @@ cc_defaults {
     name: "contexthub_hal_defaults",
     vendor: true,
     srcs: [":contexthub_hal_common_srcs"],
-    include_dirs: [
-        "system/chre/host/common/include/",
-        "system/chre/host/hal_generic/aidl/",
-        "system/chre/host/hal_generic/common/",
-        "system/chre/platform/shared/fbs/include",
-        "system/chre/platform/shared/include/",
-        "system/chre/util/include/",
-    ],
     header_libs: [
         "chre_api",
         "chre_flatbuffers",
+        "chre_host_common_headers",
+        "chre_integration_headers",
     ],
     shared_libs: [
         "android.frameworks.stats-V2-ndk",
@@ -134,6 +139,11 @@ cc_defaults {
         "chre_flags_c_lib",
         "chre_metrics_reporter",
         "event_logger",
+        "pw_allocator",
+        "pw_bytes",
+        "pw_containers",
+        "pw_span",
+        "pw_status",
     ],
     cflags: [
         "-DCHRE_IS_HOST_BUILD",
@@ -546,7 +556,6 @@ cc_library_static {
     name: "chre_host_common",
     vendor: true,
     host_supported: true,
-    cpp_std: "c++20",
     srcs: [
         "host/common/log.cc",
     ],
@@ -570,9 +579,11 @@ cc_test_host {
     name: "chre_hal_unit_tests",
     vendor: true,
     srcs: [
+        "data_flow/data_flow_inspection_util.cc",
         "host/common/fragmented_load_transaction.cc",
         "host/common/hal_client.cc",
         "host/common/host_protocol_host.cc",
+        "host/hal_generic/common/bluetooth_socket_fbs_hal.cc",
         "host/hal_generic/common/data_flow_epoll_waiter.cc",
         "host/hal_generic/common/data_flow_manager.cc",
         "host/hal_generic/common/hal_client_manager.cc",
@@ -581,6 +592,7 @@ cc_test_host {
         "platform/shared/host_protocol_common.cc",
     ],
     local_include_dirs: [
+        "data_flow/include",
         "host/common/include",
         "host/hal_generic/aidl/",
         "host/hal_generic/common/",
@@ -597,11 +609,17 @@ cc_test_host {
         "chre_host_util",
         "event_logger",
         "libgmock",
+        "pw_allocator",
         "pw_base64",
+        "pw_bytes",
+        "pw_containers",
         "pw_detokenizer",
+        "pw_span",
+        "pw_status",
     ],
     shared_libs: [
         "android.frameworks.stats-V2-ndk",
+        "android.hardware.bluetooth.socket-V2-ndk",
         "android.hardware.contexthub-V5-ndk",
         "chre_atoms_log",
         "libaconfig_storage_read_api_cc",
@@ -616,6 +634,7 @@ cc_test_host {
     header_libs: [
         "chre_api",
         "chre_flatbuffers",
+        "chre_integration_headers",
     ],
     defaults: [
         "chre_linux_cflags",
@@ -624,6 +643,7 @@ cc_test_host {
         "-DCHRE_IS_HOST_BUILD",
         "-Wall",
         "-Werror",
+        "-Wthread-safety",
     ],
     test_options: {
         unit_test: true,
@@ -679,11 +699,27 @@ cc_library_headers {
 }
 
 cc_library_headers {
+    name: "chre_nanoapp_headers",
+    vendor: true,
+    header_libs: ["chre_api"],
+    export_header_lib_headers: ["chre_api"],
+    export_include_dirs: [
+        "util/include",
+        "platform/shared/include",
+        "platform/shared/nanoapp/include",
+        "platform/include",
+        "platform/android/include",
+    ],
+    host_supported: true,
+}
+
+cc_library_headers {
     name: "chre_host_common_headers",
     vendor: true,
     export_include_dirs: [
         ".",
         "host/common/include",
+        "host/hal_generic/aidl",
         "host/hal_generic/common",
         "platform/shared/fbs/include",
         "platform/shared/include",
@@ -786,6 +822,8 @@ cc_test_host {
     exclude_srcs: [
         // Exclude slow PAL tests.
         "pal/tests/src/gnss_pal_impl_test.cc",
+        "platform/tests/authentication_test.cc",
+        "platform/tests/auth_test_assets.cc",
     ],
     local_include_dirs: [
         "chre_api/include",
@@ -806,6 +844,7 @@ cc_test_host {
         "platform/shared/include",
         "platform/shared/pw_trace/include",
         "util/include",
+        "util/tests/include",
         "variant/include",
         "variant/googletest/include",
     ],
@@ -826,9 +865,12 @@ cc_test_host {
         "pw_intrusive_ptr",
         "pw_multibuf",
         "pw_multibuf_allocator",
+        "pw_protobuf",
         "pw_result",
         "pw_rpc_chre",
         "pw_status",
+        "pw_stream",
+        "pw_varint",
     ],
     defaults: [
         "chre_linux_cflags",
@@ -1105,7 +1147,7 @@ cc_defaults {
         "platform/android/platform_wwan.cc",
         "platform/android/power_control_manager.cc",
         "platform/android/system_time.cc",
-        "platform/shared/assert.cc",
+        "platform/android/assert.cc",
         "platform/shared/chre_api_audio.cc",
         "platform/shared/chre_api_ble.cc",
         "platform/shared/chre_api_core.cc",
@@ -1179,7 +1221,7 @@ cc_defaults {
         "libbase",
         "liblog",
     ],
-    min_sdk_version: "23",
+    min_sdk_version: "24",
 }
 
 // For running as a standalone binary.
@@ -1245,39 +1287,15 @@ cc_library_static {
         "platform/linux/power_control_manager.cc",
         "platform/linux/system_time.cc",
         "platform/linux/system_timer.cc",
-        "platform/linux/task_util/task.cc",
-        "platform/linux/task_util/task_manager.cc",
-        "platform/shared/audio_pal/platform_audio.cc",
-        "platform/shared/chre_api_audio.cc",
-        "platform/shared/chre_api_ble.cc",
-        "platform/shared/chre_api_core.cc",
+        "platform/shared/cbor_parser.cc",
         "platform/shared/chre_api_data_flow.cc",
-        "platform/shared/chre_api_gnss.cc",
-        "platform/shared/chre_api_msg.cc",
-        "platform/shared/chre_api_re.cc",
-        "platform/shared/chre_api_sensor.cc",
-        "platform/shared/chre_api_user_settings.cc",
-        "platform/shared/chre_api_wifi.cc",
-        "platform/shared/init.cc",
-        "platform/shared/log_buffer.cc",
-        "platform/shared/memory_manager.cc",
-        "platform/shared/nanoapp_abort.cc",
-        "platform/shared/pal_system_api.cc",
-        "platform/shared/platform_ble.cc",
+        "platform/shared/host_message_handlers.cc",
+        "platform/shared/host_protocol_chre.cc",
+        "platform/shared/host_protocol_chre_decoder.cc",
+        "platform/shared/host_protocol_common.cc",
         "platform/shared/platform_bt_socket.cc",
         "platform/shared/platform_bt_socket_resources.cc",
-        "platform/shared/platform_gnss.cc",
         "platform/shared/platform_event_loop_unspecialized/platform_event_loop.cc",
-        "platform/shared/platform_wifi.cc",
-        "platform/shared/sensor_pal/platform_sensor.cc",
-        "platform/shared/sensor_pal/platform_sensor_manager.cc",
-        "platform/shared/sensor_pal/platform_sensor_type_helpers.cc",
-        "platform/shared/system_time.cc",
-        "platform/shared/version.cc",
-        "util/**/*.cc",
-    ],
-    exclude_srcs: [
-        "util/tests/**/*",
     ],
     export_include_dirs: [
         "chre_api/include",
@@ -1474,6 +1492,20 @@ java_library_static {
 }
 
 java_library_static {
+    name: "chre_api_test_sensors_proto_java_lite",
+    host_supported: true,
+    proto: {
+        type: "lite",
+        include_dirs: ["external/protobuf/src"],
+    },
+    srcs: [
+        ":libprotobuf-internal-protos",
+        "apps/test/common/chre_api_test_sensors/rpc/chre_api_test_sensors.proto",
+    ],
+    sdk_version: "current",
+}
+
+java_library_static {
     name: "endpoint_echo_test_proto_java_lite",
     host_supported: true,
     proto: {
@@ -1487,9 +1519,22 @@ java_library_static {
     sdk_version: "current",
 }
 
+java_library_static {
+    name: "endpoint_echo_test_initiator_proto_java_lite",
+    host_supported: true,
+    proto: {
+        type: "lite",
+        include_dirs: ["external/protobuf/src"],
+    },
+    srcs: [
+        ":libprotobuf-internal-protos",
+        "apps/test/common/endpoint_echo_test_initiator/rpc/endpoint_echo_test_initiator.proto",
+    ],
+    sdk_version: "current",
+}
+
 cc_library_static {
     name: "chre_host_util",
-    cpp_std: "c++20",
     vendor_available: true,
     host_supported: true,
     export_include_dirs: [
@@ -1560,11 +1605,16 @@ cc_library_static {
         "core/telemetry_manager.cc",
         "core/shared_data_region_manager.cc",
         "platform/shared/audio_pal/platform_audio.cc",
+        "platform/shared/authentication.cc",
+        "platform/shared/authentication_consts.cc",
+        "platform/shared/boringssl/**/*.cc",
+        "platform/shared/cbor_parser.cc",
         "platform/shared/chre_api_*.cc",
         "platform/shared/dlfcn.cc",
         "platform/shared/dram_vote_client.cc",
         "platform/shared/host_link.cc",
         "platform/shared/host_protocol_chre.cc",
+        "platform/shared/host_protocol_chre_decoder.cc",
         "platform/shared/host_protocol_common.cc",
         "platform/shared/log_buffer.cc",
         "platform/shared/log_buffer_manager.cc",
@@ -1742,6 +1792,7 @@ filegroup {
         "core/ble_socket_manager.cc",
         "core/chre_message_hub_manager.cc",
         "core/data_flow_manager.cc",
+        "core/data_flow_notifier.cc",
         "core/debug_dump_manager.cc",
         "core/event.cc",
         "core/event_loop.cc",
@@ -1778,8 +1829,10 @@ filegroup {
         "platform/shared/chre_api_wwan.cc",
         "platform/shared/init.cc",
         "platform/shared/log_buffer.cc",
+        "platform/shared/log_buffer_manager.cc",
         "platform/shared/memory_manager.cc",
         "platform/shared/nanoapp_abort.cc",
+        "platform/shared/nanoapp/nanoapp_dso_util.cc",
         "platform/shared/pal_system_api.cc",
         "platform/shared/platform_ble.cc",
         "platform/shared/platform_bt_socket.cc",
@@ -1808,8 +1861,13 @@ filegroup {
         "platform/linux/platform_pal.cc",
         "platform/linux/platform_nanoapp.cc",
         "platform/linux/platform_log.cc",
+        "platform/linux/log_buffer_manager.cc",
         "platform/linux/platform_debug_dump_manager.cc",
         "data_flow/queue.cc",
+        "data_flow/data_flow_inspection_util.cc",
+        "data_flow/bitmap_buddy_allocator.cc",
+        "data_flow/data_flow_allocator.cc",
+        "data_flow/non_intrusive_pool.cc",
     ],
     exclude_srcs: [
         "util/tests/**/*",

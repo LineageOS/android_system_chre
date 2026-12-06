@@ -16,36 +16,68 @@
 
 package com.google.android.gts.locationcontext;
 
+import static com.google.android.utils.chre.ContextHubHostTestUtil.createNanoAppBinary;
+
 import android.os.Build;
+
+import androidx.test.runner.AndroidJUnit4;
 
 import com.android.compatibility.common.util.PropertyUtil;
 
+import com.google.android.chre.test.chqts.ContextHubSimpleGeneralTestExecutor;
 import com.google.android.chre.test.chqts.ContextHubTestConstants.TestNames;
+import com.google.android.utils.chre.ContextHubHostTestUtil;
 
+import org.junit.After;
 import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
+import org.junit.Test;
+import org.junit.runner.RunWith;
 
-public class GtsContextHubSimpleBasicGnssTestNanoAppTest
-        extends GtsContextHubSimpleNanoAppTestBase {
+/**
+ * Checks that the simple basic GNSS functionality works.
+ */
+@RunWith(AndroidJUnit4.class)
+public class GtsContextHubSimpleBasicGnssTestNanoAppTest extends GtsContextHubTestBase {
+    @Rule
+    public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private static final String TAG = "GtsContextHubSimpleBasicGnssTestNanoAppTest";
-    @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
+    private final ContextHubSimpleGeneralTestExecutor mExecutor;
 
-    @Override
-    protected TestNames[] getTestNames() {
-        return new TestNames[] {TestNames.BASIC_GNSS_TEST};
-    }
+    private static final long TIMEOUT_SECONDS = 5;
 
-    @Override
-    protected long getTestTimeoutSeconds() {
-        return STANDARD_TIMEOUT;
+    public GtsContextHubSimpleBasicGnssTestNanoAppTest() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    TestNames.BASIC_GNSS_TEST);
+        } else {
+            mExecutor = new ContextHubSimpleGeneralTestExecutor(
+                    getContextHubManager(),
+                    getContextHubInfo(),
+                    createNanoAppBinary(getContextHubInfo(), "general_test.napp"),
+                    TestNames.BASIC_GNSS_TEST);
+        }
     }
 
     @Before
-    public void assumeSupportedDevice() {
+    public void setUp() {
         boolean firstApiCheck = (PropertyUtil.getFirstApiLevel() >= Build.VERSION_CODES.Q);
         boolean sdkCheck = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S);
         Assume.assumeTrue(firstApiCheck && sdkCheck);
+
+        mExecutor.init();
+    }
+
+    @Test
+    public void testBasicGnss() throws InterruptedException {
+        mExecutor.run(TIMEOUT_SECONDS);
+    }
+
+    @After
+    public void tearDown() {
+        mExecutor.deinit();
     }
 }

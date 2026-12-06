@@ -18,12 +18,22 @@ service ChreApiTestService {
   // Returns the WiFi capabilities.
   rpc ChreWifiGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
 
+  // Returns the GNSS capabilities.
+  rpc ChreGnssGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
+
   // Returns the WWAN capabilities.
   rpc ChreWwanGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
+
+  // Returns the Sensor capabilities.
+  rpc ChreSensorGetCapabilities(google.protobuf.Empty) returns (Capabilities) {}
 
   // Configures the nanoapp to monitor for WiFi scan events.
   rpc ChreWifiConfigureScanMonitorAsync(ChreWifiConfigureScanMonitorAsyncInput)
       returns (Status) {}
+
+  // Triggers an active WiFi scan.
+  rpc ChreWifiRequestScanAsync(ChreWifiRequestScanAsyncInput) returns (Status) {
+  }
 
   // Finds the default sensor for the given sensor type.
   rpc ChreSensorFindDefault(ChreSensorFindDefaultInput)
@@ -529,6 +539,16 @@ message ChreBleSocketDisconnectionEvent {
 // Input value for ChreWifiConfigureScanMonitorAsync
 message ChreWifiConfigureScanMonitorAsyncInput {
   bool enable = 1;
+}
+
+// Input value for ChreWifiRequestScanAsync
+message ChreWifiRequestScanAsyncInput {
+  uint32 scanType = 1;
+  uint32 maxScanAgeMs = 2;
+  repeated uint32 frequencyList = 3;
+  uint32 channelSet = 4;
+  uint32 radioChainPref = 5;
+  uint64 cookie = 6;
 }
 
 /*

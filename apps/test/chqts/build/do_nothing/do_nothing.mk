@@ -4,4 +4,4 @@
 
 # Common Source Files ##########################################################
 
-COMMON_SRCS += apps/test/chqts/src/do_nothing/do_nothing.cc
+TEST_NANOAPP_SRCS += apps/test/chqts/src/do_nothing/do_nothing.cc

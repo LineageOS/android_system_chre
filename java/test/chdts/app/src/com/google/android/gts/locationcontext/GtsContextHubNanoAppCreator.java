@@ -15,6 +15,8 @@
  */
 package com.google.android.gts.locationcontext;
 
+import static com.google.common.truth.Truth.assertWithMessage;
+
 import android.content.Context;
 import android.hardware.location.ContextHubInfo;
 import android.hardware.location.NanoApp;
@@ -23,8 +25,6 @@ import android.os.Build;
 import androidx.test.InstrumentationRegistry;
 
 import com.google.android.utils.chre.ContextHubHostTestUtil;
-
-import org.junit.Assert;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -58,13 +58,13 @@ public class GtsContextHubNanoAppCreator {
         // We get the App ID from the header.
         try {
             // First, we confirm that we have a legitimate header.
-            Assert.assertEquals("Invalid nanoapp header for " + fullName,
-                                HEADER_MAGIC,
-                                contents.getInt(HEADER_MAGIC_OFFSET));
+            assertWithMessage("Invalid nanoapp header for " + fullName)
+                    .that(contents.getInt(HEADER_MAGIC_OFFSET))
+                    .isEqualTo(HEADER_MAGIC);
             // Now get the ID
             return contents.getLong(HEADER_APP_ID_OFFSET);
         } catch (IndexOutOfBoundsException e) {
-            Assert.fail("Nanoapp " + fullName + " is severely undersized");
+            assertWithMessage("Nanoapp " + fullName + " is severely undersized").fail();
             // We never get here, but the Java compiler doesn't know that.
             throw e;
         }
@@ -80,8 +80,7 @@ public class GtsContextHubNanoAppCreator {
                 contents.write(buffer, 0, bytesRead);
             }
         } catch (IOException e) {
-            Assert.fail("IOException while reading " + fullName + ": "
-                        + e.toString());
+            assertWithMessage("IOException while reading " + fullName + ": " + e.toString()).fail();
         }
         // We don't access or care about most of the file contents. But if these
         // contents have a header, then we will access and care about the values

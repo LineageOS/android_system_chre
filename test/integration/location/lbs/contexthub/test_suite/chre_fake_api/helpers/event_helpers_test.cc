@@ -16,8 +16,11 @@
 
 #include "location/lbs/contexthub/test_suite/chre_fake_api/helpers/event_helpers.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <iostream>
 
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_event_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/helpers/helpers_internal.h"
 #include "location/lbs/contexthub/test_suite/chre_unit_test.h"
 
@@ -28,27 +31,25 @@ namespace {
 
 class ChreEventOppositeForTest : public ChreApiEventFunctionsImpl {
  public:
-  static bool SendMessageToHost(void * /* message */,
-                                uint32_t /* messageSize */,
+  static bool SendMessageToHost(void* /* message */, uint32_t /* messageSize */,
                                 uint32_t /* messageType */,
-                                MessageFreeFunction * /* freeCallback */) {
+                                MessageFreeFunction* /* freeCallback */) {
     return false;
   }
 
   static bool SendMessageToHostEndpoint(
-      void * /* message */, size_t /* messageSize */,
-      uint32_t /* messageType */, uint16_t /* hostEndpoint */,
-      MessageFreeFunction * /* freeCallback */) {
+      void* /* message */, size_t /* messageSize */, uint32_t /* messageType */,
+      uint16_t /* hostEndpoint */, MessageFreeFunction* /* freeCallback */) {
     return false;
   }
 
   static bool GetNanoappInfoByAppId(uint64_t /* appId */,
-                                    NanoappInfo * /* info */) {
+                                    NanoappInfo* /* info */) {
     return true;
   }
 
   static bool GetNanoappInfoByInstanceId(uint32_t /* instanceId */,
-                                         NanoappInfo * /* info */) {
+                                         NanoappInfo* /* info */) {
     return true;
   }
 
@@ -56,9 +57,7 @@ class ChreEventOppositeForTest : public ChreApiEventFunctionsImpl {
 
   static void ConfigureHostSleepStateEvents(bool /* enable */) {}
 
-  static bool IsHostAwake() {
-    return true;
-  }
+  static bool IsHostAwake() { return true; }
 };
 
 void SetEventOppositeForTest() {
@@ -69,11 +68,11 @@ void SetEventOppositeForTest() {
 }
 
 // passed as MessageFreeFunction
-static void EmptyFreeFunction(void * /* message */, size_t /* messageSize */) {}
+static void EmptyFreeFunction(void* /* message */, size_t /* messageSize */) {}
 
 TEST_NANOAPP(ChreEventHelpersTest, ExtendHelperTest) {
-  NanoappInfo *nanoapp_info = new NanoappInfo;
-  int *message = new int;
+  NanoappInfo* nanoapp_info = new NanoappInfo;
+  int* message = new int;
 
   SetEmptyEvent();
 
@@ -111,8 +110,8 @@ TEST_NANOAPP(ChreEventHelpersTest, SanityTest) {
       .Times(1);
   EXPECT_CALL(*chre_api_fake_detector_, chreIsHostAwake).Times(2);
 
-  NanoappInfo *nanoapp_info = new NanoappInfo;
-  int *message = new int;
+  NanoappInfo* nanoapp_info = new NanoappInfo;
+  int* message = new int;
 
   SetEmptyEvent();
 

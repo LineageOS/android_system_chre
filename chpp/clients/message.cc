@@ -66,6 +66,8 @@ struct ChppMsgClientState {
 
   struct ChppOutgoingRequestState
       outReqStates[CHPP_MESSAGE_CLIENT_REQUEST_MAX + 1];
+
+  uint8_t responseError[CHPP_MESSAGE_CLIENT_REQUEST_MAX + 1];
 };
 
 // Note: This global definition of gMsgClientContext supports only one
@@ -118,8 +120,8 @@ static bool chppMsgClientOpen(const struct chrePalSystemApi *systemApi,
                               const struct chppMsgEndpointCallbacks *callbacks);
 static void chppMsgClientClose(void);
 
-static bool chppMsgClientPublishServices(
-    const struct chreMsgServiceInfo *services, size_t numServices);
+static bool chppMsgClientPublishService(
+    const struct chreMsgServiceInfo *service);
 static bool chppMsgClientConfigureEndpointReadyEvents(uint64_t fromEndpointId,
                                                       uint64_t hubId,
                                                       uint64_t endpointId,
@@ -208,8 +210,12 @@ static enum ChppAppErrorCode chppDispatchMsgResponse(void *clientContext,
       case CHPP_MESSAGE_CLOSE_SESSION:
       case CHPP_MESSAGE_OPEN_SESSION_COMPLETE:
       case CHPP_MESSAGE_SEND_MESSAGE:
-        // TODO(b/453756093)
+      case CHPP_MESSAGE_REGISTER_ENDPOINT:
+      case CHPP_MESSAGE_PUBLISH_SERVICE: {
+        messageClientContext->responseError[rxHeader->command] =
+            rxHeader->error;
         break;
+      }
 
       default: {
         error = CHPP_APP_ERROR_INVALID_COMMAND;
@@ -332,10 +338,10 @@ static void chppMsgClientNotifyReset(void *clientContext) {
   chppClientCloseOpenRequests(&messageClientContext->client, &kMsgClientConfig,
                               false /* clearOnly */);
 
-  // TODO(b/453756093) handle CHRE/AOC resets.
-  // This is called if CHRE/AOC resets. In case that happens, we should
-  // probably close any opened/re-open sessions and re-publish services.
-  //
+  if (gCallbacks != nullptr && gCallbacks->onReset != nullptr) {
+    gCallbacks->onReset();
+  }
+
   if (messageClientContext->client.openState != CHPP_OPEN_STATE_OPENED &&
       !messageClientContext->client.pseudoOpen) {
     CHPP_LOGW("Message client reset but wasn't open");
@@ -447,12 +453,70 @@ static void chppMsgClientClose(void) {
 /************************************************
  *  chppMsgEndpointApi Functions
  ***********************************************/
-static bool chppMsgClientPublishServices(
-    const struct chreMsgServiceInfo *services, size_t numServices) {
-  // TODO(b/453756093)
-  UNUSED_VAR(services);
-  UNUSED_VAR(numServices);
-  return false;
+static bool chppMsgClientPublishService(
+    const struct chreMsgServiceInfo *service) {
+  if (service == NULL) {
+    return false;
+  }
+
+  bool result = false;
+  struct ChppMsgPublishServiceRequest *request = chppAllocClientRequestFixed(
+      &gMsgClientContext.client, struct ChppMsgPublishServiceRequest);
+
+  if (request == NULL) {
+    CHPP_LOG_OOM();
+  } else {
+    request->header.command = CHPP_MESSAGE_PUBLISH_SERVICE;
+    request->params.majorVersion = service->majorVersion;
+    request->params.minorVersion = service->minorVersion;
+    request->params.serviceFormat = service->serviceFormat;
+    strncpy(request->params.serviceDescriptor, service->serviceDescriptor,
+            sizeof(request->params.serviceDescriptor) - 1);
+    request->params
+        .serviceDescriptor[sizeof(request->params.serviceDescriptor) - 1] = 0;
+
+    gMsgClientContext.responseError[CHPP_MESSAGE_PUBLISH_SERVICE] =
+        CHPP_APP_ERROR_NONE;
+
+    result = chppClientSendTimestampedRequestAndWait(
+        &gMsgClientContext.client,
+        &gMsgClientContext.outReqStates[CHPP_MESSAGE_PUBLISH_SERVICE], request,
+        sizeof(*request));
+
+    if (result) {
+      result = (gMsgClientContext.responseError[CHPP_MESSAGE_PUBLISH_SERVICE] ==
+                CHPP_APP_ERROR_NONE);
+    }
+  }
+
+  return result;
+}
+
+static bool chppMsgClientRegisterEndpoint(void) {
+  bool result = false;
+
+  struct ChppAppHeader *request = chppAllocClientRequestCommand(
+      &gMsgClientContext.client, CHPP_MESSAGE_REGISTER_ENDPOINT);
+
+  if (request == NULL) {
+    CHPP_LOG_OOM();
+  } else {
+    gMsgClientContext.responseError[CHPP_MESSAGE_REGISTER_ENDPOINT] =
+        CHPP_APP_ERROR_NONE;
+
+    result = chppClientSendTimestampedRequestAndWait(
+        &gMsgClientContext.client,
+        &gMsgClientContext.outReqStates[CHPP_MESSAGE_REGISTER_ENDPOINT],
+        request, sizeof(*request));
+
+    if (result) {
+      result =
+          (gMsgClientContext.responseError[CHPP_MESSAGE_REGISTER_ENDPOINT] ==
+           CHPP_APP_ERROR_NONE);
+    }
+  }
+
+  return result;
 }
 
 static bool chppMsgClientConfigureEndpointReadyEvents(uint64_t fromEndpointId,
@@ -561,9 +625,10 @@ static bool chppMsgClientSendMessage(pw::UniquePtr<std::byte[]> &&message,
                                      uint64_t fromEndpointId) {
   bool result = false;
 
+  size_t payloadSize = message.size() > 0 ? message.size() - 1 : 0;
   struct ChppMsgSendMessageRequest *request = chppAllocClientRequestTypedArray(
-      &gMsgClientContext.client, struct ChppMsgSendMessageRequest,
-      message.size() - 1, params.data);
+      &gMsgClientContext.client, struct ChppMsgSendMessageRequest, payloadSize,
+      params.data);
 
   if (request == NULL) {
     CHPP_LOG_OOM();
@@ -574,12 +639,15 @@ static bool chppMsgClientSendMessage(pw::UniquePtr<std::byte[]> &&message,
     request->params.messagePermissions = messagePermissions;
     request->params.sessionId = sessionId;
     request->params.size = static_cast<uint32_t>(message.size());
-    memcpy(request->params.data, message.get(), message.size());
+    if (message.size() > 0) {
+      memcpy(request->params.data, message.get(), message.size());
+    }
 
     result = chppClientSendTimestampedRequestOrFail(
         &gMsgClientContext.client,
         &gMsgClientContext.outReqStates[CHPP_MESSAGE_SEND_MESSAGE], request,
-        sizeof(*request) + request->params.size - 1,
+        offsetof(struct ChppMsgSendMessageRequest, params.data) +
+            request->params.size,
         CHRE_MESSAGE_ASYNC_RESULT_TIMEOUT_NS);
   }
 
@@ -661,16 +729,27 @@ static enum ChppAppErrorCode chppMsgOnMessageReceivedNotification(
     struct ChppMsgClientState *clientContext, uint8_t *buf, size_t len) {
   CHPP_LOGI("%s: received data len=%" PRIuSIZE, __func__, len);
   UNUSED_VAR(clientContext);
-  if (len < sizeof(struct ChppMsgDataParameters)) {
+  if (len < offsetof(struct ChppMsgDataParameters, data)) {
     return CHPP_APP_ERROR_INVALID_ARG;
   }
 
   struct ChppMsgDataParameters *parameters =
       (struct ChppMsgDataParameters *)buf;
+  size_t maxData = len - offsetof(struct ChppMsgDataParameters, data);
+  if (parameters->size > maxData) {
+    CHPP_LOGE("msg size %" PRIu32 " > payload %" PRIuSIZE, parameters->size,
+              maxData);
+    return CHPP_APP_ERROR_INVALID_ARG;
+  }
   static ChrePalPwAllocator allocator(gSystemApi);
-  pw::UniquePtr<std::byte[]> messageData =
-      allocator.MakeUniqueArray<std::byte>(parameters->size);
-  memcpy(messageData.get(), parameters->data, parameters->size);
+  pw::UniquePtr<std::byte[]> messageData;
+  if (parameters->size > 0) {
+    messageData = allocator.MakeUnique<std::byte[]>(parameters->size);
+    if (messageData == nullptr) {
+      return CHPP_APP_ERROR_OOM;
+    }
+    memcpy(messageData.get(), parameters->data, parameters->size);
+  }
 
   gCallbacks->onMessageReceived(std::move(messageData), parameters->messageType,
                                 parameters->messagePermissions,
@@ -704,7 +783,8 @@ const struct chppMsgEndpointApi *chppMsgEndpointGetApi(
   static const struct chppMsgEndpointApi api = {
       .open = chppMsgClientOpen,
       .close = chppMsgClientClose,
-      .publishServices = chppMsgClientPublishServices,
+      .publishService = chppMsgClientPublishService,
+      .registerEndpoint = chppMsgClientRegisterEndpoint,
       .configureEndpointReadyEvents = chppMsgClientConfigureEndpointReadyEvents,
       .configureServiceReadyEvents = chppMsgClientConfigureServiceReadyEvents,
       .openSession = chppMsgClientOpenSession,

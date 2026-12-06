@@ -1,0 +1,6 @@
+# CHRE AP classes
+-keep class com.google.android.chre.ap.ContextHubAPManager { *; }
+-keep class com.google.android.chre.ap.ContextHubAPNative { *; }
+-keep class com.google.android.chre.ap.AlarmManagerBridge { *; }
+-keep class com.google.android.chre.ap.WakeLockBridge { *; }
+-keep class com.google.android.chre.ap.NanoAppState { *; }

@@ -16,10 +16,12 @@
 
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_fake_provider.h"
 
-#include <memory>
-
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+
+#include <memory>
+
+#include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_data_flow_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_gnss_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_re_fake.h"
 #include "location/lbs/contexthub/test_suite/chre_fake_api/chre_api_wifi_fake.h"
@@ -27,6 +29,7 @@
 
 namespace {
 
+using ::lbs::contexthub::ChreApiDataFlowFunctions;
 using ::lbs::contexthub::ChreApiGnssFunctions;
 using ::lbs::contexthub::ChreApiReFunctions;
 using ::lbs::contexthub::ChreApiWifiFunctions;
@@ -34,22 +37,29 @@ using ::lbs::contexthub::FakeChreApiProvider;
 
 class ChreReFunction : public ChreApiReFunctions {
  public:
-  uint64_t GetTime() override {
-    return 5000UL;
-  }
+  uint64_t GetTime() override { return 5000UL; }
 };
 
 class ChreGnssFunction : public ChreApiGnssFunctions {
  public:
-  uint32_t GetCapabilities() override {
-    return 1 << 20;
-  }
+  uint32_t GetCapabilities() override { return 1 << 20; }
 };
 
 class ChreWifiFunction : public ChreApiWifiFunctions {
  public:
-  uint32_t GetCapabilities() override {
-    return 1 << 20;
+  uint32_t GetCapabilities() override { return 1 << 20; }
+};
+
+class ChreDataFlowFunction : public ChreApiDataFlowFunctions {
+ public:
+  uint32_t CreateAsync(uint32_t /*sinkDomains*/,
+                       uint64_t /*minAverageWriteIntervalNs*/,
+                       uint32_t /*maxAverageWriteBandwidthBytesPerSecond*/,
+                       uint32_t /*sinkPermissions*/, uint32_t /*elementSize*/,
+                       uint32_t /*alignment*/, uint32_t /*minElementCount*/,
+                       uint32_t /*maxElementCount*/, const char * /*name*/,
+                       uint32_t * /*dataFlowId*/) override {
+    return CHRE_STATUS_OK;
   }
 };
 
@@ -96,6 +106,26 @@ TEST_NANOAPP(ChreApiWifiFakeTest, TestWifiFunctions) {
   FakeChreApiProvider::ResetInstance();
 
   EXPECT_NE(chreWifiGetCapabilities(), ChreWifiFunction().GetCapabilities());
+}
+
+TEST_NANOAPP(ChreApiDataFlowFakeTest, TestDataFlowFunctions) {
+  uint32_t dummyDataFlowId = 0;
+  EXPECT_NE(
+      chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),
+      CHRE_STATUS_OK);
+
+  FakeChreApiProvider::GetInstance()->SetChreApiFunctions(
+      std::make_unique<ChreDataFlowFunction>());
+
+  EXPECT_EQ(
+      chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),
+      CHRE_STATUS_OK);
+
+  FakeChreApiProvider::ResetInstance();
+
+  EXPECT_NE(
+      chreDataFlowCreateAsync(0, 0, 0, 0, 0, 0, 0, 0, "test", &dummyDataFlowId),
+      CHRE_STATUS_OK);
 }
 
 }  // namespace

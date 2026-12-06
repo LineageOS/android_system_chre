@@ -71,6 +71,16 @@ class DynamicVectorBase : public NonCopyable {
   void doErase(size_t index, size_t elementSize);
 
   /**
+   * Performs a shrink to fit operation for DynamicVector when the underlying
+   * type is trivial. See {@link DynamicVector::shrink_to_fit} for further
+   * details.
+   *
+   * @param elementSize The size of the element used to determine the effective
+   *        size of the underlying data.
+   */
+  void doShrinkToFit(size_t elementSize);
+
+  /**
    * Performs a push back operation for DynamicVector when the underlying type
    * is trivial. See {@link DynamicVector::push_back} for further details.
    *

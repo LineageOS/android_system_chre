@@ -22,6 +22,10 @@
 
 #include <cstdlib>
 
+#ifndef CHRE_IS_NANOAPP_BUILD
+#include "chre/variant/config.h"
+#endif
+
 //! Indicates that the dlsym call is attempting to lookup the provided symbol
 //! in another library (CHRE).
 #ifndef RTLD_NEXT
@@ -41,10 +45,11 @@ extern "C" {
  * entire elf file in memory (cannot be a FILE pointer, for example).
  *
  * @param elfBinary is a buffer containing the elf file
+ * @param elfLen The length of the elf file buffer
  * @param mapIntoTcm Indicates whether the elfBinary should be mapped into
  *     tightly coupled memory.
  */
-void *dlopenbuf(void *elfBinary, bool mapIntoTcm);
+void *dlopenbuf(void *elfBinary, size_t elfLen, bool mapIntoTcm);
 
 /**
  * Returns a (function) pointer to the symbol named by the input argument.
@@ -61,6 +66,24 @@ void *dlsym(void *handle, const char *symbol);
  * @return 0 on success
  */
 int dlclose(void *handle);
+
+/**
+ * Executes the static initializers (.init_array) of the loaded ELF file.
+ * Must be called after dlopenbuf() and before the nanoapp's entry points.
+ *
+ * @param handle The handle returned by dlopenbuf.
+ * @return 0 on success, non-zero on failure.
+ */
+int dlinit(void *handle);
+
+/**
+ * Clears the internal pointers to the original ELF buffer.
+ * Must be called before freeing the buffer passed to dlopenbuf().
+ * dlsym() will no longer function for this handle after this call.
+ *
+ * @param handle The handle returned by dlopenbuf.
+ */
+void dlclosebinary(void *handle);
 
 #ifdef __cplusplus
 }

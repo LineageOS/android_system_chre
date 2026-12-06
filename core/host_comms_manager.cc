@@ -125,7 +125,7 @@ void HostCommsManager::removeAllTransactionsFromNanoapp(
     [[maybe_unused]] const Nanoapp &nanoapp) {
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
   struct FindContext {
-    decltype(mTransactionManager) &transactionManager;
+    HostCommsManager &manager;
     const Nanoapp &nanoapp;
   };
 
@@ -135,16 +135,21 @@ void HostCommsManager::removeAllTransactionsFromNanoapp(
     FindContext *ctx = static_cast<FindContext *>(data);
 
     if (msg->isReliable && !msg->fromHost &&
-        msg->appId == ctx->nanoapp.getAppId() &&
-        !ctx->transactionManager.remove(msg->messageSequenceNumber)) {
-      LOGE("Couldn't find transaction %" PRIu32 " at flush",
-           msg->messageSequenceNumber);
+        msg->appId == ctx->nanoapp.getAppId()) {
+#if CHRE_MULTI_THREADING_ENABLED
+      LockGuard<Mutex> lock(ctx->manager.mTransactionManagerMutex);
+#endif  // CHRE_MULTI_THREADING_ENABLED
+      if (!ctx->manager.mTransactionManager.remove(
+              msg->messageSequenceNumber)) {
+        LOGE("Couldn't find transaction %" PRIu32 " at flush",
+             msg->messageSequenceNumber);
+      }
     }
 
     return false;
   };
 
-  FindContext context{mTransactionManager, nanoapp};
+  FindContext context{*this, nanoapp};
   mMessagePool.find(transactionRemover, &context);
 #endif  // CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
 }
@@ -210,34 +215,43 @@ bool HostCommsManager::sendMessageToHostFromNanoapp(
     return false;
   }
 
-  MessageToHost *msgToHost = mMessagePool.allocate();
+  MessageToHost *msgToHost = nullptr;
+  {
+    HostMessage outboundMsgToHost{
+        .toHostData = {
+            .messageType = messageType,
+            .appPermissions = nanoapp->getAppPermissions(),
+            .messagePermissions = messagePermissions,
+            .nanoappFreeFunction = freeCallback,
+            .hostEndpoint = hostEndpoint,
+            .wokeHost = false,
+        },
+        .fromHost = false,
+        .isReliable = isReliable,
+        .messageSequenceNumber = 0,
+        .cookie = cookie,
+        .appId = nanoapp->getAppId(),
+        .message = {},
+    };
+    outboundMsgToHost.message.wrap(static_cast<uint8_t *>(messageData),
+                                   messageSize);
+
+    msgToHost = mMessagePool.allocate(std::move(outboundMsgToHost));
+  }
   if (msgToHost == nullptr) {
     LOG_OOM();
     return false;
   }
 
-  msgToHost->appId = nanoapp->getAppId();
-  msgToHost->message.wrap(static_cast<uint8_t *>(messageData), messageSize);
-  msgToHost->toHostData.hostEndpoint = hostEndpoint;
-  msgToHost->toHostData.messageType = messageType;
-  msgToHost->toHostData.messagePermissions = messagePermissions;
-  msgToHost->toHostData.appPermissions = nanoapp->getAppPermissions();
-  msgToHost->toHostData.nanoappFreeFunction = freeCallback;
-  msgToHost->isReliable = isReliable;
-  msgToHost->cookie = cookie;
-  msgToHost->fromHost = false;
-
   bool success = false;
   if (isReliable) {
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
-    {
 #if CHRE_MULTI_THREADING_ENABLED
-      LockGuard<Mutex> lock(mTransactionManagerMutex);
+    LockGuard<Mutex> lock(mTransactionManagerMutex);
 #endif  // CHRE_MULTI_THREADING_ENABLED
-      success = mTransactionManager.add(nanoapp->getInstanceId(),
-                                        getCurrentEventLoop(),
-                                        &msgToHost->messageSequenceNumber);
-    }
+    success = mTransactionManager.add(nanoapp->getInstanceId(),
+                                      getCurrentEventLoop(),
+                                      &msgToHost->messageSequenceNumber);
 #endif  // CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
   } else {
     success = doSendMessageToHostFromNanoapp(nanoapp, msgToHost);
@@ -263,11 +277,11 @@ void HostCommsManager::sendMessageToNanoappFromHost(
   if (error == CHRE_ERROR_NONE) {
     auto callback = [](uint16_t /*type*/, void *data, void * /* extraData */)
                         CHRE_REQUIRES(getMultiThreadingApiMutex()) {
-                          MessageFromHost *craftedMessage =
+                          MessageFromHost *msg =
                               static_cast<MessageFromHost *>(data);
                           EventLoopManagerSingleton::get()
                               ->getHostCommsManager()
-                              .deliverNanoappMessageFromHost(craftedMessage);
+                              .deliverNanoappMessageFromHost(msg);
                         };
     EventLoop *eventLoop =
         EventLoopManagerSingleton::get()->getEventLoopByAppId(appId);
@@ -300,26 +314,38 @@ MessageFromHost *HostCommsManager::craftNanoappMessageFromHost(
     uint64_t appId, uint16_t hostEndpoint, uint32_t messageType,
     const void *messageData, uint32_t messageSize, bool isReliable,
     uint32_t messageSequenceNumber) {
-  MessageFromHost *msgFromHost = mMessagePool.allocate();
+  MessageFromHost *msgFromHost = nullptr;
+  {
+    HostMessage inboundMsgFromHost{
+        .fromHostData = {
+            .messageType = messageType,
+            .messageSize = messageSize,
+            .message = nullptr,
+            .hostEndpoint = hostEndpoint,
+        },
+        .fromHost = true,
+        .isReliable = isReliable,
+        .messageSequenceNumber = messageSequenceNumber,
+        .cookie = nullptr,
+        .appId = appId,
+        .message = {},
+    };
+
+    if (!inboundMsgFromHost.message.copy_array(
+            static_cast<const uint8_t *>(messageData), messageSize)) {
+      LOGE("Couldn't allocate %" PRIu32
+           " bytes for message data from host (endpoint 0x%" PRIx16
+           " type %" PRIu32 ")",
+           messageSize, hostEndpoint, messageType);
+      return nullptr;
+    }
+    inboundMsgFromHost.fromHostData.message = inboundMsgFromHost.message.data();
+
+    msgFromHost = mMessagePool.allocate(std::move(inboundMsgFromHost));
+  }
+
   if (msgFromHost == nullptr) {
     LOG_OOM();
-  } else if (!msgFromHost->message.copy_array(
-                 static_cast<const uint8_t *>(messageData), messageSize)) {
-    LOGE("Couldn't allocate %" PRIu32
-         " bytes for message data from host (endpoint 0x%" PRIx16
-         " type %" PRIu32 ")",
-         messageSize, hostEndpoint, messageType);
-    mMessagePool.deallocate(msgFromHost);
-    msgFromHost = nullptr;
-  } else {
-    msgFromHost->appId = appId;
-    msgFromHost->fromHostData.messageType = messageType;
-    msgFromHost->fromHostData.messageSize = messageSize;
-    msgFromHost->fromHostData.message = msgFromHost->message.data();
-    msgFromHost->fromHostData.hostEndpoint = hostEndpoint;
-    msgFromHost->isReliable = isReliable;
-    msgFromHost->messageSequenceNumber = messageSequenceNumber;
-    msgFromHost->fromHost = true;
   }
 
   return msgFromHost;
@@ -403,11 +429,11 @@ void HostCommsManager::deliverNanoappMessageFromHost(
 
 bool HostCommsManager::doSendMessageToHostFromNanoapp(
     Nanoapp *nanoapp, MessageToHost *msgToHost) {
-  bool hostWasAwake =
-      EventLoopManagerSingleton::get()->getPowerControlManager().hostIsAwake();
-  bool wokeHost = !hostWasAwake && !EventLoopManagerSingleton::get()
-                                        ->getWakeupStatsManager()
-                                        .isHostWakeupBlamed();
+  CHRE_ASSERT(nanoapp != nullptr);
+
+  bool wokeHost = EventLoopManagerSingleton::get()
+                      ->getWakeupStatsManager()
+                      .willWakeupHost();
   msgToHost->toHostData.wokeHost = wokeHost;
 
   {
@@ -444,7 +470,7 @@ void HostCommsManager::freeMessageToHost(MessageToHost *msgToHost) {
   CHRE_ASSERT(eventLoop != nullptr);
   if (msgToHost->toHostData.nanoappFreeFunction != nullptr) {
     GlobalApiUnlockGuard lock;
-    eventLoop->invokeMessageFreeFunction(
+    eventLoop->invokeMessageFreeCbByAppId(
         msgToHost->appId, msgToHost->toHostData.nanoappFreeFunction,
         msgToHost->message.data(), msgToHost->message.size());
   }

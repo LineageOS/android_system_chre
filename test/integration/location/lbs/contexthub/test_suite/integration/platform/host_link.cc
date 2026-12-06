@@ -35,8 +35,8 @@ void HostLink::flushMessagesSentByNanoapp(uint64_t /* appId */) {
   // We handle events immediately as they pop up, so this is not needed.
 }
 
-bool HostLink::sendMessage(const MessageToHost *message) {
-  void *data_copy = nullptr;
+bool HostLink::sendMessage(const MessageToHost* message) {
+  void* data_copy = nullptr;
   if (message->message.size() > 0) {
     data_copy = malloc(message->message.size());
     memcpy(data_copy, message->message.data(), message->message.size());

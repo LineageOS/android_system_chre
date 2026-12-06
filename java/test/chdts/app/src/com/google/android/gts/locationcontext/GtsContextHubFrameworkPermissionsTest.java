@@ -30,14 +30,19 @@ import org.junit.runners.JUnit4;
 public class GtsContextHubFrameworkPermissionsTest extends GtsContextHubTestBase {
     @Rule public final GtsContextHubTestModeRule mTestModeRule = new GtsContextHubTestModeRule();
 
-    private final ContextHubFrameworkPermissionsTestExecutor mExecutor =
-            new ContextHubFrameworkPermissionsTestExecutor(
-                    getContextHubManager(), getContextHubInfo(),
-                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
-                        "ping_test.napp"));
+    private ContextHubFrameworkPermissionsTestExecutor mExecutor;
 
     @Before
     public void setUp() {
+        if (ContextHubHostTestUtil.isStaticNanoappsMode()) {
+            mExecutor = new ContextHubFrameworkPermissionsTestExecutor(
+                    getContextHubManager(), getContextHubInfo());
+        } else {
+            mExecutor = new ContextHubFrameworkPermissionsTestExecutor(
+                    getContextHubManager(), getContextHubInfo(),
+                    ContextHubHostTestUtil.createNanoAppBinary(getContextHubInfo(),
+                        "ping_test.napp"));
+        }
         mExecutor.init();
     }
 

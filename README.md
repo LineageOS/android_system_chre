@@ -32,6 +32,8 @@ documentation. Raw files can also be found in the `/doc` folder.
   * [Nanoapp Overview](/doc/nanoapp_overview.md)
   * [Developer Guide](/doc/nanoapp_developer_guide.md)
   * [Interacting with Nanoapps](/doc/nanoapp_clients.md)
+  * [Nanoapp Unit Tests](/doc/nanoapp_unit_testing.md)
+  * [Nanoapp Integration Tests](/doc/nanoapp_integration_testing.md)
 * General documentation:
   * [Compatibility Design](/doc/compatibility.md)
   * [Contributing](/doc/contributing.md)
@@ -76,12 +78,21 @@ follows:
      to the C PAL APIs.
    - ``platform/<platform_name>``: Code specific to the platform indicated by
      ``platform_name``
+- ``test/``: Contains various test frameworks and tests used to validate the CHRE
+  framework and nanoapps:
+   - ``test/common/``: Common test utilities and code.
+   - ``test/simulation/``: CHRE Simulation Test Framework for host-side
+     validation of higher-level CHRE behavior.
+   - ``test/integration/``: Nanoapp host-side unit tests (using Fake API) and
+     integration tests (deterministic simulations). See documentation in
+     [nanoapp_unit_testing.md](/doc/nanoapp_unit_testing.md) and
+     [nanoapp_integration_testing.md](/doc/nanoapp_integration_testing.md).
 - ``util/``: Utility code that is not platform-specific, but not part of the
   core framework implementation. Includes code that is usable by nanoapps.
 - ``variant/``: Code/configuration that is specific to a particular device (more
   detail on variants can be found below). For example, multiple generations of a
   given chip may use the same platform code, but the code may be configured on a
-  per-device basis in the build via ``variant.mk``.
+  per-device basis in the build via ``variant.mk`` or ``chre/variant/config.h``.
 
 Code related to CHRE also exists in other parts of the Android tree, including:
 

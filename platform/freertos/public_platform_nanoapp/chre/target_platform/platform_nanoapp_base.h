@@ -42,6 +42,11 @@ class PlatformNanoappBase {
   bool isLoaded() const;
 
   /**
+   * Triggers deferred static initialization.
+   */
+  bool initNanoapp();
+
+  /**
    * @return true if this app is loaded into TCM.
    */
   bool isTcmApp() const;
@@ -118,6 +123,9 @@ class PlatformNanoappBase {
   //! Buffer containing the complete DSO binary - only populated if
   //! copyNanoappFragment() was used to load this nanoapp
   void *mAppBinary = nullptr;
+  //! The raw buffer allocated, used to guarantee the alignment requirements
+  void *mAppBinaryAllocatedMemory = nullptr;
+
   size_t mAppBinaryLen = 0;
 
   //! Null-terminated ASCII string containing the file name that contains the
@@ -149,16 +157,6 @@ class PlatformNanoappBase {
    * @return true if the app info structure passed validation.
    */
   bool verifyNanoappInfo();
-
-#if !CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
-  /**
-   * Calls through to openNanoappFromBuffer or openNanoappFromFile, depending on
-   * how this nanoapp was loaded.
-   *
-   * @return true if the nanoapp is successfully opened.
-   */
-  bool openNanoapp();
-#endif  // CHRE_PLATFORM_OPEN_NANOAPP_ENABLED
 
   /**
    * Releases the DSO handle if it was active, by calling dlclose(). This will

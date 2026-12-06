@@ -29,7 +29,7 @@
 #include "chre/util/buffer.h"
 #include "chre/util/duplicate_message_detector.h"
 #include "chre/util/non_copyable.h"
-#include "chre/util/system/synchronized_memory_pool.h"
+#include "chre/util/system/synchronized_expandable_memory_pool.h"
 #include "chre/util/system/transaction_manager.h"
 #include "chre/util/time.h"
 #include "chre/variant/config.h"
@@ -48,7 +48,7 @@ constexpr uint16_t kHostEndpointBroadcast = CHRE_HOST_ENDPOINT_BROADCAST;
 /**
  * Data associated with a message either to or from the host.
  */
-struct HostMessage : public NonCopyable {
+struct HostMessage {
   // This union must be first, as this structure is aliased with
   // chreMessageFromHostData
   union {
@@ -246,23 +246,28 @@ class HostCommsManager : public HostLink, private TransactionManagerCallback {
   static constexpr Nanoseconds kReliableMessageDuplicateDetectorTimeout =
       kReliableMessageTimeout * 3;
 
-  //! The maximum number of messages we can have outstanding at any given time.
-  static constexpr size_t kMaxOutstandingMessages = 32;
-
   //! Memory pool used to allocate message metadata (but not the contents of the
   //! messages themselves). Must be synchronized as the same HostCommsManager
   //! handles communications for all EventLoops, and also to support freeing
   //! messages directly in onMessageToHostComplete.
-  SynchronizedMemoryPool<HostMessage, kMaxOutstandingMessages> mMessagePool;
+  SynchronizedExpandableMemoryPool<HostMessage,
+                                   CHRE_HOST_COMMS_MESSAGE_POOL_BLOCK_SIZE,
+                                   CHRE_HOST_COMMS_MESSAGE_POOL_MAX_BLOCK_COUNT>
+      mMessagePool;
 
 #ifdef CHRE_RELIABLE_MESSAGE_SUPPORT_ENABLED
+  //! The maximum number of reliable messages we can have outstanding at any
+  //! given time.
+  static constexpr size_t kMaxOutstandingReliableMessages = 32;
+
   //! The duplicate message detector for reliable messages.
   DuplicateMessageDetector mDuplicateMessageDetector;
 
   //! The transaction manager for reliable messages.
-  TransactionManager<kMaxOutstandingMessages, TimerPool> mTransactionManager
+  TransactionManager<kMaxOutstandingReliableMessages, TimerPool>
+      mTransactionManager
 #if CHRE_MULTI_THREADING_ENABLED
-      CHRE_GUARDED_BY(mTransactionManagerMutex);
+          CHRE_GUARDED_BY(mTransactionManagerMutex);
 
   //! The lock for mTransactionManager
   Mutex mTransactionManagerMutex;

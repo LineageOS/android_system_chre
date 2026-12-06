@@ -200,12 +200,25 @@ void requestAudioData() {
   }
 }
 
-void handleAudioDataEvent(const chreAudioDataEvent *dataEvent) {
-  constexpr uint32_t kAudioHandle = 0;
+bool isAudioSupported() {
+  struct chreAudioSource source;
+  constexpr uint32_t kRequiredAudioHandle = 0;
+  // If the DUT supports CHRE audio, then audio handle 0 is required to be
+  // valid.
+  return chreAudioGetSource(kRequiredAudioHandle, &source);
+}
 
-  // A count of the number of data events we've received - we stop
-  // the test after receiving 2 data events.
-  static uint8_t numDataEventsSoFar = 1;
+/**
+ * Handles an incoming audio data event, verifies sample contents and count,
+ * and concludes the test after receiving the expected number of data events.
+ *
+ * @param dataEvent The audio data event descriptor.
+ * @param numDataEventsSoFar Reference to the count of data events received so
+ * far.
+ */
+void handleAudioDataEvent(const chreAudioDataEvent *dataEvent,
+                          uint8_t &numDataEventsSoFar) {
+  constexpr uint32_t kAudioHandle = 0;
 
   if (dataEvent == nullptr) {
     EXPECT_FAIL_RETURN("Null event data");
@@ -256,14 +269,6 @@ void handleAudioDataEvent(const chreAudioDataEvent *dataEvent) {
     ++numDataEventsSoFar;
   }
 }
-
-bool isAudioSupported() {
-  struct chreAudioSource source;
-  constexpr uint32_t kRequiredAudioHandle = 0;
-  // If the DUT supports CHRE audio, then audio handle 0 is required to be
-  // valid.
-  return chreAudioGetSource(kRequiredAudioHandle, &source);
-}
 }  // anonymous namespace
 
 BasicAudioTest::BasicAudioTest()
@@ -282,6 +287,7 @@ void BasicAudioTest::setUp(uint32_t messageSize, const void * /* message */) {
     validateAudioSources();
 
     mState = State::kExpectingAudioData;
+    mNumDataEventsSoFar = 1;
 
     requestAudioData();
   }
@@ -307,8 +313,8 @@ void BasicAudioTest::handleEvent(uint32_t senderInstanceId, uint16_t eventType,
         break;
 
       case CHRE_EVENT_AUDIO_DATA:
-        handleAudioDataEvent(
-            static_cast<const chreAudioDataEvent *>(eventData));
+        handleAudioDataEvent(static_cast<const chreAudioDataEvent *>(eventData),
+                             mNumDataEventsSoFar);
         break;
 
       default:

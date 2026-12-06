@@ -22,14 +22,35 @@
 
 /**
  * @file
- * This file defines the API for CHRE data flows, which are designed for
- * efficient high-throughput data transmission between a single source
- * and multiple sinks, which may include nanoapps and other endpoints. These
- * data flows enable the transfer of large amounts of data with minimal data
- * copies, leveraging shared memory regions. Data flows are uinquely identified
- * by the message hub ID of the source and the data flow ID. They provide a
- * mechanism for nanoapps to exchange data streams, supporting various new data
- * alert and overwrite policies to suit different batching use cases.
+ * Data flows provide an efficient, platform-abstracted way to transfer high-
+ * bandwidth or high-frequency data between nanoapps and other endpoints in
+ * the system, which may be apps on the host, other nanoapps, etc.
+ *
+ * A data flow connects a single "source" and one or more "sinks." Data flows,
+ * which are uniquely identified by the hub ID of the source and the data flow
+ * ID, contain a collection of ordered elements, which can either be fixed-size
+ * or variable-sized (specified when the data flow is created). To support
+ * different batching use cases, sources can flexibly configure how the system
+ * should notify sinks of new data availability, and whether to allow old data
+ * to be dropped when the data flow fills up with data that has not been
+ * consumed by a sink.
+ *
+ * Nanoapps can interact with data flows using either a copying model or a zero-
+ * copy model for maximum performance.
+ *
+ * For a source nanoapp (sender):
+ *  - Copying: chreDataFlowSourcePush() copies data from a nanoapp-provided
+ *    buffer into the data flow.
+ *  - Zero-copy: chreDataFlowSourceReserve() provides a pointer directly into
+ *    the data flow's memory, allowing the nanoapp to write data once.
+ *    chreDataFlowSourceCommit() then makes the data available to sinks.
+ *
+ * For a sink nanoapp (receiver):
+ *  - Copying: chreDataFlowSinkPop() copies data from the data flow into a
+ *    buffer provided by the nanoapp.
+ *  - Zero-copy: chreDataFlowSinkPeek() provides a direct view (pointer) into
+ *    the data flow's memory. Once the nanoapp has finished processing the data,
+ *    it calls chreDataFlowSinkRelease() to advance its position in the flow.
  *
  * Here is an example of a source nanoapp that creates a data flow and adds a
  * sink nanoapp:
@@ -63,10 +84,10 @@
  *  - Alternatively may at any time use the sink API to poll the data flow
  *  - Processes the data and releases the elements
  *
- * - Either nanoapp:
- *  - Can disable the sink
- *  - Both nanoaps receive a CHRE_EVENT_DATA_FLOW_SINK_STOPPED event, indicating
- *    a state change in the underlying data flow (sink is gone)
+ * - Sink nanoapp:
+ *  - Can disable itself
+ *  - The source nanoapp will receive a CHRE_EVENT_DATA_FLOW_SINK_STOPPED event,
+ *    indicating the sink has been disabled.
  *
  * - Source nanoapp:
  *  - Destroys the data flow explicitly or on unload
@@ -188,8 +209,14 @@ struct chreDataFlowCreatedInfo {
   /** The data flow ID of the data flow that was created. */
   uint32_t dataFlowId;
 
-  /** The total size of the data flow in bytes. */
-  uint32_t size;
+  /**
+   * The minimum capacity of the data flow in bytes. This may be greater than
+   * the requested minimum capacity (minElementCount * elementSize or just
+   * minElementCount for CHRE_DATA_FLOW_ELEMENT_SIZE_VARIABLE) in
+   * chreDataFlowCreateAsync(), for example if the platform rounds it up to an
+   * implementation-specific block size.
+   */
+  uint32_t minCapacity;
 
   /**
    * The supportable domains of the sinks of this data flow, a bitmask of
@@ -292,15 +319,46 @@ struct chreDataFlowInvalidated {
 };
 
 /**
- * Data flow sink domains, a bitmask of uint32_t.
+ * The maximum length of a data flow name, including the null terminator.
+ */
+#define CHRE_DATA_FLOW_NAME_MAX_LEN 50
+
+/**
+ * Data flow sink domains, a bitmask of uint32_t. These constants are used as a
+ * bitmask to specify the supportable domains (or destinations) for a data flow
+ * when it is created. They determine which types of endpoints are allowed to
+ * become sinks and read data from the data flow.
+ *
+ * When calling chreDataFlowCreateAsync(), the nanoapp passes a bitmask of these
+ * values (e.g., CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP |
+ * CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE) to explicitly declare the domains
+ * the data flow must be able to support.
  *
  * @defgroup CHRE_DATA_FLOW sink domains
  * @{
  */
 
+/** Represents an invalid or unspecified domain. */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_INVALID        (UINT32_C(0))
+
+/**
+ * Indicates that the data flow can be consumed by other nanoapps running
+ * locally on the same Context Hub.
+ */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_LOCAL_NANOAPP  (UINT32_C(1) << 0)
+
+/**
+ * Indicates that the data flow can be consumed by endpoints running on the
+ * host processor (e.g., the main Android Application Processor). It allows
+ * Android apps or host-side services to act as sinks for this data flow.
+ */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_HOST_AVAILABLE (UINT32_C(1) << 1)
+
+/**
+ * These define a reserved range of bit flags available for vendor-specific
+ * extensions. Vendors can use these bits to support custom offload endpoints
+ * as sinks for the data flow without conflicting with standardized CHRE domains.
+ */
 #define CHRE_DATA_FLOW_SINK_DOMAIN_VENDOR_START   (UINT32_C(1) << 21)
 #define CHRE_DATA_FLOW_SINK_DOMAIN_VENDOR_END     (UINT32_C(1) << 31)
 
@@ -372,7 +430,7 @@ struct chreDataFlowInvalidated {
  * requirements.
  * @see chreDataFlowCreateAsync
  */
-#define CHRE_DATA_FLOW_ELEMENT_ALIGNMENT_UNALIGNED UINT32_C(0)
+#define CHRE_DATA_FLOW_ELEMENT_ALIGNMENT_UNALIGNED UINT32_C(1)
 
 /**
  * Used to signal a data flow can grow dynamically, with CHRE setting the size.
@@ -442,7 +500,8 @@ struct chreDataFlowInvalidated {
 /**
  * nanoappHandleEvent argument: struct chreDataFlowNewDataAlert.
  *
- * Event sent when data is available in the data flow for consumption.
+ * Event sent when data is available in the data flow for consumption (sent to
+ * sinks), or when space becomes available to write (sent to sources).
  */
 #define CHRE_EVENT_DATA_FLOW_ALERT CHRE_DATA_FLOW_EVENT_ID(5)
 
@@ -511,6 +570,8 @@ struct chreDataFlowInvalidated {
  * @param name A human-readable name for the data flow. This is used for
  *     debugging purposes and will not be shared with endpoints. This must not
  *     be NULL. This must have a lifetime at least as long as the nanoapp.
+ *     This must not be longer than CHRE_DATA_FLOW_NAME_MAX_LEN, including the
+ *     null terminator.
  * @param[out] dataFlowId Pointer to a uint32_t that will be set to the ID of
  *     the data flow if the data flow is successfully created. This will match
  *     the dataFlowId field in the CHRE_EVENT_DATA_FLOW_CREATED event.
@@ -573,15 +634,14 @@ uint32_t chreDataFlowDestroy(uint32_t dataFlowId);
  * @return one of chreStatus:
  *  - CHRE_STATUS_OK if this nanoapp will receive the
  *    CHRE_EVENT_DATA_FLOW_SINK_CONFIGURE_DONE event with a status indicating
- *    the request was successful.
+ *    whether the request was successful.
  *  - CHRE_STATUS_INVALID_ARGUMENT if sinkPolicy is NULL, if the new data alert
  *    policy is invalid, or if the hub or endpoint ID are invalid.
  *  - CHRE_STATUS_FAILED_PRECONDITION if the sink cannot be added to the
  *    data flow because it cannot access the domain in which the data flow was
  *    created or if the data flow is not active.
  *  - CHRE_STATUS_PERMISSION_DENIED if the source does not own the data
- *    flow or if the sink does not have permission to access the domain of the
- *    data flow.
+ *    flow or if the sink does not have permission to access the data flow.
  *  - CHRE_STATUS_NOT_FOUND if the data flow does not exist.
  *  - CHRE_STATUS_RESOURCE_EXHAUSTED if the sink cannot be created due to
  *    insufficient memory or resources.
@@ -699,10 +759,10 @@ uint32_t chreDataFlowSourceConfigureSink(uint64_t hubId,
  *
  * @param dataFlowId The ID of the data flow on which to reserve space.
  * @param numBytes The number of bytes for which to reserve space.
- * @param data A pointer to the reserved memory if successful, otherwise
- *     NULL.
- * @param reservedBytes A pointer to an integer to store the number of bytes
- *     that were successfully reserved.
+ * @param[out] data A pointer to the reserved memory if successful, otherwise
+ *     NULL if *reservedBytes is 0.
+ * @param[out] reservedBytes A pointer to an integer to store the number of
+ *     bytes that were successfully reserved.
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
  *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
@@ -755,8 +815,8 @@ uint32_t chreDataFlowSourceCommit(uint32_t dataFlowId, uint32_t numBytes);
  * @param allOrNothing If true, either all or none of the bytes will be
  *     pushed. If false, any number of bytes may be pushed, depending on the
  *     available space in the data flow.
- * @param numberOfBytesPushed A pointer to an integer to store the number of
- *     bytes that were successfully pushed. This value will be less than or
+ * @param[out] numberOfBytesPushed A pointer to an integer to store the number
+ *     of bytes that were successfully pushed. This value will be less than or
  *     equal to numBytes. Cannot be NULL.
  * @return one of chreStatus:
  *  - CHRE_STATUS_OK on success.
@@ -776,6 +836,33 @@ uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
                                 uint32_t *numberOfBytesPushed);
 
 /**
+ * Truncates the currently reserved element in the data flow to the given size.
+ *
+ * This method is only valid for data flows with variable-size elements.
+ *
+ * This is only valid if there is an active reservation. If size is 0, the
+ * reservation is effectively released (i.e. chreDataFlowSourcePush() may be
+ * called).
+ *
+ * @param dataFlowId The ID of the data flow.
+ * @param size The size to truncate the current element reservation to. Must be
+ *     less than or equal to the current size of the reservation.
+ * @return One of chreStatus:
+ *  - CHRE_STATUS_OK on success.
+ *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
+ *    nanoapp.
+ *  - CHRE_STATUS_INVALID_ARGUMENT if size is greater than the current size of
+ *    the reservation.
+ *  - CHRE_STATUS_FAILED_PRECONDITION if there is no active reservation, if the
+ *    data flow is not active, or if the data flow does not have variable-size
+ *    elements.
+ *
+ * @since v1.12
+ */
+uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
+                                                      uint32_t size);
+
+/**
  * Returns the current depth of the data flow in bytes with respect to the
  * furthest behind not-overwritten sink. If includeReserved is true, the
  * size of data that has been reserved but not yet committed is added to the
@@ -783,8 +870,8 @@ uint32_t chreDataFlowSourcePush(uint32_t dataFlowId, const void *data,
  *
  * @param dataFlowId The ID of the data flow on which to get the size.
  * @param includeReserved If true, include reserved bytes in the count.
- * @param size A pointer to an integer to store the depth of the data flow in
- *     bytes. Cannot be NULL.
+ * @param[out] size A pointer to an integer to store the depth of the data flow
+ *     in bytes. Cannot be NULL.
  *
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
@@ -806,8 +893,8 @@ uint32_t chreDataFlowSourceGetSize(uint32_t dataFlowId, bool includeReserved,
  * flow creation.
  *
  * @param dataFlowId The ID of the data flow on which to get the capacity.
- * @param capacity A pointer to an integer to store the capacity of the data
- *     flow in number of bytes. Cannot be NULL.
+ * @param[out] capacity A pointer to an integer to store the capacity of the
+ *     data flow in number of bytes. Cannot be NULL.
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
  *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
@@ -913,7 +1000,7 @@ uint32_t chreDataFlowSinkGetState(uint64_t hubId, uint32_t dataFlowId);
  * @param dataFlowId The ID of the data flow on which to get the available
  *     count.
  * @param numRequestedBytes The requested number of bytes to peek.
- * @param data A pointer to a buffer to store the peeked bytes if
+ * @param[out] data A pointer to a buffer to store the peeked bytes if
  *     successful, otherwise unchanged. This pointer is only valid in the
  *     nanoapp event context in which this function is called. Cannot be NULL.
  * @param[out] numBytes A pointer to an integer to store the number of
@@ -927,6 +1014,7 @@ uint32_t chreDataFlowSinkGetState(uint64_t hubId, uint32_t dataFlowId);
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
  *  - CHRE_STATUS_UNAVAILABLE if the available data in the data flow is less
  *    than numRequestedBytes.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -962,6 +1050,7 @@ uint32_t chreDataFlowSinkPeek(uint64_t hubId, uint32_t dataFlowId,
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
  *  - CHRE_STATUS_INVALID_ARGUMENT for fixed-size elements if numBytes is not a
  *    multiple of the element size.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -977,12 +1066,13 @@ uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
  *
  * If the data flow has variable-size elements, this function will pop the next
  * element into the buffer. The buffer must be large enough to hold the
- * element (see {@link chreDataFlowVariableSinkGetHeadSize()}). If larger than
- * the element size, numBytes will be updated to the size of the element.
+ * element (see {@link chreDataFlowSinkGetHeadVariableElementSize()}). If larger
+ * than the element size, numBytes will be updated to the size of the element.
  *
  * @param hubId The ID of the hub associated with the data flow.
  * @param dataFlowId The ID of the data flow on which to pop data.
- * @param data A pointer to a buffer to store the popped bytes. Cannot be NULL.
+ * @param[out] data A pointer to a buffer to store the popped bytes. Cannot be
+ *     NULL.
  * @param[in,out] numBytes A pointer to an integer that on entry specifies the
  *     size of the buffer, and on exit stores the number of bytes that were
  *     successfully popped. Cannot be NULL.
@@ -996,6 +1086,7 @@ uint32_t chreDataFlowSinkRelease(uint64_t hubId, uint32_t dataFlowId,
  *  - CHRE_STATUS_UNAVAILABLE if there are no elements available to read or if
  *    the flow contains fixed-size elements and numBytes exceeds the number of
  *    available elements.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -1025,6 +1116,7 @@ uint32_t chreDataFlowSinkPop(uint64_t hubId, uint32_t dataFlowId,
  *    element size for a fixed-size data flow, or if the offset is greater
  *    than the current size of the data flow.
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
@@ -1037,45 +1129,19 @@ uint32_t chreDataFlowSinkSeek(uint64_t hubId, uint32_t dataFlowId,
  *
  * @param hubId The ID of the hub associated with the data flow.
  * @param dataFlowId The ID of the data flow.
- * @param offset A pointer to an integer to store the offset in bytes.
+ * @param[out] offset A pointer to an integer to store the offset in bytes.
  *     Cannot be NULL.
  *
  * @return one of chreStatus:
  *  - CHRE_STATUS_OK if the request was successful and offset was populated.
  *  - CHRE_STATUS_INVALID_ARGUMENT if offset is NULL.
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
 uint32_t chreDataFlowSinkGetOffset(uint64_t hubId, uint32_t dataFlowId,
                                    uint32_t *offset);
-
-/**
- * Truncates the currently reserved element in the data flow to the given size.
- *
- * This method is only valid for data flows with variable-size elements.
- *
- * This is only valid if there is an active reservation. If size is 0, the
- * reservation is effectively released (i.e. chreDataFlowSourcePush() may be
- * called).
- *
- * @param dataFlowId The ID of the data flow.
- * @param size The size to truncate the current element reservation to. Must be
- *     less than or equal to the current size of the reservation.
- * @return One of chreStatus:
- *  - CHRE_STATUS_OK on success.
- *  - CHRE_STATUS_PERMISSION_DENIED if the data flow is not owned by this
- *    nanoapp.
- *  - CHRE_STATUS_INVALID_ARGUMENT if size is greater than the current size of
- *    the reservation.
- *  - CHRE_STATUS_FAILED_PRECONDITION if there is no active reservation, if the
- *    data flow is not active, or if the data flow does not have variable-size
- *    elements.
- *
- * @since v1.12
- */
-uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
-                                                      uint32_t size);
 
 /**
  * Returns the size of the next available element in the data flow.
@@ -1087,21 +1153,22 @@ uint32_t chreDataFlowSourceTruncateCurVariableElement(uint32_t dataFlowId,
  *
  * @param hubId The ID of the hub associated with the data flow.
  * @param dataFlowId The ID of the data flow.
- * @param[out] size A pointer to an integer to store the size of the next element.
- *     Cannot be NULL.
+ * @param[out] size A pointer to an integer to store the size of the next
+ *     element. Cannot be NULL.
  * @return One of chreStatus:
  *  - CHRE_STATUS_OK on success.
  *  - CHRE_STATUS_NOT_FOUND if the sink is not enabled.
  *  - CHRE_STATUS_UNAVAILABLE if there are no elements available to read.
- *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL or the data flow does not have
- *    variable-size elements.
+ *  - CHRE_STATUS_INVALID_ARGUMENT if size is NULL.
  *  - CHRE_STATUS_FAILED_PRECONDITION if the data flow does not contain
  *    variable-size elements.
+ *  - CHRE_STATUS_DATA_LOSS if the source overwrote the sink's position.
  *
  * @since v1.12
  */
-uint32_t chreDataFlowSinkGetHeadVariableElementSize(uint64_t hubId, uint32_t dataFlowId,
-                                             uint32_t *size);
+uint32_t chreDataFlowSinkGetHeadVariableElementSize(uint64_t hubId,
+                                                    uint32_t dataFlowId,
+                                                    uint32_t *size);
 
 #ifdef __cplusplus
 }

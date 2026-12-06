@@ -409,8 +409,20 @@ extern "C" {
 #define CHRE_EVENT_SENSOR_UNCALIBRATED_ACCELEROMETER_BIAS_INFO \
     (CHRE_EVENT_SENSOR_OTHER_EVENTS_BASE + 7)
 
-#if CHRE_EVENT_SENSOR_UNCALIBRATED_ACCELEROMETER_BIAS_INFO > \
-    CHRE_EVENT_SENSOR_LAST_EVENT
+/**
+ * nanoappHandleEvent argument: struct chreSensorConfigureCompleteEvent
+ *
+ * An event indicating that a sensor configuration request made by
+ * chreSensorConfigureAsync has completed.
+ *
+ * @see chreSensorConfigureAsync
+ *
+ * @since v1.13
+ */
+#define CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE \
+    (CHRE_EVENT_SENSOR_OTHER_EVENTS_BASE + 8)
+
+#if CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE > CHRE_EVENT_SENSOR_LAST_EVENT
 #error Too many sensor events.
 #endif
 
@@ -469,6 +481,32 @@ extern "C" {
  * to the nanoapp on a successful flush.
  */
 #define CHRE_SENSOR_FLUSH_COMPLETE_TIMEOUT_NS  (5 * CHRE_NSEC_PER_SEC)
+
+/**
+ * The maximum amount of time allowed to elapse between the call to
+ * chreSensorConfigureAsync() and when CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE is
+ * delivered to the nanoapp.
+ *
+ * @since v1.13
+ */
+#define CHRE_SENSOR_CONFIGURE_COMPLETE_TIMEOUT_NS  (5 * CHRE_NSEC_PER_SEC)
+
+/**
+ * The set of flags returned by chreSensorGetCapabilities().
+ *
+ * @since v1.13
+ *
+ * @defgroup CHRE_SENSOR_CAPABILITIES
+ * @{
+ */
+
+//! None of the below capabilities are supported
+#define CHRE_SENSOR_CAPABILITIES_NONE              (UINT32_C(0))
+
+//! Asynchronous sensor configuration is supported
+#define CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC   (UINT32_C(1) << 0)
+
+/** @} */
 
 /**
  * Modes we can configure a sensor to use.
@@ -733,6 +771,31 @@ struct chreSensorFlushCompleteEvent {
      * Set to the cookie parameter given to chreSensorFlushAsync.
      */
     const void *cookie;
+};
+
+/**
+ * The nanoappHandleEvent argument for CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE.
+ *
+ * @see chreSensorConfigureAsync
+ *
+ * @since v1.13
+ */
+struct chreSensorConfigureCompleteEvent {
+    /**
+     * The handle of the sensor which a configuration was completed.
+     */
+    uint32_t sensorHandle;
+
+    /**
+     * Set to the cookie parameter given to chreSensorConfigureAsync.
+     */
+    const void *cookie;
+
+    /**
+     * Populated with a value from enum {@link #chreError}, indicating whether
+     * the configuration failed, and if so, provides the cause of the failure.
+     */
+    uint8_t errorCode;
 };
 
 /**
@@ -1124,6 +1187,118 @@ bool chreSensorGetThreeAxisBias(uint32_t sensorHandle,
  * @since v1.3
  */
 bool chreSensorFlushAsync(uint32_t sensorHandle, const void *cookie);
+
+/**
+ * Asynchronously configures a given sensor at a specific interval and latency
+ * and mode.
+ *
+ * This function is similar to chreSensorConfigure, but the result of the
+ * operation is delivered asynchronously via a
+ * CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE event, which can reduce the amount of
+ * time the thread is blocked.
+ *
+ * If the request is accepted for processing, this method will return true.
+ * The nanoapp will then receive a CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE event
+ * when the configuration operation has completed.
+ *
+ * If the request is invalid (e.g., sensorHandle is invalid), this API will
+ * return false and no CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE event will be
+ * delivered.
+ *
+ * If the platform does not natively support asynchronous configurations (as
+ * indicated by the CHRE_SENSOR_CAPABILITIES_CONFIGURE_ASYNC capability bit),
+ * this API will use the synchronous configuration internally but will deliver
+ * the result via the asynchronous CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE event.
+ * If this is the first time a nanoapp is enabling a sensor, the corresponding
+ * sensor data will arrive only after the CHRE_EVENT_SENSOR_CONFIGURE_COMPLETE
+ * event is delivered.
+ *
+ * @param sensorHandle  The handle to the sensor, as obtained from
+ *     chreSensorFind or chreSensorFindDefault.
+ * @param mode  The mode to use.  See descriptions within the
+ *     chreSensorConfigureMode enum.
+ * @param interval  The interval, in nanoseconds, at which we want events from
+ *     the sensor.  See chreSensorConfigure for more details.
+ * @param latency  The maximum latency, in nanoseconds, allowed before the
+ *     CHRE begins delivery of an event. See chreSensorConfigure for more
+ *     details.
+ * @param cookie  An opaque value that will be included in the
+ *     chreSensorConfigureCompleteEvent sent in relation to this request.
+ *
+ * @return true if the request was accepted for processing, false otherwise.
+ *
+ * @see chreSensorConfigure
+ * @see chreSensorConfigureMode
+ * @see chreSensorFind
+ * @see chreSensorFindDefault
+ * @see chreSensorInfo
+ * @see chreSensorConfigureBiasEvents
+ *
+ * @since v1.13
+ */
+bool chreSensorConfigureAsync(uint32_t sensorHandle,
+                              enum chreSensorConfigureMode mode,
+                              uint64_t interval, uint64_t latency,
+                              const void *cookie);
+
+/**
+ * Short cut for chreSensorConfigureAsync where we only want to configure the
+ * mode and do not care about interval/latency.
+ *
+ * @see chreSensorConfigureAsync
+ */
+static inline bool chreSensorConfigureModeOnlyAsync(
+        uint32_t sensorHandle, enum chreSensorConfigureMode mode,
+        const void *cookie) {
+    return chreSensorConfigureAsync(sensorHandle,
+                                    mode,
+                                    CHRE_SENSOR_INTERVAL_DEFAULT,
+                                    CHRE_SENSOR_LATENCY_DEFAULT, cookie);
+}
+
+/**
+ * The asynchronous version of chreSensorConfigureWithBatchInterval.
+ *
+ * See chreSensorConfigureWithBatchInterval and chreSensorConfigureAsync for
+ * more details.
+ *
+ * @see chreSensorConfigureWithBatchInterval
+ * @see chreSensorConfigureAsync
+ *
+ * @since v1.13
+ */
+static inline bool chreSensorConfigureWithBatchIntervalAsync(
+        uint32_t sensorHandle, enum chreSensorConfigureMode mode,
+        uint64_t sampleInterval, uint64_t batchInterval, const void *cookie) {
+    bool result = false;
+
+    if (sampleInterval != CHRE_SENSOR_INTERVAL_DEFAULT) {
+        uint64_t latency;
+        if (batchInterval == CHRE_SENSOR_BATCH_INTERVAL_DEFAULT) {
+            latency = CHRE_SENSOR_LATENCY_DEFAULT;
+        } else if (batchInterval > sampleInterval) {
+            latency = batchInterval - sampleInterval;
+        } else {
+            latency = CHRE_SENSOR_LATENCY_ASAP;
+        }
+        result = chreSensorConfigureAsync(sensorHandle, mode, sampleInterval,
+                                          latency, cookie);
+    }
+
+    return result;
+}
+
+/**
+ * Returns the capabilities of the CHRE sensor APIs.
+ *
+ * This function returns a bitmask of chreSensorCapability values that
+ * indicate the capabilities of the sensor.
+ *
+ * @return A bitmask with zero or more CHRE_SENSOR_CAPABILITIES_* flags set
+ *
+ * @since v1.13
+ */
+uint32_t chreSensorGetCapabilities(void);
 
 #ifdef __cplusplus
 }

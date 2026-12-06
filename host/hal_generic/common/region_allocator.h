@@ -49,6 +49,7 @@ class RegionAllocator {
    *     cannot be created (e.g. there is no shared memory region that can be
    *     accessed by all of the necessary hubs).
    *   - pw::Status::OutOfMemory() if the region could not be allocated.
+   *   - pw::Status::InvalidArgument() if the region size is non-positive.
    */
   virtual pw::Result<SharedDataRegion> allocateRegion(
       const SharedDataRegionRequirements &requirements) = 0;

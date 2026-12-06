@@ -40,6 +40,10 @@ public class ContextHubGnssSettingsTestExecutor {
         mExecutor = new ContextHubSettingsTestExecutor(binary);
     }
 
+    public ContextHubGnssSettingsTestExecutor() {
+        mExecutor = new ContextHubSettingsTestExecutor();
+    }
+
     /**
      * Should be called in a @Before method.
      */

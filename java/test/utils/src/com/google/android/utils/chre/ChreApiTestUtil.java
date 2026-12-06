@@ -43,6 +43,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 import dev.chre.rpc.proto.ChreApiTest;
+import dev.chre.rpc.proto.ChreApiTestSensors;
 import dev.pigweed.pw_rpc.Call.ServerStreamingFuture;
 import dev.pigweed.pw_rpc.Call.UnaryFuture;
 import dev.pigweed.pw_rpc.MethodClient;
@@ -498,8 +499,16 @@ public class ChreApiTestUtil {
                         Empty.parser(),
                         ChreApiTest.Capabilities.parser()),
                 Service.unaryMethod(
+                        "ChreSensorGetCapabilities",
+                        Empty.parser(),
+                        ChreApiTest.Capabilities.parser()),
+                Service.unaryMethod(
                         "ChreWifiConfigureScanMonitorAsync",
                         ChreApiTest.ChreWifiConfigureScanMonitorAsyncInput.parser(),
+                        ChreApiTest.Status.parser()),
+                Service.unaryMethod(
+                        "ChreWifiRequestScanAsync",
+                        ChreApiTest.ChreWifiRequestScanAsyncInput.parser(),
                         ChreApiTest.Status.parser()),
                 Service.serverStreamingMethod(
                         "ChreBleStartScanSync",
@@ -577,6 +586,18 @@ public class ChreApiTestUtil {
                         "GatherEvents",
                         ChreApiTest.GatherEventsInput.parser(),
                         ChreApiTest.GeneralEventsMessage.parser()));
+    }
+
+    public static Service getChreApiSensorsService() {
+        return new Service("chre.rpc.ChreApiTestSensorsService",
+                Service.unaryMethod(
+                        "ChreSensorFindDefault",
+                        ChreApiTestSensors.ChreSensorFindDefaultSensorInput.parser(),
+                        ChreApiTestSensors.ChreSensorFindDefaultSensorOutput.parser()),
+                Service.unaryMethod(
+                        "ChreSensorConfigureSync",
+                        ChreApiTestSensors.ChreSensorConfigureAsyncInput.parser(),
+                        ChreApiTestSensors.ChreSensorConfigureCompleteEvent.parser()));
     }
 
     /**
@@ -755,5 +776,50 @@ public class ChreApiTestUtil {
         }
         return callConcurrentServerStreamingRpcMethodAsync(rpcClients, method,
                 requests, timeoutInMs);
+    }
+
+    /**
+     * Finds the default sensor for a given sensor type.
+     *
+     * @param rpcClient   the RPC client.
+     * @param sensorType  the CHRE sensor type.
+     * @return            the output of the find default sensor RPC, or null if there was an error.
+     */
+    public static ChreApiTestSensors.ChreSensorFindDefaultSensorOutput chreSensorFindDefault(
+            @NonNull ChreRpcClient rpcClient, int sensorType) {
+        ChreApiTestSensors.ChreSensorFindDefaultSensorInput findInput =
+                ChreApiTestSensors.ChreSensorFindDefaultSensorInput.newBuilder()
+                        .setSensorType(sensorType)
+                        .build();
+        return callUnaryRpcMethodSync(
+                rpcClient,
+                "chre.rpc.ChreApiTestSensorsService.ChreSensorFindDefault",
+                findInput);
+    }
+
+    /**
+     * Configures a sensor synchronously.
+     *
+     * @param rpcClient     the RPC client.
+     * @param sensorHandle  the sensor handle.
+     * @param mode          the sensor configure mode.
+     * @param intervalNs    the sampling interval in nanoseconds.
+     * @param latencyNs     the latency in nanoseconds.
+     * @return              the configure complete event, or null if there was an error.
+     */
+    public static ChreApiTestSensors.ChreSensorConfigureCompleteEvent chreSensorConfigureSync(
+            @NonNull ChreRpcClient rpcClient, int sensorHandle, int mode, long intervalNs,
+            long latencyNs) {
+        ChreApiTestSensors.ChreSensorConfigureAsyncInput configInput =
+                ChreApiTestSensors.ChreSensorConfigureAsyncInput.newBuilder()
+                        .setSensorHandle(sensorHandle)
+                        .setMode(mode)
+                        .setInterval(intervalNs)
+                        .setLatency(latencyNs)
+                        .build();
+        return callUnaryRpcMethodSync(
+                rpcClient,
+                "chre.rpc.ChreApiTestSensorsService.ChreSensorConfigureSync",
+                configInput);
     }
 }

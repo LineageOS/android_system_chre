@@ -182,12 +182,23 @@ extern "C" {
 /**
  * Value for version 1.12 of the Context Hub Runtime Environment API interface.
  *
+ * This version of the CHRE API is shipped with Android 17. It adds support for
+ * data flows (data_flow.h), Wi-Fi venue information, WWAN NR timing advance,
+ * Bluetooth RFCOMM sockets, and nanoapp requested thread priority.
+ *
+ * @see CHRE_API_VERSION
+ */
+#define CHRE_API_VERSION_1_12 UINT32_C(0x010c0000)
+
+/**
+ * Value for version 1.13 of the Context Hub Runtime Environment API interface.
+ *
  * @note This version of the CHRE API has not been finalized yet, and is
  * currently considered a preview that is subject to change.
  *
  * @see CHRE_API_VERSION
  */
-#define CHRE_API_VERSION_1_12 UINT32_C(0x010c0000)
+#define CHRE_API_VERSION_1_13 UINT32_C(0x010d0000)
 
 /**
  * Major and Minor Version of this Context Hub Runtime Environment API.
@@ -206,7 +217,17 @@ extern "C" {
  * Note that version numbers can always be numerically compared with
  * expected results, so 1.0.0 < 1.0.4 < 1.1.0 < 2.0.300 < 3.5.0.
  */
-#define CHRE_API_VERSION CHRE_API_VERSION_1_12
+#define CHRE_API_VERSION CHRE_API_VERSION_1_13
+
+/**
+ * The year the current CHRE_API_VERSION was last updated.
+ *
+ * This is used by the build system to calculate the patch version as the number
+ * of 4 hour ticks since the start of this year.
+ */
+#ifndef CHRE_API_VERSION_LAST_UPDATE_YEAR
+#define CHRE_API_VERSION_LAST_UPDATE_YEAR 2026
+#endif
 
 /**
  * Utility macro to extract only the API major version of a composite CHRE

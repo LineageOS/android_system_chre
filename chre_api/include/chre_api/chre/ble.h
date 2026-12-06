@@ -969,10 +969,13 @@ bool chreBleStartScanAsync(enum chreBleScanMode mode, uint32_t reportDelayMs,
  * @param reportDelayMs Maximum requested batching delay in ms. 0 indicates no
  *                      batching. Note that the system may deliver results
  *                      before the maximum specified delay is reached.
- * @param filter Pointer to the requested best-effort filter configuration as
- *               defined by struct chreBleScanFilter. The ownership of filter
- *               and its nested elements remains with the caller, and the caller
- *               may release it as soon as chreBleStartScanAsync() returns.
+ * @param filter An optional pointer to a chreBleScanFilterV1_9 struct defining
+ *               hardware/software filtering criteria for the scan results. If
+ *               it is set to nullptr, no filtering is applied and all scanned
+ *               BLE advertisements will be reported to the nanoapp.
+ *               The ownership of the filter and its nested elements remains
+ *               with the caller, and the caller may release it as soon as this
+ *               function returns.
  * @param cookie An opaque value that will be included in the chreAsyncResult
  *               sent as a response to this request.
  *

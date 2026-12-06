@@ -33,13 +33,9 @@ class ChreReConstantTime : public ChreApiReFunctions {
   ChreReConstantTime(uint64_t current_time, int64_t host_offset)
       : current_time_(current_time), host_offset_(host_offset) {}
 
-  uint64_t GetTime() override {
-    return current_time_;
-  }
+  uint64_t GetTime() override { return current_time_; }
 
-  int64_t GetEstimatedHostTimeOffset() override {
-    return host_offset_;
-  }
+  int64_t GetEstimatedHostTimeOffset() override { return host_offset_; }
 
  private:
   uint64_t current_time_ = kDefaultCurrentTime;
@@ -49,25 +45,15 @@ class ChreReConstantTime : public ChreApiReFunctions {
 class ChreReEmptyClass : public ChreApiReFunctions {
  public:
   ChreReEmptyClass() = default;
-  uint64_t GetTime() override {
-    return 1;
-  }
-  int64_t GetEstimatedHostTimeOffset() override {
-    return 1;
-  }
-  uint64_t GetAppId() override {
-    return 1;
-  }
-  uint32_t GetInstanceId() override {
-    return 1;
-  }
-  uint32_t TimerSet(uint64_t /* duration */, const void * /* cookie */,
+  uint64_t GetTime() override { return 1; }
+  int64_t GetEstimatedHostTimeOffset() override { return 1; }
+  uint64_t GetAppId() override { return 1; }
+  uint32_t GetInstanceId() override { return 1; }
+  uint32_t TimerSet(uint64_t /* duration */, const void* /* cookie */,
                     bool /* one_shot */) override {
     return CHRE_TIMER_INVALID;
   }
-  bool TimerCancel(uint32_t /* timer_id */) override {
-    return false;
-  }
+  bool TimerCancel(uint32_t /* timer_id */) override { return false; }
 };
 
 }  // namespace

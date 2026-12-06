@@ -19,6 +19,7 @@
 #include <inttypes.h>
 #include <stdio.h>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <ctime>
 #include <string>
@@ -37,8 +38,11 @@ std::string formatLocalTime(int64_t ms) {
   time_t time = std::chrono::system_clock::to_time_t(timePoint);
   constexpr int kBufferSize = 50;
   char buffer[kBufferSize];
-  std::strftime(buffer, kBufferSize, "%m-%d %H:%M:%S.", std::localtime(&time));
-  return std::string(buffer) + std::to_string(1000 + ms % 1000).substr(1);
+  size_t len = std::strftime(buffer, kBufferSize, "%m-%d %H:%M:%S.",
+                             std::localtime(&time));
+  snprintf(buffer + len, kBufferSize - len, "%03d",
+           static_cast<int>(std::abs(ms % 1000)));
+  return std::string(buffer);
 }
 
 }  // namespace
@@ -164,7 +168,8 @@ int64_t EventLogger::getTimeMs() const {
   }
   struct timespec now;
   clock_gettime(CLOCK_REALTIME, &now);
-  return 1000 * now.tv_sec + static_cast<int64_t>(now.tv_nsec / 1e6);
+  return static_cast<int64_t>(now.tv_sec) * 1000 +
+         static_cast<int64_t>(now.tv_nsec / 1e6);
 }
 
 }  // namespace aidl::android::hardware::contexthub

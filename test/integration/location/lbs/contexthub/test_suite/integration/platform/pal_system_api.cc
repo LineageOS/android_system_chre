@@ -34,7 +34,7 @@ uint64_t palSystemApiGetCurrentTime() {
   return lbs::contexthub::testing::Simulator::GetInstance()->GetCurrentTime();
 }
 
-void palSystemApiLog(enum chreLogLevel level, const char *formatStr, ...) {
+void palSystemApiLog(enum chreLogLevel level, const char* formatStr, ...) {
   char logBuf[512];
   va_list args;
 
